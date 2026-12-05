@@ -11,7 +11,7 @@ catalog:
   "@changesets/cli": ^3.1.0
   # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
   # listed in its README; move it together with vite-plus and typescript.
-  "@effect/tsgo": 0.74.4
+  "@effect/tsgo": 0.76.0
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
   "@effect/vitest": 4.2.0
   "@enfect/oxlint": ^0.10.1
@@ -20,7 +20,7 @@ catalog:
   fallow: 3.53.0
   typescript: 7.0.2
   vite-plus: 1.9.0
-  vitest: 5.1.1
+  vitest: 5.1.2
 
 catalogs:
   peers:
@@ -28,7 +28,7 @@ catalogs:
 
 overrides:
   # vite-plus ships its own build of Vite; keep every package on it.
-  vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
 
 onlyBuiltDependencies:
   - "@effect/tsgo"
@@ -38,3 +38,12 @@ onlyBuiltDependencies:
 # must not download or switch to its own.
 runtimeOnFail: ignore
 pmOnFail: ignore
+minimumReleaseAgeExclude:
+  - "@effect/tsgo-darwin-arm64@0.76.0"
+  - "@effect/tsgo-darwin-x64@0.76.0"
+  - "@effect/tsgo-linux-arm64@0.76.0"
+  - "@effect/tsgo-linux-arm@0.76.0"
+  - "@effect/tsgo-linux-x64@0.76.0"
+  - "@effect/tsgo-win32-arm64@0.76.0"
+  - "@effect/tsgo-win32-x64@0.76.0"
+  - "@effect/tsgo@0.76.0"
