@@ -187,3 +187,11 @@ export * as Test from "./Test.ts";
  * @since 0.3.0
  */
 export * as Variational from "./Variational.ts";
+
+/**
+ * Model comparison and checking: PSIS-LOO, WAIC, cross-validation and
+ * posterior predictive p-values.
+ *
+ * @since 0.3.0
+ */
+export * as Validation from "./Validation.ts";
