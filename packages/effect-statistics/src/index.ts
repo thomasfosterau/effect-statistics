@@ -55,9 +55,8 @@ export * as Mcmc from "./Mcmc.ts";
 export * as MonteCarlo from "./MonteCarlo.ts";
 
 /**
-Multilevel regression and post-stratification, configured as data: outcome, effects, fitting method (Laplace or MCMC), raking and population cells.
-
-@since 0.2.0
+ * Multilevel regression and post-stratification, configured as data: the
+ * outcome, effects, fitting method (Laplace or MCMC), raking and cells.
  *
  * @since 0.2.0
  */
@@ -87,6 +86,14 @@ export * as Optimise from "./Optimise.ts";
 export * as Roots from "./Roots.ts";
 
 /**
+ * Scores for probabilistic forecasts: Brier and log scores, CRPS for a
+ * normal or from draws, interval scores and calibration tables.
+ *
+ * @since 0.2.0
+ */
+export * as Scoring from "./Scoring.ts";
+
+/**
  * Special functions: gamma, beta and their incomplete forms, the error
  * function and the normal quantile.
  *
@@ -95,9 +102,8 @@ export * as Roots from "./Roots.ts";
 export * as Special from "./Special.ts";
 
 /**
-Linear Gaussian state-space models: Kalman filter, smoother, forecasts and maximum-likelihood fitting.
-
-@since 0.2.0
+ * Linear Gaussian state-space models: the Kalman filter and smoother,
+ * forecasts, maximum-likelihood fitting and a local level with house effects.
  *
  * @since 0.2.0
  */
@@ -118,3 +124,11 @@ export * as Summary from "./Summary.ts";
  * @since 0.2.0
  */
 export * as Survey from "./Survey.ts";
+
+/**
+ * Classical tests and intervals: t-tests, chi-squared and
+ * Kolmogorov–Smirnov tests, Wilson and Clopper–Pearson intervals.
+ *
+ * @since 0.2.0
+ */
+export * as Test from "./Test.ts";

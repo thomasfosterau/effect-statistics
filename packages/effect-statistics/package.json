@@ -83,6 +83,11 @@
       "types": "./dist/Roots.d.ts",
       "default": "./dist/Roots.js"
     },
+    "./Scoring": {
+      "effect-statistics-source": "./src/Scoring.ts",
+      "types": "./dist/Scoring.d.ts",
+      "default": "./dist/Scoring.js"
+    },
     "./Special": {
       "effect-statistics-source": "./src/Special.ts",
       "types": "./dist/Special.d.ts",
@@ -102,6 +107,11 @@
       "effect-statistics-source": "./src/Survey.ts",
       "types": "./dist/Survey.d.ts",
       "default": "./dist/Survey.js"
+    },
+    "./Test": {
+      "effect-statistics-source": "./src/Test.ts",
+      "types": "./dist/Test.d.ts",
+      "default": "./dist/Test.js"
     },
     "./package.json": "./package.json"
   },
