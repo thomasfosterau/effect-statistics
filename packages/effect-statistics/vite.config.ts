@@ -9,6 +9,7 @@ export default defineConfig({
       Distribution: "src/Distribution.ts",
       Draws: "src/Draws.ts",
       Fft: "src/Fft.ts",
+      Fit: "src/Fit.ts",
       Formula: "src/Formula.ts",
       Glm: "src/Glm.ts",
       index: "src/index.ts",

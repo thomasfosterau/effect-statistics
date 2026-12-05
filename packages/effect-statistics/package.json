@@ -53,6 +53,11 @@
       "types": "./dist/Fft.d.ts",
       "default": "./dist/Fft.js"
     },
+    "./Fit": {
+      "effect-statistics-source": "./src/Fit.ts",
+      "types": "./dist/Fit.d.ts",
+      "default": "./dist/Fit.js"
+    },
     "./Formula": {
       "effect-statistics-source": "./src/Formula.ts",
       "types": "./dist/Formula.d.ts",
