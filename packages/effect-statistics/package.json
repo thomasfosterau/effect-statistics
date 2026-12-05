@@ -88,6 +88,11 @@
       "types": "./dist/Special.d.ts",
       "default": "./dist/Special.js"
     },
+    "./StateSpace": {
+      "effect-statistics-source": "./src/StateSpace.ts",
+      "types": "./dist/StateSpace.d.ts",
+      "default": "./dist/StateSpace.js"
+    },
     "./Summary": {
       "effect-statistics-source": "./src/Summary.ts",
       "types": "./dist/Summary.d.ts",

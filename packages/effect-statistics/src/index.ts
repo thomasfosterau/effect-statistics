@@ -95,6 +95,15 @@ export * as Roots from "./Roots.ts";
 export * as Special from "./Special.ts";
 
 /**
+Linear Gaussian state-space models: Kalman filter, smoother, forecasts and maximum-likelihood fitting.
+
+@since 0.2.0
+ *
+ * @since 0.2.0
+ */
+export * as StateSpace from "./StateSpace.ts";
+
+/**
  * Descriptive statistics: mergeable weighted moments, quantiles, histograms,
  * covariance, the Gini coefficient and grouped reductions.
  *

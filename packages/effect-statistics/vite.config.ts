@@ -17,6 +17,7 @@ export default defineConfig({
       Optimise: "src/Optimise.ts",
       Roots: "src/Roots.ts",
       Special: "src/Special.ts",
+      StateSpace: "src/StateSpace.ts",
       Summary: "src/Summary.ts",
       Survey: "src/Survey.ts",
     },
