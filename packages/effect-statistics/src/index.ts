@@ -23,12 +23,34 @@ export * as Distribution from "./Distribution.ts";
 export * as Draws from "./Draws.ts";
 
 /**
+ * The FFT of any length, real transforms and convolution.
+ *
+ * @since 0.3.0
+ */
+export * as Fft from "./Fft.ts";
+
+/**
  * Generalised linear models: least squares, logistic, probit and Poisson
  * regression, multinomial logit and sandwich standard errors.
  *
  * @since 0.2.0
  */
 export * as Glm from "./Glm.ts";
+
+/**
+ * Numerical integration: adaptive Gauss–Kronrod quadrature, and Gauss–Legendre
+ * and Gauss–Hermite rules.
+ *
+ * @since 0.3.0
+ */
+export * as Integrate from "./Integrate.ts";
+
+/**
+ * Interpolation: linear, PCHIP, natural cubic and smoothing splines.
+ *
+ * @since 0.3.0
+ */
+export * as Interpolate from "./Interpolate.ts";
 
 /**
  * Dense linear algebra: products, LU, Cholesky, QR, the symmetric

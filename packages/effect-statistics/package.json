@@ -43,10 +43,25 @@
       "types": "./dist/Draws.d.ts",
       "default": "./dist/Draws.js"
     },
+    "./Fft": {
+      "effect-statistics-source": "./src/Fft.ts",
+      "types": "./dist/Fft.d.ts",
+      "default": "./dist/Fft.js"
+    },
     "./Glm": {
       "effect-statistics-source": "./src/Glm.ts",
       "types": "./dist/Glm.d.ts",
       "default": "./dist/Glm.js"
+    },
+    "./Integrate": {
+      "effect-statistics-source": "./src/Integrate.ts",
+      "types": "./dist/Integrate.d.ts",
+      "default": "./dist/Integrate.js"
+    },
+    "./Interpolate": {
+      "effect-statistics-source": "./src/Interpolate.ts",
+      "types": "./dist/Interpolate.d.ts",
+      "default": "./dist/Interpolate.js"
     },
     "./Linalg": {
       "effect-statistics-source": "./src/Linalg.ts",
