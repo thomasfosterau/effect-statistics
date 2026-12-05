@@ -141,3 +141,54 @@ export const sumOver = (lo: number, hi: number, f: (k: number) => number): numbe
 /** The mass function's running sum from `lo` up to `k`, by direct evaluation. */
 export const massBetween = (logMass: (k: number) => number, lo: number, hi: number): number =>
   sumOver(lo, hi, (k) => Math.exp(logMass(k)));
+
+/** A root search's outcome. */
+export interface Iterated {
+  readonly x: number;
+  readonly iterations: number;
+  readonly converged: boolean;
+}
+
+/** Bisection on a bracket whose ends differ in sign, to within `tolerance`. */
+export const bisection = (
+  f: (x: number) => number,
+  loIn: number,
+  hiIn: number,
+  tolerance: number,
+  maxIterations: number,
+): Iterated => {
+  let lo = loIn;
+  let hi = hiIn;
+  let fLo = f(lo);
+  for (let i = 1; i <= maxIterations; i++) {
+    const mid = lo + (hi - lo) / 2;
+    const fMid = f(mid);
+    if (fMid === 0 || (hi - lo) / 2 <= tolerance) return { x: mid, iterations: i, converged: true };
+    if (Math.sign(fMid) === Math.sign(fLo)) {
+      lo = mid;
+      fLo = fMid;
+    } else {
+      hi = mid;
+    }
+  }
+  return { x: lo + (hi - lo) / 2, iterations: maxIterations, converged: false };
+};
+
+/** Iterates `x ← g(x)` until successive values agree to within `tolerance` (relative above 1). */
+export const fixedPoint = (
+  g: (x: number) => number,
+  x0: number,
+  tolerance: number,
+  maxIterations: number,
+): Iterated => {
+  let x = x0;
+  for (let i = 1; i <= maxIterations; i++) {
+    const next = g(x);
+    if (!Number.isFinite(next)) return { x: next, iterations: i, converged: false };
+    if (Math.abs(next - x) <= tolerance * Math.max(1, Math.abs(next))) {
+      return { x: next, iterations: i, converged: true };
+    }
+    x = next;
+  }
+  return { x, iterations: maxIterations, converged: false };
+};

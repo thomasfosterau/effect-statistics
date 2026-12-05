@@ -2,10 +2,12 @@
 
 The core of [effect-statistics](../../README.md), with no native or platform dependencies, so it runs on every JavaScript runtime.
 
-| Module         | What it holds                                                                                                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Distribution` | Univariate, multivariate, truncated and mixture distributions: sampling, log densities, CDFs, survival functions and quantiles              |
-| `Special`      | Gamma and beta functions, their regularised incomplete forms and inverses, the error function, the normal quantile, `logSumExp` and friends |
+| Module         | What it holds                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Distribution` | Univariate, multivariate, truncated and mixture distributions: sampling, log densities, CDFs, survival functions and quantiles               |
+| `Special`      | Gamma and beta functions, their regularised incomplete forms and inverses, the error function, the normal quantile, `logSumExp` and friends  |
+| `Linalg`       | Dense matrices: products, LU, Cholesky, Householder QR, symmetric eigendecomposition (Jacobi), solves, least squares, inverses, determinants |
+| `Roots`        | Bisection, Brent's method and fixed-point iteration, reporting convergence                                                                   |
 
 A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean`, `variance`, `logDensity`, `density`, `cdf`, `survival`, `quantile` and `inverseSurvival`. Densities use Loader's saddle-point method (as R's `dbinom` does), and CDFs and quantiles go through the incomplete gamma and beta functions, so they stay accurate in the tails and for large parameters; the tests check them against SciPy and mpmath. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
 
@@ -33,5 +35,7 @@ Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000))
 | `multinomial`                      | Conditional binomials; `dirichletMultinomial` draws its probabilities first      |
 | `truncated`                        | Inversion from whichever tail holds the interval                                 |
 | `mixture`                          | An alias table picks the component                                               |
+
+`Linalg` works in f64 at the sizes models use (up to about a thousand). Operations that can fail on a valid input return a `Result` (`SingularMatrixError`, `NotPositiveDefiniteError`); a shape mismatch throws a `DimensionError`. `Distribution.multivariateNormal` and `multivariateT` sample through the Cholesky factor.
 
 Each module is also importable by its own subpath, such as `@thomasfosterau/effect-statistics/Distribution`.

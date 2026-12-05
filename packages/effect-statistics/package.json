@@ -38,6 +38,16 @@
       "types": "./dist/Distribution.d.ts",
       "default": "./dist/Distribution.js"
     },
+    "./Linalg": {
+      "effect-statistics-source": "./src/Linalg.ts",
+      "types": "./dist/Linalg.d.ts",
+      "default": "./dist/Linalg.js"
+    },
+    "./Roots": {
+      "effect-statistics-source": "./src/Roots.ts",
+      "types": "./dist/Roots.d.ts",
+      "default": "./dist/Roots.js"
+    },
     "./Special": {
       "effect-statistics-source": "./src/Special.ts",
       "types": "./dist/Special.d.ts",

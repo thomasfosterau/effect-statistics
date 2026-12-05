@@ -32,10 +32,13 @@
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
 import * as Discrete from "./internal/discrete.ts";
+import * as Kernel from "./internal/linalg.ts";
 import * as Sampling from "./internal/sampling.ts";
 import * as Search from "./internal/search.ts";
 import * as Special from "./internal/special.ts";
+import * as Linalg from "./Linalg.ts";
 
 /**
  * A source of uniform doubles in `[0, 1)`. effect-ext's `Random` generators
@@ -1214,6 +1217,148 @@ export const dirichletMultinomial = (n: number, alpha: ArrayLike<number>): Multi
         base,
       ),
   };
+};
+
+interface LocationScale {
+  readonly mu: Float64Array;
+  readonly factor: Linalg.Cholesky;
+}
+
+/** The Cholesky factor of a location–scale family's matrix, or a `ParameterError`. */
+const choleskyOf = (
+  tag: string,
+  location: ArrayLike<number>,
+  matrix: Linalg.Matrix,
+): LocationScale => {
+  const mu = Float64Array.from(location);
+  const d = mu.length;
+  require(d > 0, tag, "needs at least one dimension");
+  require(mu.every(Number.isFinite), tag, "every entry of the mean must be finite");
+  require(matrix.rows === d &&
+    matrix.cols === d, tag, `needs a ${d} × ${d} matrix, got ${matrix.rows} × ${matrix.cols}`);
+  const factor = Linalg.cholesky(matrix);
+  if (Result.isFailure(factor))
+    throw new ParameterError({
+      distribution: tag,
+      reason: "the matrix must be symmetric positive definite",
+    });
+  return { mu, factor: factor.success };
+};
+
+/**
+ * A location–scale draw `μ + L·z / s` for standard normal `z` and a per-draw
+ * divisor `s` (1 for the normal, a scaled chi for the t).
+ */
+const locationScale = (
+  tag: string,
+  { factor, mu }: LocationScale,
+  divisor: (source: Source) => number,
+  logDensity: (mahalanobis: number) => number,
+  mean: Float64Array,
+): Multivariate => {
+  const d = mu.length;
+  const l = factor.lower.data;
+  const z = new Float64Array(d);
+  const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
+    Sampling.fillNormal(source, z, 0, 1);
+    const s = divisor(source);
+    Kernel.lowerTimes(l, d, z, out);
+    Array.from(mu, (m, i) => (out[i] = (out[i] ?? 0) / s + m));
+    return out;
+  };
+  return {
+    _tag: tag,
+    dimension: d,
+    mean,
+    sample: (source) => sampleInto(source, new Float64Array(d)),
+    sampleInto,
+    logDensity: (x) => (x.length === d ? logDensity(mahalanobis(factor, mu, x)) : Number.NaN),
+  };
+};
+
+/** The squared Mahalanobis distance `|L⁻¹(x − μ)|²`. */
+const mahalanobis = (factor: Linalg.Cholesky, mu: Float64Array, x: ArrayLike<number>): number =>
+  factor
+    .solveLower(Float64Array.from(mu, (m, i) => (x[i] ?? Number.NaN) - m))
+    .reduce((s, v) => s + v * v, 0);
+
+/**
+ * The multivariate normal distribution with mean `mean` and covariance
+ * `covariance`, through its Cholesky factor `L`: a draw is `mean + L·z` for
+ * standard normal `z`.
+ *
+ * Throws a `ParameterError` unless the mean is finite and the covariance is
+ * a matching symmetric positive definite matrix.
+ *
+ * @example
+ * ```ts
+ * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * // Correlated two-party swings in two seats.
+ * const swing = Distribution.multivariateNormal([0, 0], Linalg.fromRows([[4, 3], [3, 4]]))
+ * swing.sample({ nextDouble: Math.random })
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
+export const multivariateNormal = (
+  mean: ArrayLike<number>,
+  covariance: Linalg.Matrix,
+): Multivariate => {
+  const fit = choleskyOf("MultivariateNormal", mean, covariance);
+  const base = -0.5 * fit.factor.logDeterminant - fit.mu.length * Special.LN_SQRT_2PI;
+  return locationScale(
+    "MultivariateNormal",
+    fit,
+    () => 1,
+    (m) => base - 0.5 * m,
+    fit.mu,
+  );
+};
+
+/**
+ * The multivariate Student-t distribution with `df` degrees of freedom,
+ * location `location` and scale matrix `scale` (its covariance is
+ * `scale · df / (df − 2)` for `df > 2`): a multivariate normal over the root
+ * of a scaled chi-squared, so it has heavier, jointly fat tails.
+ *
+ * Throws a `ParameterError` unless `df` is finite and positive, the
+ * location is finite and the scale is a matching symmetric positive
+ * definite matrix.
+ *
+ * @example
+ * ```ts
+ * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * Distribution.multivariateT(5, [0, 0], Linalg.identity(2)).mean // [0, 0]
+ * ```
+ *
+ * @category constructors
+ * @since 0.2.0
+ */
+export const multivariateT = (
+  df: number,
+  location: ArrayLike<number>,
+  scale: Linalg.Matrix,
+): Multivariate => {
+  require(isPositive(df), "MultivariateT", `df must be finite and > 0, got ${df}`);
+  const fit = choleskyOf("MultivariateT", location, scale);
+  const d = fit.mu.length;
+  const base =
+    Special.logGamma((df + d) / 2) -
+    Special.logGamma(df / 2) -
+    (d / 2) * Math.log(df * Math.PI) -
+    0.5 * fit.factor.logDeterminant;
+  return locationScale(
+    "MultivariateT",
+    fit,
+    (source) => Math.sqrt((2 * Sampling.standardGamma(source, df / 2)) / df),
+    (m) => base - ((df + d) / 2) * Math.log1p(m / df),
+    df > 1 ? fit.mu : fit.mu.map(() => Number.NaN),
+  );
 };
 
 /**

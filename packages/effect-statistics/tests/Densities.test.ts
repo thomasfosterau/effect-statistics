@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Distribution from "../src/Distribution.ts";
+import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/distributions.json" with { type: "json" };
 import { moments, seeded } from "./helpers/source.ts";
 
@@ -224,6 +225,68 @@ describe("Distribution densities, CDFs and quantiles", () => {
       Math.exp(dirichlet.logDensity([0.4, 0.6])),
       Distribution.beta(2, 3).density(0.4),
       1e-12,
+    );
+  });
+
+  it("multivariate normal and t: sample covariance and densities", () => {
+    const covariance = Linalg.fromRows([
+      [4, 3, -1],
+      [3, 9, 2],
+      [-1, 2, 2],
+    ]);
+    const mvn = Distribution.multivariateNormal([1, -2, 0.5], covariance);
+    const source = seeded(6);
+    const n = 100_000;
+    const draws = Arr.makeBy(n, () => mvn.sample(source));
+    const mean = Arr.map([0, 1, 2], (j) => draws.reduce((s, x) => s + (x[j] ?? 0), 0) / n);
+    Arr.forEach([0, 1, 2], (i) => {
+      assert.closeTo(
+        mean[i] ?? 0,
+        mvn.mean[i] ?? 0,
+        5 * Math.sqrt(Linalg.get(covariance, i, i) / n),
+      );
+      Arr.forEach([0, 1, 2], (j) => {
+        const c =
+          draws.reduce(
+            (s, x) => s + ((x[i] ?? 0) - (mean[i] ?? 0)) * ((x[j] ?? 0) - (mean[j] ?? 0)),
+            0,
+          ) /
+          (n - 1);
+        const sii = Linalg.get(covariance, i, i);
+        const sjj = Linalg.get(covariance, j, j);
+        const sij = Linalg.get(covariance, i, j);
+        // The standard error of a sample covariance.
+        const se = Math.sqrt((sii * sjj + sij * sij) / n);
+        assert.closeTo(c, sij, 5 * se, `cov(${i}, ${j})`);
+      });
+    });
+    // With a diagonal covariance the density factorises into normals.
+    const diagonal = Distribution.multivariateNormal([1, 2], Linalg.diagonal([4, 9]));
+    assert.closeTo(
+      diagonal.logDensity([0, 4]),
+      Distribution.normal(1, 2).logDensity(0) + Distribution.normal(2, 3).logDensity(4),
+      1e-13,
+    );
+    // A one-dimensional t matches the univariate Student-t.
+    const t = Distribution.multivariateT(4, [1], Linalg.fromRows([[9]]));
+    assert.closeTo(t.logDensity([2.5]), Distribution.studentT(4, 1, 3).logDensity(2.5), 1e-13);
+    const tDraws = Arr.makeBy(50_000, () => t.sample(source)[0] ?? 0);
+    const tMean = tDraws.reduce((s, x) => s + x, 0) / tDraws.length;
+    assert.closeTo(tMean, 1, 5 * Math.sqrt(18 / tDraws.length));
+    assert.throws(
+      () =>
+        Distribution.multivariateNormal(
+          [0, 0],
+          Linalg.fromRows([
+            [1, 2],
+            [2, 1],
+          ]),
+        ),
+      Distribution.ParameterError,
+    );
+    assert.throws(
+      () => Distribution.multivariateNormal([0], Linalg.identity(2)),
+      Distribution.ParameterError,
     );
   });
 });

@@ -15,6 +15,21 @@
 export * as Distribution from "./Distribution.ts";
 
 /**
+ * Dense linear algebra: products, LU, Cholesky, QR, the symmetric
+ * eigendecomposition, solves and least squares.
+ *
+ * @since 0.2.0
+ */
+export * as Linalg from "./Linalg.ts";
+
+/**
+ * Root finding: bisection, Brent's method and fixed-point iteration.
+ *
+ * @since 0.2.0
+ */
+export * as Roots from "./Roots.ts";
+
+/**
  * Special functions: gamma, beta and their incomplete forms, the error
  * function and the normal quantile.
  *

@@ -7,6 +7,8 @@ export default defineConfig({
     entry: {
       index: "src/index.ts",
       Distribution: "src/Distribution.ts",
+      Linalg: "src/Linalg.ts",
+      Roots: "src/Roots.ts",
       Special: "src/Special.ts",
     },
     platform: "neutral",
