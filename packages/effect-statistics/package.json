@@ -153,6 +153,11 @@
       "types": "./dist/Penalised.d.ts",
       "default": "./dist/Penalised.js"
     },
+    "./Qmc": {
+      "effect-statistics-source": "./src/Qmc.ts",
+      "types": "./dist/Qmc.d.ts",
+      "default": "./dist/Qmc.js"
+    },
     "./QuantileRegression": {
       "effect-statistics-source": "./src/QuantileRegression.ts",
       "types": "./dist/QuantileRegression.d.ts",

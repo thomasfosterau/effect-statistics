@@ -317,3 +317,11 @@ export * as TimeSeries from "./TimeSeries.ts";
  * @since 0.3.0
  */
 export * as Var from "./Var.ts";
+
+/**
+ * Quasi-Monte Carlo: Sobol and Halton sequences, Latin hypercubes and
+ * discrepancy measures.
+ *
+ * @since 0.3.0
+ */
+export * as Qmc from "./Qmc.ts";
