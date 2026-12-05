@@ -63,6 +63,11 @@
       "types": "./dist/MonteCarlo.d.ts",
       "default": "./dist/MonteCarlo.js"
     },
+    "./Mrp": {
+      "effect-statistics-source": "./src/Mrp.ts",
+      "types": "./dist/Mrp.d.ts",
+      "default": "./dist/Mrp.js"
+    },
     "./Multilevel": {
       "effect-statistics-source": "./src/Multilevel.ts",
       "types": "./dist/Multilevel.d.ts",

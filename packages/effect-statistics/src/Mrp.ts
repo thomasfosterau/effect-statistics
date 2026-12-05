@@ -1,0 +1,447 @@
+/**
+ * Multilevel regression and post-stratification, configured as data: name
+ * the outcome, the fixed and random effects by column, the fitting method,
+ * and the population frame's count and area columns, and `run` fits the
+ * model, predicts every cell for every posterior draw, and weights the cells
+ * up to areas. Changing the method or the effects is a new `Config`, not new
+ * code; every method yields `Draws`, so the rest of the pipeline is shared.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
+ *
+ * const config: Mrp.Config = {
+ *   outcome: { column: "vote" },
+ *   fixed: ["female"],
+ *   random: ["state"],
+ *   method: { _tag: "laplace", draws: 500 },
+ *   cells: { count: "n", area: "state" },
+ * }
+ * // One entry per respondent, and one per population cell.
+ * const sample = {
+ *   vote: [1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1],
+ *   female: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
+ *   state: [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2],
+ * }
+ * const census = { female: [1, 0, 1, 0, 1, 0], state: [0, 0, 1, 1, 2, 2], n: [52, 48, 30, 31, 9, 10] }
+ * const result = Mrp.run(config, sample, census, () => ({ nextDouble: Math.random }))
+ * Result.map(result, (r) => r.estimates) // one row per state
+ * ```
+ *
+ * @since 0.2.0
+ */
+import * as Arr from "effect/Array";
+import * as Match from "effect/Match";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import type { Source } from "./Distribution.ts";
+import * as Draws from "./Draws.ts";
+import * as Special from "./internal/special.ts";
+import * as Linalg from "./Linalg.ts";
+import * as Mcmc from "./Mcmc.ts";
+import * as Multilevel from "./Multilevel.ts";
+import type { NotConvergedError } from "./Optimise.ts";
+import * as Survey from "./Survey.ts";
+
+/**
+ * How to fit the multilevel model: the Laplace approximation (fast, a
+ * Gaussian approximation to the posterior at its mode) or Pólya-Gamma Gibbs
+ * MCMC (full Bayes, with `σ ~ Exponential(sigmaRate)` and `β ~ N(0, priorSd²)`).
+ *
+ * @category config
+ * @since 0.2.0
+ */
+export const Method = Schema.Union([
+  Schema.TaggedStruct("laplace", {
+    /** Approximate posterior draws to take. */
+    draws: Schema.Int,
+  }),
+  Schema.TaggedStruct("mcmc", {
+    chains: Schema.Int,
+    warmup: Schema.Int,
+    /** Draws per chain. */
+    draws: Schema.Int,
+    /** The fixed effects' prior standard deviation. Default 2.5. */
+    priorSd: Schema.optional(Schema.Finite),
+    /** The rate of the random effects' scale prior. Default 1. */
+    sigmaRate: Schema.optional(Schema.Finite),
+  }),
+]);
+
+/**
+ * @category config
+ * @since 0.2.0
+ */
+export type Method = typeof Method.Type;
+
+/**
+ * Population targets to rake the sample to, by column, for the weighted
+ * direct estimates reported beside the model's.
+ *
+ * @category config
+ * @since 0.2.0
+ */
+export const Raking = Schema.Array(
+  Schema.Struct({
+    /** An integer-coded column of the sample. */
+    column: Schema.String,
+    /** The population total of each code. */
+    targets: Schema.Array(Schema.Finite),
+  }),
+);
+
+/**
+ * @category config
+ * @since 0.2.0
+ */
+export type Raking = typeof Raking.Type;
+
+/**
+ * An MRP pipeline, as data.
+ *
+ * @category config
+ * @since 0.2.0
+ */
+export const Config = Schema.Struct({
+  outcome: Schema.Struct({
+    /** The sample's outcome: 0/1, or successes out of `trials`. */
+    column: Schema.String,
+    family: Schema.optional(Schema.Literal("binomial")),
+    trials: Schema.optional(Schema.String),
+  }),
+  /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
+  fixed: Schema.Array(Schema.String),
+  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. */
+  random: Schema.Array(Schema.String),
+  method: Method,
+  raking: Schema.optional(Raking),
+  cells: Schema.Struct({
+    /** The cells' population counts. */
+    count: Schema.String,
+    /** The integer-coded area column to estimate for (codes from 0). */
+    area: Schema.String,
+    /** The interval's level. Default 0.9. */
+    level: Schema.optional(Schema.Finite),
+  }),
+});
+
+/**
+ * @category config
+ * @since 0.2.0
+ */
+export type Config = typeof Config.Type;
+
+/**
+ * Columns of numbers by name: a sample, or a population frame's cells.
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export type Columns = Readonly<Record<string, ArrayLike<number>>>;
+
+/**
+ * One area's estimate.
+ *
+ * @category results
+ * @since 0.2.0
+ */
+export const AreaEstimate = Schema.Struct({
+  area: Schema.Int,
+  /** The posterior mean of the area's population share. */
+  mean: Schema.Finite,
+  standardDeviation: Schema.Finite,
+  /** The central interval at the configured level. */
+  lower: Schema.Finite,
+  upper: Schema.Finite,
+  /** The raked sample's weighted share, when raking targets were given and the area was sampled. */
+  direct: Schema.optional(Schema.Finite),
+});
+
+/**
+ * @category results
+ * @since 0.2.0
+ */
+export type AreaEstimate = typeof AreaEstimate.Type;
+
+/**
+ * A run's estimates, as data: serialise one fitted offline and serve it.
+ *
+ * @category results
+ * @since 0.2.0
+ */
+export const Estimates = Schema.Struct({
+  method: Schema.Literals(["laplace", "mcmc"]),
+  estimates: Schema.Array(AreaEstimate),
+  /** The population-wide estimate. */
+  overall: AreaEstimate,
+});
+
+/**
+ * @category results
+ * @since 0.2.0
+ */
+export type Estimates = typeof Estimates.Type;
+
+/**
+ * A run's `Estimates`, plus the draws behind them.
+ *
+ * @category results
+ * @since 0.2.0
+ */
+export interface Run extends Estimates {
+  /** Draws of each area's share, `area[a]`. */
+  readonly areaDraws: Draws.Draws;
+  /** Draws of the model's parameters. */
+  readonly parameterDraws: Draws.Draws;
+}
+
+/**
+ * A column the configuration names is missing, or the columns disagree in
+ * length: a defect in the caller.
+ *
+ * @example
+ * ```ts
+ * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
+ *
+ * new Mrp.ConfigError({ reason: "no column age in the cells" }).message
+ * ```
+ *
+ * @category errors
+ * @since 0.2.0
+ */
+export class ConfigError extends Schema.TaggedError<
+  ConfigError,
+  { readonly brand: unique symbol }
+>()("ConfigError", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const columnOf = (columns: Columns, name: string, where: string): ArrayLike<number> => {
+  const c = columns[name];
+  if (c === undefined) throw new ConfigError({ reason: `no column ${name} in the ${where}` });
+  return c;
+};
+
+const lengthOf = (columns: Columns, names: ReadonlyArray<string>, where: string): number => {
+  const lengths = Arr.map(names, (name) => columnOf(columns, name, where).length);
+  const n = lengths[0] ?? 0;
+  if (!Arr.every(lengths, (l) => l === n)) {
+    throw new ConfigError({ reason: `the ${where}' columns differ in length` });
+  }
+  return n;
+};
+
+const designOf = (columns: Columns, fixed: ReadonlyArray<string>, n: number, where: string) =>
+  Linalg.fromRows(
+    Arr.makeBy(Math.max(n, 1), (i) => [
+      1,
+      ...Arr.map(fixed, (f) => columnOf(columns, f, where)[i] ?? 0),
+    ]).slice(0, n),
+  );
+
+const levelsOf = (sample: Columns, cells: Columns, name: string) =>
+  Math.max(
+    ...Array.from(columnOf(sample, name, "sample")),
+    ...Array.from(columnOf(cells, name, "cells")),
+  ) + 1;
+
+const trialsOf = (config: Config, sample: Columns, n: number): ArrayLike<number> =>
+  config.outcome.trials === undefined
+    ? new Float64Array(n).fill(1)
+    : columnOf(sample, config.outcome.trials, "sample");
+
+const fitDraws = (
+  config: Config,
+  sample: Columns,
+  design: Linalg.Matrix,
+  counts: ReadonlyArray<number>,
+  stream: (chain: number) => Source,
+): Result.Result<Draws.Draws, NotConvergedError | Linalg.SingularMatrixError> => {
+  const y = columnOf(sample, config.outcome.column, "sample");
+  const trials = trialsOf(config, sample, y.length);
+  const random = Arr.map(config.random, (name, k) => ({
+    name,
+    levels: columnOf(sample, name, "sample"),
+    count: counts[k] ?? 0,
+  }));
+  type Fitted = Result.Result<Draws.Draws, NotConvergedError | Linalg.SingularMatrixError>;
+  return Match.valueTags(config.method, {
+    laplace: (method): Fitted =>
+      Result.map(Multilevel.fit(design, y, random, { family: "binomial", trials }), (fit) =>
+        fit.draws(stream(0), method.draws),
+      ),
+    mcmc: (method): Fitted =>
+      Result.succeed(
+        Mcmc.logistic(design, y, {
+          stream,
+          random,
+          chains: method.chains,
+          warmup: method.warmup,
+          draws: method.draws,
+          trials,
+          priorSd: method.priorSd ?? 2.5,
+          sigmaRate: method.sigmaRate ?? 1,
+        }).draws,
+      ),
+  });
+};
+
+/** Each cell's predicted share in every draw, as draws with one parameter per cell. */
+const cellDraws = (
+  config: Config,
+  cells: Columns,
+  draws: Draws.Draws,
+  cellCount: number,
+): Draws.Draws => {
+  const p = config.fixed.length + 1;
+  const index = (name: string) => draws.parameters.indexOf(name);
+  const beta = Arr.makeBy(p, (j) => index(`beta[${j}]`));
+  const design = designOf(cells, config.fixed, cellCount, "cells");
+  const codes = Arr.map(config.random, (name) => columnOf(cells, name, "cells"));
+  const effectIndex = Arr.map(config.random, (name, k) =>
+    Arr.makeBy(cellCount, (c) => index(`${name}[${codes[k]?.[c] ?? -1}]`)),
+  );
+  const width = draws.parameters.length;
+  const total = draws.chains * draws.draws;
+  const out = Draws.make(
+    draws.chains,
+    draws.draws,
+    Arr.makeBy(cellCount, (c) => `cell[${c}]`),
+  );
+  Arr.forEach(Arr.range(0, total - 1), (d) => {
+    if (d >= total) return;
+    const row = draws.data.subarray(d * width, (d + 1) * width);
+    Arr.forEach(Arr.range(0, cellCount - 1), (c) => {
+      if (c >= cellCount) return;
+      const fixed = Arr.reduce(
+        beta,
+        0,
+        (s, b, j) => s + (row[b] ?? 0) * (design.data[c * p + j] ?? 0),
+      );
+      const random = Arr.reduce(effectIndex, 0, (s, idx) => {
+        const at = idx[c] ?? -1;
+        return at >= 0 ? s + (row[at] ?? 0) : s;
+      });
+      out.data[d * cellCount + c] = Special.expit(fixed + random);
+    });
+  });
+  return out;
+};
+
+const summarise = (draws: Draws.Draws, parameter: string, area: number, level: number) => {
+  const values = Draws.values(draws, parameter);
+  const n = values.length;
+  const mean = Arr.reduce(Array.from(values), 0, (s, v) => s + v) / n;
+  const variance =
+    Arr.reduce(Array.from(values), 0, (s, v) => s + (v - mean) ** 2) / Math.max(1, n - 1);
+  const [lower, upper] = Draws.interval(draws, parameter, level);
+  return { area, mean, standardDeviation: Math.sqrt(variance), lower, upper };
+};
+
+const directEstimates = (
+  config: Config,
+  sample: Columns,
+  areas: number,
+): ReadonlyArray<Option.Option<number>> => {
+  const raking = config.raking;
+  if (raking === undefined) return [];
+  const y = columnOf(sample, config.outcome.column, "sample");
+  const n = y.length;
+  const weights = Survey.rake(
+    new Float64Array(n).fill(1),
+    Arr.map(raking, (r) => ({
+      categories: columnOf(sample, r.column, "sample"),
+      targets: r.targets,
+    })),
+  );
+  if (Result.isFailure(weights)) return [];
+  const area = columnOf(sample, config.cells.area, "sample");
+  const trials = trialsOf(config, sample, n);
+  return Arr.makeBy(areas, (a) => {
+    const rows = Arr.filter(Arr.range(0, n - 1), (i) => area[i] === a);
+    const w = Arr.reduce(rows, 0, (s, i) => s + (weights.success[i] ?? 0) * (trials[i] ?? 1));
+    const yw = Arr.reduce(rows, 0, (s, i) => s + (weights.success[i] ?? 0) * (y[i] ?? 0));
+    return w > 0 ? Option.some(yw / w) : Option.none();
+  });
+};
+
+/**
+ * Runs an MRP pipeline: fits the configured model to `sample`, draws from
+ * its posterior, predicts each of `cells` in each draw, and post-stratifies
+ * by the area column. `stream` keys each chain's randomness (the Laplace
+ * method uses chain 0).
+ *
+ * Fails as the fitting method does; throws a `ConfigError` when a named
+ * column is missing.
+ *
+ * @example
+ * ```ts
+ * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
+ *
+ * const sample = { y: [1, 0, 1, 1, 0, 1], area: [0, 0, 1, 1, 2, 2] }
+ * const cells = { area: [0, 1, 2], n: [100, 250, 50] }
+ * Mrp.run(
+ *   {
+ *     outcome: { column: "y" },
+ *     fixed: [],
+ *     random: ["area"],
+ *     method: { _tag: "laplace", draws: 500 },
+ *     cells: { count: "n", area: "area" },
+ *   },
+ *   sample,
+ *   cells,
+ *   () => ({ nextDouble: Math.random }),
+ * )
+ * ```
+ *
+ * @category running
+ * @since 0.2.0
+ */
+export const run = (
+  config: Config,
+  sample: Columns,
+  cells: Columns,
+  stream: (chain: number) => Source,
+): Result.Result<Run, NotConvergedError | Linalg.SingularMatrixError> => {
+  const n = lengthOf(sample, [config.outcome.column, ...config.fixed, ...config.random], "sample");
+  const cellCount = lengthOf(
+    cells,
+    [config.cells.count, config.cells.area, ...config.fixed, ...config.random],
+    "cells",
+  );
+  const counts = Arr.map(config.random, (name) => levelsOf(sample, cells, name));
+  const design = designOf(sample, config.fixed, n, "sample");
+  const level = config.cells.level ?? 0.9;
+  return Result.map(fitDraws(config, sample, design, counts, stream), (parameterDraws) => {
+    const predictions = cellDraws(config, cells, parameterDraws, cellCount);
+    const areaColumn = columnOf(cells, config.cells.area, "cells");
+    const areas = Math.max(...Array.from(areaColumn)) + 1;
+    const cellCounts = columnOf(cells, config.cells.count, "cells");
+    const areaDraws = Survey.poststratifyDraws(predictions, cellCounts, {
+      index: areaColumn,
+      count: areas,
+      names: Arr.makeBy(areas, (a) => `area[${a}]`),
+    });
+    const overallDraws = Survey.poststratifyDraws(predictions, cellCounts);
+    const direct = directEstimates(config, sample, areas);
+    return {
+      method: config.method._tag,
+      estimates: Arr.makeBy(areas, (a) => {
+        const estimate = summarise(areaDraws, `area[${a}]`, a, level);
+        return Option.match(Option.flatten(Arr.get(direct, a)), {
+          onNone: () => estimate,
+          onSome: (d) => ({ ...estimate, direct: d }),
+        });
+      }),
+      overall: summarise(overallDraws, "population", -1, level),
+      areaDraws,
+      parameterDraws,
+    };
+  });
+};

@@ -12,6 +12,7 @@ export default defineConfig({
       Linalg: "src/Linalg.ts",
       Mcmc: "src/Mcmc.ts",
       MonteCarlo: "src/MonteCarlo.ts",
+      Mrp: "src/Mrp.ts",
       Multilevel: "src/Multilevel.ts",
       Optimise: "src/Optimise.ts",
       Roots: "src/Roots.ts",

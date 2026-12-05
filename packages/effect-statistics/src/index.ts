@@ -55,6 +55,15 @@ export * as Mcmc from "./Mcmc.ts";
 export * as MonteCarlo from "./MonteCarlo.ts";
 
 /**
+Multilevel regression and post-stratification, configured as data: outcome, effects, fitting method (Laplace or MCMC), raking and population cells.
+
+@since 0.2.0
+ *
+ * @since 0.2.0
+ */
+export * as Mrp from "./Mrp.ts";
+
+/**
  * Multilevel generalised linear models by the Laplace approximation, as
  * lme4's glmer fits them, with approximate posterior draws.
  *
