@@ -58,6 +58,11 @@
       "types": "./dist/MonteCarlo.d.ts",
       "default": "./dist/MonteCarlo.js"
     },
+    "./Multilevel": {
+      "effect-statistics-source": "./src/Multilevel.ts",
+      "types": "./dist/Multilevel.d.ts",
+      "default": "./dist/Multilevel.js"
+    },
     "./Optimise": {
       "effect-statistics-source": "./src/Optimise.ts",
       "types": "./dist/Optimise.d.ts",

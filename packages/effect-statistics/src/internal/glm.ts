@@ -6,6 +6,7 @@
  * @internal
  */
 
+import * as Arr from "effect/Array";
 import * as Linalg from "./linalg.ts";
 import * as Special from "./special.ts";
 
@@ -317,4 +318,42 @@ export const leverages = (
     h[i] = s;
   }
   return h;
+};
+
+/** `ln P(k successes of n)` at probability `p`, exact at `p` of 0 or 1. */
+const binomialLogMass = (k: number, n: number, p: number): number =>
+  Special.logChoose(n, k) +
+  (k === 0 ? 0 : k * Math.log(p)) +
+  (n - k === 0 ? 0 : (n - k) * Math.log1p(-p));
+
+/** R's log-likelihood for each family, at the fitted means. */
+export const logLikelihood = (
+  family: keyof typeof families,
+  problem: Problem,
+  mu: Float64Array,
+  deviance: number,
+  priorWeights: Float64Array,
+  trials: Float64Array,
+): number => {
+  const { n, weights, y } = problem;
+  const indices = Arr.range(0, n - 1);
+  if (family === "gaussian") {
+    const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
+    return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
+  }
+  if (family === "poisson") {
+    return Arr.reduce(indices, 0, (s, i) => {
+      const yi = y[i] ?? 0;
+      const m = mu[i] ?? 0;
+      return s + (weights[i] ?? 0) * (yi * Math.log(m) - m - Special.logGamma(yi + 1));
+    });
+  }
+  // As R does, binary responses with prior weights count the weights as trials.
+  const binary = Arr.every(indices, (i) => trials[i] === 1);
+  return Arr.reduce(indices, 0, (s, i) => {
+    const m = binary ? (priorWeights[i] ?? 0) : (trials[i] ?? 0);
+    if (!(m > 0)) return s;
+    const scale = binary ? 1 : (priorWeights[i] ?? 0);
+    return s + scale * binomialLogMass(Math.round(m * (y[i] ?? 0)), Math.round(m), mu[i] ?? 0);
+  });
 };

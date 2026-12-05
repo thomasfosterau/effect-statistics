@@ -563,3 +563,24 @@ export const newton = (
     maxAbs(g) <= settings.gradientTolerance ? "converged" : "maxIterations",
   );
 };
+
+/** Central differences of `f` at `x` into `out`, each step `relative · max(1, |xᵢ|)`. */
+export const centralDifference = (
+  f: (x: Float64Array) => number,
+  x: ArrayLike<number>,
+  relative: number,
+  out: Float64Array,
+): Float64Array => {
+  const point = Float64Array.from(x);
+  for (let i = 0; i < point.length; i++) {
+    const xi = point[i]!;
+    const h = relative * Math.max(1, Math.abs(xi));
+    point[i] = xi + h;
+    const up = f(point);
+    point[i] = xi - h;
+    const down = f(point);
+    point[i] = xi;
+    out[i] = (up - down) / (2 * h);
+  }
+  return out;
+};

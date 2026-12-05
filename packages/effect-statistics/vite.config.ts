@@ -11,6 +11,7 @@ export default defineConfig({
       Glm: "src/Glm.ts",
       Linalg: "src/Linalg.ts",
       MonteCarlo: "src/MonteCarlo.ts",
+      Multilevel: "src/Multilevel.ts",
       Optimise: "src/Optimise.ts",
       Roots: "src/Roots.ts",
       Special: "src/Special.ts",

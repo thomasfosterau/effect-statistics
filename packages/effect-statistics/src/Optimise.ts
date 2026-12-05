@@ -366,16 +366,7 @@ export const numericalGradient = (
   f: (x: Float64Array) => number,
   x: ArrayLike<number>,
 ): Float64Array => {
-  const point = Float64Array.from(x);
-  return Float64Array.from(point, (xi, i) => {
-    const h = 6.0554544523933395e-6 * Math.max(1, Math.abs(xi));
-    point[i] = xi + h;
-    const up = f(point);
-    point[i] = xi - h;
-    const down = f(point);
-    point[i] = xi;
-    return (up - down) / (2 * h);
-  });
+  return Kernel.centralDifference(f, x, 6.0554544523933395e-6, new Float64Array(x.length));
 };
 
 /**
