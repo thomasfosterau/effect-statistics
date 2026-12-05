@@ -75,6 +75,14 @@ export * as Integrate from "./Integrate.ts";
 export * as Interpolate from "./Interpolate.ts";
 
 /**
+ * Kernel density estimates in one and two dimensions, with Silverman's,
+ * Scott's and Sheather and Jones's bandwidths.
+ *
+ * @since 0.3.0
+ */
+export * as Kde from "./Kde.ts";
+
+/**
  * Dense linear algebra: products, LU, Cholesky, QR, the symmetric
  * eigendecomposition, solves and least squares.
  *

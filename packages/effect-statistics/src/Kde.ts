@@ -1,0 +1,184 @@
+/**
+ * Gaussian kernel density estimates in one and two dimensions, with R's
+ * bandwidth selectors: Silverman's and Scott's rules of thumb and
+ * Sheather and Jones's plug-in.
+ *
+ * @since 0.3.0
+ */
+import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Kernel from "./internal/kde.ts";
+import * as Roots from "./Roots.ts";
+import * as Summary from "./Summary.ts";
+
+/**
+ * The sample is too small or too concentrated to choose a bandwidth.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Result.isFailure(Kde.sheatherJones([1, 1, 1])) // true
+ * ```
+ *
+ * @category errors
+ * @since 0.3.0
+ */
+export class BandwidthError extends Schema.TaggedError<
+  BandwidthError,
+  { readonly brand: unique symbol }
+>()("BandwidthError", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const spread = (x: ArrayLike<number>): number => {
+  const sd = Math.sqrt(Summary.variance(Summary.moments(x)));
+  const iqr = Summary.interquartileRange(x) / 1.34;
+  return Math.min(sd, iqr > 0 ? iqr : sd);
+};
+
+/**
+ * Silverman's rule of thumb, `0.9 · min(sd, IQR / 1.34) · n^(−1/5)`, as R's
+ * `bw.nrd0` (the default of R's `density`).
+ *
+ * @example
+ * ```ts
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Kde.silverman([1.2, 2.3, 1.9, 3.4, 2.8, 2.1])
+ * ```
+ *
+ * @category bandwidths
+ * @since 0.3.0
+ */
+export const silverman = (x: ArrayLike<number>): number => 0.9 * spread(x) * x.length ** -0.2;
+
+/**
+ * Scott's rule of thumb, `1.06 · min(sd, IQR / 1.34) · n^(−1/5)`, as R's
+ * `bw.nrd`.
+ *
+ * @example
+ * ```ts
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Kde.scott([1.2, 2.3, 1.9, 3.4, 2.8, 2.1])
+ * ```
+ *
+ * @category bandwidths
+ * @since 0.3.0
+ */
+export const scott = (x: ArrayLike<number>): number => 1.06 * spread(x) * x.length ** -0.2;
+
+/**
+ * Sheather and Jones's bandwidth, as R's `bw.SJ` with its 1000 bins: by
+ * default solving the equation (`"ste"`), or the direct plug-in (`"dpi"`).
+ * R bins pairs from a sample of 500 or more; this counts every pair, so it
+ * agrees with R below that size and costs O(n²).
+ *
+ * @example
+ * ```ts
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Kde.sheatherJones([1.2, 2.3, 1.9, 3.4, 2.8, 2.1, 5.0, 4.4, 3.9, 1.1])
+ * ```
+ *
+ * @category bandwidths
+ * @since 0.3.0
+ */
+export const sheatherJones = (
+  x: ArrayLike<number>,
+  method: "ste" | "dpi" = "ste",
+): Result.Result<number, BandwidthError> => {
+  const n = x.length;
+  const sd = Math.sqrt(Summary.variance(Summary.moments(x)));
+  if (n < 2 || !(sd > 0))
+    return Result.fail(new BandwidthError({ reason: "needs two distinct values" }));
+  const pairs = Kernel.pairCounts(x, 1000);
+  const sdh = (h: number) => Kernel.phi(n, pairs, h, 4);
+  const tdh = (h: number) => Kernel.phi(n, pairs, h, 6);
+  const scale = Math.min(sd, Summary.interquartileRange(x) / 1.349);
+  const a = 1.24 * scale * n ** (-1 / 7);
+  const b = 1.23 * scale * n ** (-1 / 9);
+  const c1 = 1 / (2 * Math.sqrt(Math.PI) * n);
+  const td = -tdh(b);
+  if (!(Number.isFinite(td) && td > 0)) {
+    return Result.fail(new BandwidthError({ reason: "the sample is too sparse" }));
+  }
+  if (method === "dpi") return Result.succeed((c1 / sdh((2.394 / (n * td)) ** (1 / 7))) ** 0.2);
+  const alpha2 = 1.357 * (sdh(a) / td) ** (1 / 7);
+  const equation = (h: number) => (c1 / sdh(alpha2 * h ** (5 / 7))) ** 0.2 - h;
+  const hmax = 1.144 * scale * n ** -0.2;
+  // Widen the bracket as R does, alternately up and down.
+  const [lower, upper] = Arr.reduce(
+    Arr.range(1, 99),
+    [0.1 * hmax, hmax] as const,
+    ([lo, hi], i): readonly [number, number] =>
+      equation(lo) * equation(hi) > 0 ? (i % 2 === 1 ? [lo, hi * 1.2] : [lo / 1.2, hi]) : [lo, hi],
+  );
+  return Result.mapError(
+    Result.map(Roots.brent(equation, lower, upper, { tolerance: 1e-14 }), (r) => r.root),
+    () => new BandwidthError({ reason: "no bandwidth solves the equation" }),
+  );
+};
+
+/**
+ * The Gaussian kernel density estimate of `data` with bandwidth `bandwidth`
+ * (default Silverman's), at each of `points`.
+ *
+ * @example
+ * ```ts
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Kde.density([1.2, 2.3, 1.9, 3.4, 2.8, 2.1], [1, 2, 3])
+ * ```
+ *
+ * @category estimates
+ * @since 0.3.0
+ */
+export const density = (
+  data: ArrayLike<number>,
+  points: ArrayLike<number>,
+  bandwidth: number = silverman(data),
+): Float64Array => Kernel.density1(data, bandwidth, points);
+
+/**
+ * The bivariate Gaussian kernel density estimate of `(xs, ys)` at each of
+ * `points` (pairs), with the sample covariance times `factor²` as the
+ * kernel's covariance, as SciPy's `gaussian_kde`. The default `factor` is
+ * Scott's, `n^(−1/6)`.
+ *
+ * @example
+ * ```ts
+ * import * as Kde from "@thomasfosterau/effect-statistics/Kde"
+ *
+ * Kde.density2([0.1, 1.2, -0.4, 0.8], [1.1, 2.0, 0.3, 1.5], [[0, 1], [1, 2]])
+ * ```
+ *
+ * @category estimates
+ * @since 0.3.0
+ */
+export const density2 = (
+  xs: ArrayLike<number>,
+  ys: ArrayLike<number>,
+  points: ReadonlyArray<readonly [number, number]>,
+  factor: number = xs.length ** (-1 / 6),
+): Float64Array => {
+  const f2 = factor * factor;
+  const vx = Summary.variance(Summary.moments(xs));
+  const vy = Summary.variance(Summary.moments(ys));
+  const cxy = Summary.covariance(xs, ys);
+  return Kernel.density2(
+    xs,
+    ys,
+    vx * f2,
+    cxy * f2,
+    vy * f2,
+    Float64Array.from(Arr.flatten(Arr.map(points, ([x, y]) => [x, y]))),
+  );
+};

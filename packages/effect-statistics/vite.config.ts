@@ -16,6 +16,7 @@ export default defineConfig({
       index: "src/index.ts",
       Integrate: "src/Integrate.ts",
       Interpolate: "src/Interpolate.ts",
+      Kde: "src/Kde.ts",
       Linalg: "src/Linalg.ts",
       Mcmc: "src/Mcmc.ts",
       MonteCarlo: "src/MonteCarlo.ts",

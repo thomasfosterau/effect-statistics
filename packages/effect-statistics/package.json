@@ -83,6 +83,11 @@
       "types": "./dist/Interpolate.d.ts",
       "default": "./dist/Interpolate.js"
     },
+    "./Kde": {
+      "effect-statistics-source": "./src/Kde.ts",
+      "types": "./dist/Kde.d.ts",
+      "default": "./dist/Kde.js"
+    },
     "./Linalg": {
       "effect-statistics-source": "./src/Linalg.ts",
       "types": "./dist/Linalg.d.ts",
