@@ -33,24 +33,33 @@ Distribution.binomial(1_000_000, 0.52).sample(source); // exact for any n
 Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000));
 ```
 
-| Distribution                       | Algorithm                                                                        |
-| ---------------------------------- | -------------------------------------------------------------------------------- |
-| `normal`                           | Box–Muller; a fill uses both values of each pair                                 |
-| `gamma`                            | Marsaglia and Tsang, boosted by `U^(1/shape)` below shape 1                      |
-| `beta`                             | Jöhnk (in log space for tiny shapes) when both shapes are at most 1, else gammas |
-| `binomial`                         | Beta-distributed order statistics (Knuth) down to `n·p < 30`, then inversion     |
-| `poisson`                          | Multiplying uniforms below 10, Hörmann's PTRS from 10                            |
-| `categorical`                      | Vose's alias table: one double per draw                                          |
-| `dirichlet`                        | Normalised gammas, or beta stick-breaking when every alpha is below 0.1          |
-| `lognormal`, `studentT`            | `exp` of a normal; a normal over the root of a scaled chi-squared                |
-| `uniform`, `exponential`, `pareto` | Inversion                                                                        |
-| `negativeBinomial`                 | Gamma–Poisson mixture (any real `r > 0`)                                         |
-| `hypergeometric`                   | Inversion walking out from the mode: about one standard deviation of steps       |
-| `multinomial`                      | Conditional binomials; `dirichletMultinomial` draws its probabilities first      |
-| `truncated`                        | Inversion from whichever tail holds the interval                                 |
-| `mixture`                          | An alias table picks the component                                               |
+| Distribution                                                                                                                    | Algorithm                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `normal`                                                                                                                        | Box–Muller; a fill uses both values of each pair                                 |
+| `gamma`                                                                                                                         | Marsaglia and Tsang, boosted by `U^(1/shape)` below shape 1                      |
+| `beta`                                                                                                                          | Jöhnk (in log space for tiny shapes) when both shapes are at most 1, else gammas |
+| `binomial`                                                                                                                      | Beta-distributed order statistics (Knuth) down to `n·p < 30`, then inversion     |
+| `poisson`                                                                                                                       | Multiplying uniforms below 10, Hörmann's PTRS from 10                            |
+| `categorical`                                                                                                                   | Vose's alias table: one double per draw                                          |
+| `dirichlet`                                                                                                                     | Normalised gammas, or beta stick-breaking when every alpha is below 0.1          |
+| `lognormal`, `studentT`                                                                                                         | `exp` of a normal; a normal over the root of a scaled chi-squared                |
+| `uniform`, `exponential`, `pareto`                                                                                              | Inversion                                                                        |
+| `negativeBinomial`                                                                                                              | Gamma–Poisson mixture (any real `r > 0`)                                         |
+| `hypergeometric`                                                                                                                | Inversion walking out from the mode: about one standard deviation of steps       |
+| `multinomial`                                                                                                                   | Conditional binomials; `dirichletMultinomial` draws its probabilities first      |
+| `truncated`                                                                                                                     | Inversion from whichever tail holds the interval                                 |
+| `mixture`                                                                                                                       | An alias table picks the component                                               |
+| `weibull`, `gumbel`, `generalisedExtremeValue`, `generalisedPareto`, `logistic`, `cauchy`, `laplace`, `triangular`, `geometric` | Inversion                                                                        |
+| `chi`, `chiSquared`, `inverseGamma`, `betaPrime`, `f`                                                                           | Gammas, or ratios of gammas                                                      |
+| `vonMises`                                                                                                                      | Best and Fisher's rejection sampler, as NumPy's                                  |
+| `skewNormal`                                                                                                                    | `δ·                                                                              | U   | + √(1 − δ²)·V`for standard normals`U`, `V` |
+| `betaBinomial`                                                                                                                  | A binomial of a beta draw                                                        |
+| `zeroInflated`, `hurdle`                                                                                                        | A coin for the zero, then the count (rejection or tail inversion for the hurdle) |
+| `wishart`, `inverseWishart`                                                                                                     | Bartlett's decomposition                                                         |
+| `lkj`                                                                                                                           | Canonical partial correlations, as Stan's `lkj_corr_cholesky_rng`                |
+| `matrixNormal`                                                                                                                  | `M + A·Z·Bᵀ` through both Cholesky factors                                       |
 
-`Linalg` works in f64 at the sizes models use (up to about a thousand). Operations that can fail on a valid input return a `Result` (`SingularMatrixError`, `NotPositiveDefiniteError`); a shape mismatch throws a `DimensionError`. `Distribution.multivariateNormal` and `multivariateT` sample through the Cholesky factor.
+`Linalg` works in f64 at the sizes models use (up to about a thousand). Operations that can fail on a valid input return a `Result` (`SingularMatrixError`, `NotPositiveDefiniteError`); a shape mismatch throws a `DimensionError`. `Distribution.multivariateNormal` and `multivariateT` sample through the Cholesky factor; the matrix-variate families (`wishart`, `inverseWishart`, `lkj`, `matrixNormal`) draw and score `Linalg.Matrix` values.
 
 `Glm` fits match R's `glm`, `sandwich::vcovHC` and `nnet::multinom` (`tests/fixtures/glm.json`, from R 4.3). Fitting is IRLS as in R's `glm.fit`, with the same starting values and link clamps; probit and cloglog converge only linearly, so pass a smaller `tolerance` for more digits.
 

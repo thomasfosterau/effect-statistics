@@ -82,11 +82,13 @@ export const crossing = (
   let hi = hiIn;
   if (lo === hi) return lo;
   if (!Number.isFinite(lo)) {
-    lo = Math.min(-1, hi - 1);
+    // With both ends infinite, widen downwards from zero.
+    const anchor = Number.isFinite(hi) ? hi : 0;
+    lo = Math.min(-1, anchor - 1);
     let width = 1;
     while (f(lo) > target && Number.isFinite(lo)) {
       width *= 2;
-      lo = hi - width;
+      lo = anchor - width;
     }
   }
   if (!Number.isFinite(hi)) {
