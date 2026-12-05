@@ -53,6 +53,11 @@
       "types": "./dist/Special.d.ts",
       "default": "./dist/Special.js"
     },
+    "./Summary": {
+      "effect-statistics-source": "./src/Summary.ts",
+      "types": "./dist/Summary.d.ts",
+      "default": "./dist/Summary.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -36,3 +36,11 @@ export * as Roots from "./Roots.ts";
  * @since 0.2.0
  */
 export * as Special from "./Special.ts";
+
+/**
+ * Descriptive statistics: mergeable weighted moments, quantiles, histograms,
+ * covariance, the Gini coefficient and grouped reductions.
+ *
+ * @since 0.2.0
+ */
+export * as Summary from "./Summary.ts";

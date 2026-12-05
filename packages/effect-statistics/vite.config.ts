@@ -10,6 +10,7 @@ export default defineConfig({
       Linalg: "src/Linalg.ts",
       Roots: "src/Roots.ts",
       Special: "src/Special.ts",
+      Summary: "src/Summary.ts",
     },
     platform: "neutral",
     unbundle: true,
