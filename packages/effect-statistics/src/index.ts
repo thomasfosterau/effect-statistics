@@ -30,6 +30,14 @@ export * as Draws from "./Draws.ts";
 export * as Fft from "./Fft.ts";
 
 /**
+ * Fitting distributions to data: maximum likelihood and the method of
+ * moments, returning the fitted distribution and its log-likelihood.
+ *
+ * @since 0.3.0
+ */
+export * as Fit from "./Fit.ts";
+
+/**
  * Generalised linear models: least squares, logistic, probit and Poisson
  * regression, multinomial logit and sandwich standard errors.
  *
