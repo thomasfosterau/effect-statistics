@@ -1,0 +1,31 @@
+{
+  "name": "@thomasfosterau/effect-statistics-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workspace root for effect-statistics.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thomasfosterau/effect-statistics.git"
+  },
+  "type": "module",
+  "scripts": {
+    "changeset": "changeset",
+    "version": "changeset version && vp fmt && pnpm install --lockfile-only",
+    "prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@enfect/oxlint": "catalog:",
+    "@types/node": "catalog:",
+    "fallow": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

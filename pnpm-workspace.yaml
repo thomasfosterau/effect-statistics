@@ -1,0 +1,41 @@
+# Every external version lives here (`catalogMode: strict`); package.json files
+# reference only `catalog:` and `catalog:peers`. After editing, run
+# `vp install` and commit pnpm-lock.yaml.
+packages:
+  - packages/*
+
+catalogMode: strict
+
+catalog:
+  "@changesets/changelog-github": ^2.0.0
+  "@changesets/cli": ^3.1.0
+  # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
+  # listed in its README; move it together with vite-plus and typescript.
+  "@effect/tsgo": 0.74.1
+  # The Effect line: `effect` and `@effect/vitest` share one exact version.
+  "@effect/vitest": 4.2.0
+  "@enfect/oxlint": ^0.10.1
+  "@types/node": ^26.6.11
+  effect: 4.2.0
+  fallow: 3.51.0
+  fast-check: ^4.11.0
+  typescript: 7.0.2
+  vite-plus: 1.8.0
+  vitest: 5.1.1
+
+catalogs:
+  peers:
+    effect: ^4.2.0
+
+overrides:
+  # vite-plus ships its own build of Vite; keep every package on it.
+  vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
+
+onlyBuiltDependencies:
+  - "@effect/tsgo"
+  - fallow
+
+# Vite+ selects Node.js (.node-version) and pnpm (packageManager); pnpm
+# must not download or switch to its own.
+runtimeOnFail: ignore
+pmOnFail: ignore
