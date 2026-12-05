@@ -53,6 +53,11 @@
       "types": "./dist/Linalg.d.ts",
       "default": "./dist/Linalg.js"
     },
+    "./Mcmc": {
+      "effect-statistics-source": "./src/Mcmc.ts",
+      "types": "./dist/Mcmc.d.ts",
+      "default": "./dist/Mcmc.js"
+    },
     "./MonteCarlo": {
       "effect-statistics-source": "./src/MonteCarlo.ts",
       "types": "./dist/MonteCarlo.d.ts",

@@ -39,6 +39,14 @@ export * as Glm from "./Glm.ts";
 export * as Linalg from "./Linalg.ts";
 
 /**
+ * Markov chain Monte Carlo: adaptive Metropolis, slice sampling, and
+ * Pólya-Gamma Gibbs for logistic models with random intercepts.
+ *
+ * @since 0.2.0
+ */
+export * as Mcmc from "./Mcmc.ts";
+
+/**
  * Monte Carlo simulation with a random stream keyed by each draw, so
  * slices of a run reproduce the whole, and early stopping at a precision.
  *

@@ -10,6 +10,7 @@ export default defineConfig({
       Draws: "src/Draws.ts",
       Glm: "src/Glm.ts",
       Linalg: "src/Linalg.ts",
+      Mcmc: "src/Mcmc.ts",
       MonteCarlo: "src/MonteCarlo.ts",
       Multilevel: "src/Multilevel.ts",
       Optimise: "src/Optimise.ts",

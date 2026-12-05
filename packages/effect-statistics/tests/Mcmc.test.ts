@@ -1,0 +1,118 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Draws from "../src/Draws.ts";
+import * as Kernel from "../src/internal/mcmc.ts";
+import * as Linalg from "../src/Linalg.ts";
+import * as Mcmc from "../src/Mcmc.ts";
+import fixtures from "./fixtures/mcmc.json" with { type: "json" };
+import { seeded } from "./helpers/source.ts";
+
+const stream = (chain: number) => seeded(9_973 * chain + 5);
+
+/** Within `k` Monte Carlo standard errors of the reference (plus its own small error). */
+const assertWithinMcse = (
+  draws: Draws.Draws,
+  parameter: string,
+  expected: number,
+  k: number,
+  floor = 0,
+) => {
+  const [s] = Draws.summarise(
+    Draws.derive(draws, parameter, (r) => r[draws.parameters.indexOf(parameter)] ?? 0),
+  );
+  const mean = s?.mean ?? Number.NaN;
+  const mcse = s?.mcseMean ?? Number.NaN;
+  assert.isAtMost(
+    Math.abs(mean - expected),
+    k * mcse + floor,
+    `${parameter}: ${mean} vs ${expected} (mcse ${mcse})`,
+  );
+};
+
+const assertConverged = (draws: Draws.Draws) =>
+  Arr.forEach(draws.parameters, (p) => {
+    assert.isBelow(Draws.rhat(draws, p), 1.01, `${p} R-hat`);
+    assert.isAbove(Draws.essBulk(draws, p), 400, `${p} bulk ESS`);
+  });
+
+const { exact, multilevel } = fixtures;
+const exactDesign = Linalg.fromRows(Arr.map(exact.x, (v) => [1, v]));
+
+describe("Mcmc", () => {
+  it("Pólya-Gamma draws have the right mean", () => {
+    const source = seeded(1);
+    Arr.forEach([0, 0.5, 2, 7], (z) => {
+      const n = 20_000;
+      const xs = Arr.makeBy(n, () => Kernel.polyaGamma(source, 1, z));
+      const mean = Arr.reduce(xs, 0, (s, x) => s + x) / n;
+      const sd = Math.sqrt(Arr.reduce(xs, 0, (s, x) => s + (x - mean) ** 2) / (n - 1));
+      const expected = z === 0 ? 0.25 : Math.tanh(z / 2) / (2 * z);
+      assert.isAtMost(Math.abs(mean - expected), (4 * sd) / Math.sqrt(n), `z = ${z}`);
+    });
+    // PG(3, z) is the sum of three PG(1, z).
+    const three = Arr.makeBy(20_000, () => Kernel.polyaGamma(source, 3, 1));
+    assert.closeTo(Arr.reduce(three, 0, (s, x) => s + x) / 20_000, (3 * Math.tanh(0.5)) / 2, 0.01);
+  });
+
+  it("Metropolis, slice and Pólya-Gamma Gibbs recover an exact logistic posterior", () => {
+    const logDensity = Mcmc.logisticLogDensity(exactDesign, exact.y);
+    const parameters = ["beta[0]", "beta[1]"];
+    const runs = [
+      Mcmc.metropolis(logDensity, [0, 0], { parameters, stream, draws: 3000 }).draws,
+      Mcmc.slice(logDensity, [0, 0], { parameters, stream }).draws,
+      Mcmc.logistic(exactDesign, exact.y, { stream }).draws,
+    ];
+    Arr.forEach(runs, (draws) => {
+      assertConverged(draws);
+      Arr.forEach(parameters, (p, j) => assertWithinMcse(draws, p, exact.mean[j] ?? 0, 4));
+      const [s0, s1] = Draws.summarise(draws);
+      assert.closeTo(s0?.standardDeviation ?? 0, exact.sd[0] ?? 0, 0.06 * (exact.sd[0] ?? 0));
+      assert.closeTo(s1?.standardDeviation ?? 0, exact.sd[1] ?? 0, 0.06 * (exact.sd[1] ?? 0));
+    });
+  });
+
+  it("Metropolis adapts to an acceptance rate near 0.234 in two dimensions", () => {
+    const logDensity = (x: Float64Array) => {
+      const a = x[0] ?? 0;
+      const b = x[1] ?? 0;
+      return -(a * a - 1.8 * a * b + b * b) / (2 * 0.19);
+    };
+    const run = Mcmc.metropolis(logDensity, [2, -2], {
+      parameters: ["a", "b"],
+      stream,
+      draws: 4000,
+    });
+    Arr.forEach(run.acceptance, (rate) => assert.isTrue(rate > 0.15 && rate < 0.45, `${rate}`));
+    assertConverged(run.draws);
+  });
+
+  it("Pólya-Gamma Gibbs with random intercepts matches rstanarm's stan_glmer", () => {
+    const design = Linalg.fromRows(Arr.map(multilevel.x, (v) => [1, v]));
+    const run = Mcmc.logistic(design, multilevel.y, {
+      stream,
+      random: [{ name: "g", levels: multilevel.g, count: 15 }],
+      warmup: 500,
+      draws: 1500,
+    });
+    const { draws } = run;
+    assertConverged(
+      Draws.make(
+        draws.chains,
+        draws.draws,
+        draws.parameters.slice(0, 3),
+        Float64Array.from(
+          Arr.flatMap(Arr.range(0, draws.chains * draws.draws - 1), (i) =>
+            Array.from(
+              draws.data.subarray(i * draws.parameters.length, i * draws.parameters.length + 3),
+            ),
+          ),
+        ),
+      ),
+    );
+    // The reference has 20,000 draws; allow for its error and ours.
+    assertWithinMcse(draws, "beta[0]", multilevel.beta[0] ?? 0, 4, 0.01);
+    assertWithinMcse(draws, "beta[1]", multilevel.beta[1] ?? 0, 4, 0.005);
+    assertWithinMcse(draws, "sigma[g]", multilevel.sigma, 4, 0.01);
+    Arr.forEach(multilevel.effects, (e, l) => assertWithinMcse(draws, `g[${l}]`, e, 4, 0.01));
+  });
+});

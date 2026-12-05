@@ -14,6 +14,7 @@ The core of [effect-statistics](../../README.md), with no native or platform dep
 | `Draws`        | Chains × draws × named parameters: central and HDI intervals, event probabilities, count distributions; rank-normalised split R-hat, bulk and tail ESS and MCSE as in R's `posterior`                             |
 | `MonteCarlo`   | Simulation into `Draws` with a stream keyed by draw (slices reproduce the whole run), and stopping at a target standard error                                                                                     |
 | `Multilevel`   | Binomial and Poisson GLMMs by the Laplace approximation (lme4's `glmer`): random intercepts and correlated slopes for several factors, prediction, and approximate posterior `Draws`                              |
+| `Mcmc`         | Adaptive random-walk Metropolis, slice sampling, and Pólya-Gamma Gibbs for logistic models with random intercepts; several keyed chains into `Draws`                                                              |
 | `Survey`       | Raking, linear, bounded and raking-ratio calibration, post-stratification (as R's `survey`), Kish's effective sample size and design effect, post-stratified cell estimates and their `Draws` by area             |
 
 A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean`, `variance`, `logDensity`, `density`, `cdf`, `survival`, `quantile` and `inverseSurvival`. Densities use Loader's saddle-point method (as R's `dbinom` does), and CDFs and quantiles go through the incomplete gamma and beta functions, so they stay accurate in the tails and for large parameters; the tests check them against SciPy and mpmath. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
@@ -50,6 +51,8 @@ Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000))
 `Draws`' diagnostics match R's `posterior` 1.5 (`tests/fixtures/draws.json`). `MonteCarlo` takes a stream factory rather than a generator: key it by the draw (effect-ext's `Random.philox(seed, { stream: draw })`), and any split of a run across workers reproduces it.
 
 `Multilevel` matches lme4's `glmer` (Laplace, `nAGQ = 1`) on `cbpp`, correlated random slopes, two crossed factors and a Poisson model with an offset (`tests/fixtures/multilevel.json`). The fixtures were fitted with `tolPwrss = 1e-13`: at lme4's default tolerance its conditional modes stop early and its log-likelihood is about 3e-4 lower. The random effects are held densely, which suits a few hundred levels in all; a sparse factorisation for more is future work.
+
+`Mcmc`'s samplers recover an exact logistic posterior (by quadrature) and the Pólya-Gamma Gibbs sampler with random intercepts matches rstanarm's `stan_glmer` with the same priors (`tests/fixtures/mcmc.json`), each within Monte Carlo error.
 
 `Summary` works on plain arrays and typed arrays. Its timings over a million rows are in `tests/bench/summary.ts` (`node --experimental-strip-types tests/bench/summary.ts`).
 
