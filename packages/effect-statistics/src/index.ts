@@ -15,12 +15,28 @@
 export * as Distribution from "./Distribution.ts";
 
 /**
+ * Generalised linear models: least squares, logistic, probit and Poisson
+ * regression, multinomial logit and sandwich standard errors.
+ *
+ * @since 0.2.0
+ */
+export * as Glm from "./Glm.ts";
+
+/**
  * Dense linear algebra: products, LU, Cholesky, QR, the symmetric
  * eigendecomposition, solves and least squares.
  *
  * @since 0.2.0
  */
 export * as Linalg from "./Linalg.ts";
+
+/**
+ * Minimisation: Brent's method, Nelder–Mead, L-BFGS and damped Newton, with
+ * typed failures when a search stops short.
+ *
+ * @since 0.2.0
+ */
+export * as Optimise from "./Optimise.ts";
 
 /**
  * Root finding: bisection, Brent's method and fixed-point iteration.

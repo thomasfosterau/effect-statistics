@@ -38,10 +38,20 @@
       "types": "./dist/Distribution.d.ts",
       "default": "./dist/Distribution.js"
     },
+    "./Glm": {
+      "effect-statistics-source": "./src/Glm.ts",
+      "types": "./dist/Glm.d.ts",
+      "default": "./dist/Glm.js"
+    },
     "./Linalg": {
       "effect-statistics-source": "./src/Linalg.ts",
       "types": "./dist/Linalg.d.ts",
       "default": "./dist/Linalg.js"
+    },
+    "./Optimise": {
+      "effect-statistics-source": "./src/Optimise.ts",
+      "types": "./dist/Optimise.d.ts",
+      "default": "./dist/Optimise.js"
     },
     "./Roots": {
       "effect-statistics-source": "./src/Roots.ts",
