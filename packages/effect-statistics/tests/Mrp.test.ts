@@ -1,0 +1,114 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Schema from "effect/Schema";
+import * as Linalg from "../src/Linalg.ts";
+import * as Mrp from "../src/Mrp.ts";
+import * as Multilevel from "../src/Multilevel.ts";
+import fixtures from "./fixtures/mrp.json" with { type: "json" };
+import { assertSuccess } from "./helpers/result.ts";
+import { seeded } from "./helpers/source.ts";
+
+const stream = (chain: number) => seeded(31 * chain + 7);
+const { cells, sample } = fixtures;
+
+const base = {
+  outcome: { column: "vote" },
+  fixed: ["female"],
+  random: ["state", "age", "eth"],
+  cells: { count: "n", area: "state" },
+} as const;
+
+const laplace: Mrp.Config = { ...base, method: { _tag: "laplace", draws: 2000 } };
+const mcmc: Mrp.Config = {
+  ...base,
+  method: { _tag: "mcmc", chains: 4, warmup: 500, draws: 750, priorSd: 2.5, sigmaRate: 1 },
+};
+
+describe("Mrp", () => {
+  it("the Laplace fit's plug-in estimates match lme4's", () => {
+    const n = sample.vote.length;
+    const design = Linalg.fromRows(Arr.makeBy(n, (i) => [1, sample.female[i] ?? 0]));
+    const fit = assertSuccess(
+      Multilevel.fit(
+        design,
+        sample.vote,
+        Arr.map(["state", "age", "eth"] as const, (name) => ({ name, levels: sample[name] })),
+        { family: "binomial" },
+      ),
+    );
+    const cellDesign = Linalg.fromRows(Arr.map(cells.female, (f) => [1, f]));
+    const p = Multilevel.predict(
+      fit,
+      cellDesign,
+      Arr.map(["state", "age", "eth"] as const, (name) => ({ levels: cells[name] })),
+    );
+    Arr.forEach(fixtures.plugin, (expected, a) => {
+      const k = Arr.filter(Arr.range(0, cells.n.length - 1), (c) => cells.state[c] === a);
+      const total = Arr.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0));
+      const estimate = Arr.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0) * (p[c] ?? 0)) / total;
+      assert.closeTo(estimate, expected, 1e-5, `state ${a}`);
+    });
+  });
+
+  it("the MCMC method matches rstanarm's posterior by state", () => {
+    const run = assertSuccess(Mrp.run(mcmc, sample, cells, stream));
+    assert.strictEqual(run.method, "mcmc");
+    Arr.forEach(run.estimates, (e, a) => {
+      const sd = fixtures.bayesSd[a] ?? 0;
+      assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.25 * sd + 0.002, `state ${a} mean`);
+      assert.closeTo(e.standardDeviation, sd, 0.2 * sd, `state ${a} sd`);
+      assert.isTrue(e.lower < e.mean && e.mean < e.upper);
+    });
+  }, 60_000);
+
+  it("the Laplace method agrees with the full posterior, changing only the config", () => {
+    const run = assertSuccess(Mrp.run(laplace, sample, cells, stream));
+    assert.strictEqual(run.method, "laplace");
+    Arr.forEach(run.estimates, (e, a) => {
+      const sd = fixtures.bayesSd[a] ?? 0;
+      assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.5 * sd + 0.005, `state ${a} mean`);
+    });
+    assert.isTrue(run.overall.lower < run.overall.upper);
+    // Results are data.
+    const encoded = Schema.encodeSync(Mrp.Estimates)(run);
+    assert.notProperty(encoded, "areaDraws");
+    assert.strictEqual(encoded.estimates.length, fixtures.plugin.length);
+  });
+
+  it("configs decode from JSON-shaped data, and missing columns are config errors", () => {
+    const decoded = Schema.decodeSync(Mrp.Config)({
+      ...base,
+      method: { _tag: "mcmc", chains: 2, warmup: 100, draws: 100 },
+      raking: [{ column: "age", targets: [1, 1, 1, 1, 1] }],
+    });
+    assert.strictEqual(decoded.method._tag, "mcmc");
+    assert.throws(
+      () => Mrp.run({ ...laplace, random: ["region"] }, sample, cells, stream),
+      Mrp.ConfigError,
+    );
+  });
+
+  it("raking targets add weighted direct estimates", () => {
+    const totals = Arr.makeBy(5, (age) =>
+      Arr.reduce(Arr.range(0, cells.n.length - 1), 0, (s, c) =>
+        cells.age[c] === age ? s + (cells.n[c] ?? 0) : s,
+      ),
+    );
+    const run = assertSuccess(
+      Mrp.run(
+        {
+          ...laplace,
+          method: { _tag: "laplace", draws: 200 },
+          raking: [{ column: "age", targets: totals }],
+        },
+        sample,
+        cells,
+        stream,
+      ),
+    );
+    Arr.forEach(run.estimates, (e) => {
+      assert.isDefined(e.direct);
+      assert.isTrue((e.direct ?? -1) >= 0 && (e.direct ?? 2) <= 1);
+    });
+  });
+});

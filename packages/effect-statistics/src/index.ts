@@ -13,3 +13,122 @@
  * @since 0.1.0
  */
 export * as Distribution from "./Distribution.ts";
+
+/**
+ * Draws from simulations and posteriors: intervals, event probabilities,
+ * count distributions, and R-hat and effective sample sizes.
+ *
+ * @since 0.2.0
+ */
+export * as Draws from "./Draws.ts";
+
+/**
+ * Generalised linear models: least squares, logistic, probit and Poisson
+ * regression, multinomial logit and sandwich standard errors.
+ *
+ * @since 0.2.0
+ */
+export * as Glm from "./Glm.ts";
+
+/**
+ * Dense linear algebra: products, LU, Cholesky, QR, the symmetric
+ * eigendecomposition, solves and least squares.
+ *
+ * @since 0.2.0
+ */
+export * as Linalg from "./Linalg.ts";
+
+/**
+ * Markov chain Monte Carlo: adaptive Metropolis, slice sampling, and
+ * Pólya-Gamma Gibbs for logistic models with random intercepts.
+ *
+ * @since 0.2.0
+ */
+export * as Mcmc from "./Mcmc.ts";
+
+/**
+ * Monte Carlo simulation with a random stream keyed by each draw, so
+ * slices of a run reproduce the whole, and early stopping at a precision.
+ *
+ * @since 0.2.0
+ */
+export * as MonteCarlo from "./MonteCarlo.ts";
+
+/**
+ * Multilevel regression and post-stratification, configured as data: the
+ * outcome, effects, fitting method (Laplace or MCMC), raking and cells.
+ *
+ * @since 0.2.0
+ */
+export * as Mrp from "./Mrp.ts";
+
+/**
+ * Multilevel generalised linear models by the Laplace approximation, as
+ * lme4's glmer fits them, with approximate posterior draws.
+ *
+ * @since 0.2.0
+ */
+export * as Multilevel from "./Multilevel.ts";
+
+/**
+ * Minimisation: Brent's method, Nelder–Mead, L-BFGS and damped Newton, with
+ * typed failures when a search stops short.
+ *
+ * @since 0.2.0
+ */
+export * as Optimise from "./Optimise.ts";
+
+/**
+ * Root finding: bisection, Brent's method and fixed-point iteration.
+ *
+ * @since 0.2.0
+ */
+export * as Roots from "./Roots.ts";
+
+/**
+ * Scores for probabilistic forecasts: Brier and log scores, CRPS for a
+ * normal or from draws, interval scores and calibration tables.
+ *
+ * @since 0.2.0
+ */
+export * as Scoring from "./Scoring.ts";
+
+/**
+ * Special functions: gamma, beta and their incomplete forms, the error
+ * function and the normal quantile.
+ *
+ * @since 0.2.0
+ */
+export * as Special from "./Special.ts";
+
+/**
+ * Linear Gaussian state-space models: the Kalman filter and smoother,
+ * forecasts, maximum-likelihood fitting and a local level with house effects.
+ *
+ * @since 0.2.0
+ */
+export * as StateSpace from "./StateSpace.ts";
+
+/**
+ * Descriptive statistics: mergeable weighted moments, quantiles, histograms,
+ * covariance, the Gini coefficient and grouped reductions.
+ *
+ * @since 0.2.0
+ */
+export * as Summary from "./Summary.ts";
+
+/**
+ * Survey weights: raking, calibration and post-stratification, Kish's
+ * effective sample size, and post-stratified cell estimates.
+ *
+ * @since 0.2.0
+ */
+export * as Survey from "./Survey.ts";
+
+/**
+ * Classical tests and intervals: t-tests, chi-squared and
+ * Kolmogorov–Smirnov tests, Wilson and Clopper–Pearson intervals.
+ *
+ * @since 0.2.0
+ */
+export * as Test from "./Test.ts";

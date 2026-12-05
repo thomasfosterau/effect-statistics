@@ -1,0 +1,152 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
+import * as Draws from "../src/Draws.ts";
+import * as Linalg from "../src/Linalg.ts";
+import * as Multilevel from "../src/Multilevel.ts";
+import fixtures from "./fixtures/multilevel.json" with { type: "json" };
+import { assertSuccess } from "./helpers/result.ts";
+import { seeded } from "./helpers/source.ts";
+
+/** R's JSON writer unboxes length-one vectors; box them again. */
+const list = (v: number | ReadonlyArray<number>): ReadonlyArray<number> =>
+  P.isNumber(v) ? [v] : v;
+
+const rowsOf = (
+  v: ReadonlyArray<number | ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<number>> => Arr.map(v, list);
+
+const assertRelative = (
+  actual: ReadonlyArray<number>,
+  expected: ReadonlyArray<number>,
+  tolerance: number,
+  label: string,
+) =>
+  Arr.forEach(expected, (e, i) =>
+    assert.isAtMost(
+      Math.abs((actual[i] ?? Number.NaN) - e),
+      tolerance * Math.max(1, Math.abs(e)),
+      `${label}[${i}]: ${actual[i]} vs ${e}`,
+    ),
+  );
+
+interface Expected {
+  readonly coefficients: ReadonlyArray<number>;
+  readonly standardErrors: ReadonlyArray<number>;
+  readonly theta: number | ReadonlyArray<number>;
+  readonly logLikelihood: number;
+  readonly aic: number;
+  readonly sds: ReadonlyArray<number | ReadonlyArray<number>>;
+  readonly modes: ReadonlyArray<ReadonlyArray<number | ReadonlyArray<number>>>;
+}
+
+const assertMatchesLme4 = (fit: Multilevel.Fit, expected: Expected, label: string) => {
+  assertRelative(fit.coefficients, expected.coefficients, 1e-5, `${label} coefficients`);
+  assertRelative(fit.theta, list(expected.theta), 1e-5, `${label} theta`);
+  assertRelative(fit.standardErrors, expected.standardErrors, 1e-3, `${label} standard errors`);
+  assertRelative(
+    [fit.logLikelihood, fit.aic],
+    [expected.logLikelihood, expected.aic],
+    1e-8,
+    `${label} log-likelihood`,
+  );
+  Arr.forEach(fit.random, (r, k) => {
+    assertRelative(r.standardDeviations, list(expected.sds[k] ?? []), 1e-4, `${label} sd ${k}`);
+    assertRelative(
+      r.modes.flat(),
+      rowsOf(expected.modes[k] ?? []).flat(),
+      1e-3,
+      `${label} modes ${k}`,
+    );
+  });
+};
+
+describe("Multilevel", () => {
+  it("random intercepts on lme4's cbpp data match glmer", () => {
+    const { cbpp } = fixtures;
+    const fit = assertSuccess(
+      Multilevel.fit(
+        Linalg.fromRows(cbpp.design),
+        cbpp.y,
+        [{ name: "herd", levels: list(cbpp.levels[0] ?? []) }],
+        { family: "binomial", trials: cbpp.trials },
+      ),
+    );
+    assertMatchesLme4(fit, cbpp, "cbpp");
+  });
+
+  it("correlated random slopes match glmer", () => {
+    const { slopes } = fixtures;
+    const n = slopes.y.length;
+    const z = Linalg.fromRows(Arr.makeBy(n, (i) => [1, slopes.x[i] ?? 0]));
+    const fit = assertSuccess(
+      Multilevel.fit(
+        Linalg.fromRows(slopes.design),
+        slopes.y,
+        [
+          {
+            name: "g",
+            levels: list(slopes.levels[0] ?? []),
+            design: z,
+            terms: ["(Intercept)", "x"],
+          },
+        ],
+        { family: "binomial" },
+      ),
+    );
+    assertMatchesLme4(fit, slopes, "slopes");
+    assert.strictEqual(fit.random[0]?.correlations.length, 2);
+  });
+
+  it("two crossed factors match glmer", () => {
+    const { crossed } = fixtures;
+    const fit = assertSuccess(
+      Multilevel.fit(
+        Linalg.fromRows(crossed.design),
+        crossed.y,
+        [
+          { name: "state", levels: list(crossed.levels[0] ?? []) },
+          { name: "age", levels: list(crossed.levels[1] ?? []) },
+        ],
+        { family: "binomial" },
+      ),
+    );
+    assertMatchesLme4(fit, crossed, "crossed");
+  });
+
+  const { poisson } = fixtures;
+  const poissonDesign = Linalg.fromRows(poisson.design);
+  const poissonLevels = list(poisson.levels[0] ?? []);
+  const fitPoisson = () =>
+    assertSuccess(
+      Multilevel.fit(poissonDesign, poisson.y, [{ name: "g", levels: poissonLevels }], {
+        family: "poisson",
+        offset: poisson.offset,
+      }),
+    );
+
+  it("Poisson with an offset matches glmer", () =>
+    assertMatchesLme4(fitPoisson(), poisson, "poisson"));
+
+  it("predictions reproduce the fit, and draws centre on it", () => {
+    const fit = fitPoisson();
+    const design = poissonDesign;
+    const levels = poissonLevels;
+    // Predicting the fitted rows reproduces the fitted means.
+    assertRelative(
+      Array.from(Multilevel.predict(fit, design, [{ levels }], poisson.offset)),
+      Array.from(fit.fitted),
+      1e-10,
+      "predict",
+    );
+    const draws = fit.draws(seeded(4), 4000);
+    const [intercept = 0, slope = 0] = fit.coefficients;
+    const [, slopeSe = 0] = fit.standardErrors;
+    const meanOf = Draws.summarise(draws).map((s) => [s.mean, s.standardDeviation, s.mcseMean]);
+    const [[mean0 = 0, , mcse0 = 1] = [], [, sd1 = 0] = []] = meanOf;
+    assert.closeTo(mean0, intercept, 4 * mcse0);
+    assert.closeTo(sd1, slopeSe, 0.1 * slopeSe);
+    assert.isFinite(slope);
+    assert.strictEqual(draws.parameters[2], "g[0]");
+  });
+});

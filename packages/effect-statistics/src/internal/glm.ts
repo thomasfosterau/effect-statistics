@@ -1,0 +1,359 @@
+/**
+ * Iteratively reweighted least squares for generalised linear models,
+ * following R's `glm.fit`: the same starting values, link clamps and
+ * convergence test, so fits agree with R's to its tolerance.
+ *
+ * @internal
+ */
+
+import * as Arr from "effect/Array";
+import * as Linalg from "./linalg.ts";
+import * as Special from "./special.ts";
+
+const EPS = 2.220446049250313e-16;
+
+/** A link: `η = g(μ)`, its inverse and `dμ/dη`. */
+export interface LinkFunctions {
+  readonly link: (mu: number) => number;
+  readonly inverse: (eta: number) => number;
+  readonly derivative: (eta: number) => number;
+}
+
+const PROBIT_THRESHOLD = -Special.normalQuantile(EPS);
+
+export const links = {
+  identity: { link: (mu) => mu, inverse: (eta) => eta, derivative: () => 1 },
+  log: {
+    link: Math.log,
+    inverse: (eta) => Math.max(Math.exp(eta), EPS),
+    derivative: (eta) => Math.max(Math.exp(eta), EPS),
+  },
+  logit: {
+    link: Special.logit,
+    inverse: (eta) => {
+      const t = eta < -30 ? EPS : eta > 30 ? 1 / EPS : Math.exp(eta);
+      return t / (1 + t);
+    },
+    derivative: (eta) => {
+      if (eta < -30 || eta > 30) return EPS;
+      const t = Math.exp(eta);
+      return t / ((1 + t) * (1 + t));
+    },
+  },
+  probit: {
+    link: Special.normalQuantile,
+    inverse: (eta) =>
+      Special.normalCdf(Math.min(Math.max(eta, -PROBIT_THRESHOLD), PROBIT_THRESHOLD)),
+    derivative: (eta) => Math.max(Math.exp(-0.5 * eta * eta - Special.LN_SQRT_2PI), EPS),
+  },
+  cloglog: {
+    link: (mu) => Math.log(-Math.log1p(-mu)),
+    inverse: (eta) => Math.max(Math.min(-Math.expm1(-Math.exp(eta)), 1 - EPS), EPS),
+    derivative: (eta) => {
+      const e = Math.min(eta, 700);
+      return Math.max(Math.exp(e) * Math.exp(-Math.exp(e)), EPS);
+    },
+  },
+} satisfies Record<string, LinkFunctions>;
+
+/** A family: variance function, deviance residuals and starting means. */
+export interface FamilyFunctions {
+  readonly variance: (mu: number) => number;
+  /** The unit deviance, times the prior weight. */
+  readonly deviance: (y: number, mu: number, weight: number) => number;
+  readonly start: (y: number, weight: number) => number;
+  /** Whether the dispersion is estimated rather than fixed at 1. */
+  readonly estimatesDispersion: boolean;
+}
+
+/** `y·log(y/μ)`, which is 0 at `y = 0`. */
+const yLogYOverMu = (y: number, mu: number) => (y === 0 ? 0 : y * Math.log(y / mu));
+
+export const families = {
+  gaussian: {
+    variance: () => 1,
+    deviance: (y, mu, w) => w * (y - mu) * (y - mu),
+    start: (y) => y,
+    estimatesDispersion: true,
+  },
+  binomial: {
+    variance: (mu) => mu * (1 - mu),
+    deviance: (y, mu, w) => 2 * w * (yLogYOverMu(y, mu) + yLogYOverMu(1 - y, 1 - mu)),
+    start: (y, w) => (w * y + 0.5) / (w + 1),
+    estimatesDispersion: false,
+  },
+  poisson: {
+    variance: (mu) => mu,
+    deviance: (y, mu, w) => 2 * w * (yLogYOverMu(y, mu) - (y - mu)),
+    start: (y) => y + 0.1,
+    estimatesDispersion: false,
+  },
+} satisfies Record<string, FamilyFunctions>;
+
+/** A model's data, after the public module has checked shapes. */
+export interface Problem {
+  /** `n × p`, row-major. */
+  readonly x: Float64Array;
+  readonly n: number;
+  readonly p: number;
+  /** The response: for the binomial, the proportion of successes. */
+  readonly y: Float64Array;
+  /** Prior weights: for the binomial, these include the trials. */
+  readonly weights: Float64Array;
+  readonly offset: Float64Array;
+  readonly family: FamilyFunctions;
+  readonly link: LinkFunctions;
+}
+
+/** The state of an IRLS fit. */
+export interface State {
+  readonly coefficients: Float64Array;
+  readonly eta: Float64Array;
+  readonly mu: Float64Array;
+  readonly deviance: number;
+  readonly iterations: number;
+  readonly converged: boolean;
+  readonly rankDeficient: boolean;
+}
+
+const totalDeviance = (problem: Problem, mu: Float64Array): number => {
+  let d = 0;
+  for (let i = 0; i < problem.n; i++) {
+    d += problem.family.deviance(problem.y[i]!, mu[i]!, problem.weights[i]!);
+  }
+  return d;
+};
+
+/** `η = X·β + offset` and `μ = g⁻¹(η)`. */
+const predict = (problem: Problem, beta: Float64Array, eta: Float64Array, mu: Float64Array) => {
+  const { n, p, x } = problem;
+  for (let i = 0; i < n; i++) {
+    let s = problem.offset[i]!;
+    for (let j = 0; j < p; j++) s += x[i * p + j]! * beta[j]!;
+    eta[i] = s;
+    mu[i] = problem.link.inverse(s);
+  }
+};
+
+/** `√W·X` and `√W`. */
+export interface Whitened {
+  readonly sx: Float64Array;
+  readonly sqrtW: Float64Array;
+}
+
+/** `√W·X` for the working weights at `η`, `μ`. */
+export const whitened = (problem: Problem, eta: Float64Array, mu: Float64Array): Whitened => {
+  const { n, p, x } = problem;
+  const sx = new Float64Array(n * p);
+  const sqrtW = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = problem.link.derivative(eta[i]!);
+    const w = Math.sqrt((problem.weights[i]! * d * d) / problem.family.variance(mu[i]!));
+    sqrtW[i] = Number.isFinite(w) ? w : 0;
+    for (let j = 0; j < p; j++) sx[i * p + j] = x[i * p + j]! * sqrtW[i]!;
+  }
+  return { sx, sqrtW };
+};
+
+/** Whether `R` (from QR) has a diagonal entry too small for full column rank. */
+export const rankDeficient = (r: Float64Array, n: number, p: number): boolean => {
+  const scale = Linalg.maxAbs(r);
+  for (let i = 0; i < p; i++) {
+    if (!(Math.abs(r[i * p + i]!) > Math.max(n, p) * EPS * scale)) return true;
+  }
+  return false;
+};
+
+/** One weighted least-squares step: the coefficients for the working response at `η`, `μ`. */
+const step = (problem: Problem, eta: Float64Array, mu: Float64Array) => {
+  const { n, p } = problem;
+  const { sqrtW, sx } = whitened(problem, eta, mu);
+  const z = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const d = problem.link.derivative(eta[i]!);
+    z[i] = (eta[i]! - problem.offset[i]! + (problem.y[i]! - mu[i]!) / d) * sqrtW[i]!;
+  }
+  const { q, r } = Linalg.qr(sx, n, p);
+  if (rankDeficient(r, n, p)) return undefined;
+  const qtz = new Float64Array(p);
+  for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) qtz[j]! += q[i * p + j]! * z[i]!;
+  return Linalg.upperSolve(r, p, qtz);
+};
+
+/**
+ * IRLS from R's starting means, halving a step whose deviance is not finite,
+ * until the deviance changes by less than `tolerance` relative (R's test).
+ * `extra` iterations run past convergence to watch for separation.
+ */
+// fallow-ignore-next-line complexity -- R's glm.fit loop, kept step for step
+export const irls = (
+  problem: Problem,
+  tolerance: number,
+  maxIterations: number,
+  from?: State,
+): State => {
+  const { n, p } = problem;
+  const eta = new Float64Array(n);
+  const mu = new Float64Array(n);
+  let beta: Float64Array = new Float64Array(p);
+  if (from === undefined) {
+    for (let i = 0; i < n; i++) {
+      eta[i] = problem.link.link(problem.family.start(problem.y[i]!, problem.weights[i]!));
+      mu[i] = problem.link.inverse(eta[i]!);
+    }
+  } else {
+    eta.set(from.eta);
+    mu.set(from.mu);
+    beta = Float64Array.from(from.coefficients);
+  }
+  let devOld = totalDeviance(problem, mu);
+  const start = from?.iterations ?? 0;
+  for (let it = 1; it <= maxIterations; it++) {
+    const next = step(problem, eta, mu);
+    if (next === undefined) {
+      return {
+        coefficients: beta,
+        eta,
+        mu,
+        deviance: devOld,
+        iterations: start + it,
+        converged: false,
+        rankDeficient: true,
+      };
+    }
+    predict(problem, next, eta, mu);
+    let dev = totalDeviance(problem, mu);
+    for (let halvings = 0; !Number.isFinite(dev) && it > 1 && halvings < 30; halvings++) {
+      for (let j = 0; j < p; j++) next[j] = (next[j]! + beta[j]!) / 2;
+      predict(problem, next, eta, mu);
+      dev = totalDeviance(problem, mu);
+    }
+    beta = next;
+    if (Math.abs(dev - devOld) / (Math.abs(dev) + 0.1) < tolerance) {
+      return {
+        coefficients: beta,
+        eta,
+        mu,
+        deviance: dev,
+        iterations: start + it,
+        converged: true,
+        rankDeficient: false,
+      };
+    }
+    devOld = dev;
+  }
+  return {
+    coefficients: beta,
+    eta,
+    mu,
+    deviance: devOld,
+    iterations: start + maxIterations,
+    converged: false,
+    rankDeficient: false,
+  };
+};
+
+/** The largest `|η|` among the observations. */
+export const maxAbsEta = (eta: Float64Array): number => Linalg.maxAbs(eta);
+
+/** `(XᵀWX)⁻¹ = R⁻¹R⁻ᵀ` from `R` of the QR of `√W·X`. */
+export const unscaledCovariance = (r: Float64Array, p: number): Float64Array => {
+  const rInv = new Float64Array(p * p);
+  for (let j = 0; j < p; j++) {
+    const e = new Float64Array(p);
+    e[j] = 1;
+    const col = Linalg.upperSolve(r, p, e);
+    for (let i = 0; i < p; i++) rInv[i * p + j] = col[i]!;
+  }
+  const out = new Float64Array(p * p);
+  for (let i = 0; i < p; i++) {
+    for (let j = 0; j < p; j++) {
+      let s = 0;
+      for (let k = Math.max(i, j); k < p; k++) s += rInv[i * p + k]! * rInv[j * p + k]!;
+      out[i * p + j] = s;
+    }
+  }
+  return out;
+};
+
+/**
+ * The sandwich `U·Xᵀ·diag(ωᵢ)·X·U` for the unscaled covariance `U`, where
+ * `ωᵢ` are the squared estimating-function residuals, adjusted by `scale`.
+ */
+export const sandwich = (
+  x: Float64Array,
+  n: number,
+  p: number,
+  u: Float64Array,
+  omega: Float64Array,
+): Float64Array => {
+  const meat = new Float64Array(p * p);
+  for (let i = 0; i < n; i++) {
+    const w = omega[i]!;
+    if (w === 0) continue;
+    for (let j = 0; j < p; j++) {
+      const xj = x[i * p + j]! * w;
+      for (let k = 0; k < p; k++) meat[j * p + k]! += xj * x[i * p + k]!;
+    }
+  }
+  const um = Linalg.matmul(u, meat, p, p, p, new Float64Array(p * p));
+  return Linalg.matmul(um, u, p, p, p, new Float64Array(p * p));
+};
+
+/** The leverages `hᵢ = (√W·X·U·Xᵀ·√W)ᵢᵢ`. */
+export const leverages = (
+  sx: Float64Array,
+  n: number,
+  p: number,
+  u: Float64Array,
+): Float64Array => {
+  const h = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j < p; j++) {
+      let t = 0;
+      for (let k = 0; k < p; k++) t += u[j * p + k]! * sx[i * p + k]!;
+      s += sx[i * p + j]! * t;
+    }
+    h[i] = s;
+  }
+  return h;
+};
+
+/** `ln P(k successes of n)` at probability `p`, exact at `p` of 0 or 1. */
+const binomialLogMass = (k: number, n: number, p: number): number =>
+  Special.logChoose(n, k) +
+  (k === 0 ? 0 : k * Math.log(p)) +
+  (n - k === 0 ? 0 : (n - k) * Math.log1p(-p));
+
+/** R's log-likelihood for each family, at the fitted means. */
+export const logLikelihood = (
+  family: keyof typeof families,
+  problem: Problem,
+  mu: Float64Array,
+  deviance: number,
+  priorWeights: Float64Array,
+  trials: Float64Array,
+): number => {
+  const { n, weights, y } = problem;
+  const indices = Arr.range(0, n - 1);
+  if (family === "gaussian") {
+    const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
+    return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
+  }
+  if (family === "poisson") {
+    return Arr.reduce(indices, 0, (s, i) => {
+      const yi = y[i] ?? 0;
+      const m = mu[i] ?? 0;
+      return s + (weights[i] ?? 0) * (yi * Math.log(m) - m - Special.logGamma(yi + 1));
+    });
+  }
+  // As R does, binary responses with prior weights count the weights as trials.
+  const binary = Arr.every(indices, (i) => trials[i] === 1);
+  return Arr.reduce(indices, 0, (s, i) => {
+    const m = binary ? (priorWeights[i] ?? 0) : (trials[i] ?? 0);
+    if (!(m > 0)) return s;
+    const scale = binary ? 1 : (priorWeights[i] ?? 0);
+    return s + scale * binomialLogMass(Math.round(m * (y[i] ?? 0)), Math.round(m), mu[i] ?? 0);
+  });
+};

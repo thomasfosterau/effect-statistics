@@ -1,0 +1,799 @@
+/**
+ * Descriptive statistics over plain arrays and typed arrays: weighted,
+ * mergeable moments; quantiles of all nine Hyndman–Fan types (by selection,
+ * not a full sort), weighted quantiles and the ECDF; histograms;
+ * covariance and correlation; the Lorenz curve and Gini coefficient; and
+ * reductions grouped by an integer key column. NaNs are not skipped: they
+ * propagate into moments and make quantiles meaningless, so filter first.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * const incomes = [32_000, 45_000, 51_000, 60_000, 250_000]
+ * Summary.median(incomes) // 51000
+ * Summary.quantile(incomes, 0.9) // R's default, type 7
+ * Summary.gini(incomes) // 0.45…
+ * ```
+ *
+ * @since 0.2.0
+ */
+import * as Arr from "effect/Array";
+import * as Match from "effect/Match";
+import * as P from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as Linalg from "./Linalg.ts";
+import * as Kernel from "./internal/summary.ts";
+
+/**
+ * Bad input to a summary, such as weights of the wrong length or a
+ * probability outside `[0, 1]`. Thrown: it is a defect in the caller.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * try {
+ *   Summary.quantile([1, 2, 3], 1.5)
+ * } catch (error) {
+ *   error instanceof Summary.SummaryError // true
+ * }
+ * ```
+ *
+ * @category errors
+ * @since 0.2.0
+ */
+export class SummaryError extends Schema.TaggedError<
+  SummaryError,
+  { readonly brand: unique symbol }
+>()("SummaryError", {
+  /** The function, such as `"quantile"`. */
+  operation: Schema.String,
+  /** What was wrong. */
+  reason: Schema.String,
+}) {
+  /** `"<operation>: <reason>"`. */
+  override get message(): string {
+    return `${this.operation}: ${this.reason}`;
+  }
+}
+
+const require = (ok: boolean, operation: string, reason: string): void => {
+  if (!ok) throw new SummaryError({ operation, reason });
+};
+
+const requireWeights = (
+  operation: string,
+  values: ArrayLike<number>,
+  weights?: ArrayLike<number>,
+): void => {
+  if (weights === undefined) return;
+  require(weights.length ===
+    values.length, operation, `needs ${values.length} weights, got ${weights.length}`);
+  require(Array.from(weights).every(
+    (w) => w >= 0 && Number.isFinite(w),
+  ), operation, "weights must be finite and >= 0");
+};
+
+const requireProbability = (operation: string, p: number) =>
+  require(p >= 0 && p <= 1, operation, `probabilities must be in [0, 1], got ${p}`);
+
+/**
+ * What weights mean, which decides the variance's bias correction (as Julia's
+ * StatsBase): `"frequency"` weights count repeated observations,
+ * `"analytic"` weights are inverse variances (such as group sizes behind
+ * group means), `"probability"` weights are inverse sampling probabilities
+ * (survey weights).
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export type WeightKind = "frequency" | "analytic" | "probability";
+
+/**
+ * Weighted central moments: an immutable, mergeable summary. Summarise
+ * chunks (or workers' shares) separately and `combine` them: the result
+ * equals summarising the concatenation.
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export interface Moments {
+  /** The number of observations with positive weight. */
+  readonly count: number;
+  /** The sum of the weights. */
+  readonly weight: number;
+  /** The sum of the squared weights. */
+  readonly weight2: number;
+  /** The weighted mean. */
+  readonly mean: number;
+  /** `Σ w (x − mean)²`. */
+  readonly m2: number;
+  /** `Σ w (x − mean)³`. */
+  readonly m3: number;
+  /** `Σ w (x − mean)⁴`. */
+  readonly m4: number;
+}
+
+/**
+ * The moments of `values`, optionally weighted, in two passes (a corrected
+ * mean, then central sums), so a large common offset costs no accuracy.
+ *
+ * Throws a `SummaryError` unless the weights match the values in length and
+ * are finite and non-negative.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * const m = Summary.moments([2, 4, 4, 4, 5, 5, 7, 9])
+ * m.mean // 5
+ * Summary.variance(m) // 4.571…, with Bessel's correction
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const moments = (values: ArrayLike<number>, weights?: ArrayLike<number>): Moments => {
+  requireWeights("moments", values, weights);
+  return Kernel.accumulate(values, weights);
+};
+
+/**
+ * The moments of no observations: the identity of `combine`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.empty.count // 0
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const empty: Moments = Kernel.accumulate([], undefined);
+
+/**
+ * Merges two summaries, as if their observations had been summarised
+ * together (Pébay's pairwise update). Associative, with `empty` as identity.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * const both = Summary.combine(Summary.moments([1, 2]), Summary.moments([3, 4]))
+ * both.mean // 2.5
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const combine: (a: Moments, b: Moments) => Moments = Kernel.combine;
+
+/**
+ * Adds one observation (with weight `weight`) to a summary.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.add(Summary.empty, 3).mean // 3
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const add = (m: Moments, value: number, weight = 1): Moments =>
+  weight === 0 ? m : Kernel.combine(m, Kernel.accumulate([value], [weight]));
+
+/**
+ * The variance from a summary. With no `kind` it treats observations as
+ * unweighted (or frequency-weighted) and divides by `Σw − 1`; `"analytic"`
+ * divides by `Σw − Σw²/Σw`, `"probability"` scales `m2/Σw` by `n/(n − 1)`.
+ * `corrected: false` gives the population variance `m2 / Σw`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * const m = Summary.moments([1, 2, 3, 4])
+ * Summary.variance(m) // 1.666…
+ * Summary.variance(m, { corrected: false }) // 1.25
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const variance = (
+  m: Moments,
+  options: { readonly kind?: WeightKind; readonly corrected?: boolean } = {},
+): number => {
+  if (options.corrected === false) return m.m2 / m.weight;
+  return Match.value(options.kind ?? "frequency").pipe(
+    Match.when("analytic", () => m.m2 / (m.weight - m.weight2 / m.weight)),
+    Match.when("probability", () => ((m.m2 / m.weight) * m.count) / (m.count - 1)),
+    Match.when("frequency", () => m.m2 / (m.weight - 1)),
+    Match.exhaustive,
+  );
+};
+
+/**
+ * The standard deviation: the root of `variance` with the same options.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.standardDeviation(Summary.moments([2, 4, 4, 4, 5, 5, 7, 9]), { corrected: false }) // 2
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const standardDeviation = (
+  m: Moments,
+  options: { readonly kind?: WeightKind; readonly corrected?: boolean } = {},
+): number => Math.sqrt(variance(m, options));
+
+/**
+ * The (population) skewness `g₁ = √W · m3 / m2^{3/2}`, as SciPy's
+ * `skew(bias=True)`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.skewness(Summary.moments([1, 2, 3])) // 0
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const skewness = (m: Moments): number => (Math.sqrt(m.weight) * m.m3) / m.m2 ** 1.5;
+
+/**
+ * The (population) excess kurtosis `W · m4 / m2² − 3`, as SciPy's
+ * `kurtosis(bias=True)`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.kurtosis(Summary.moments([1, 2, 3, 4])) // −1.36
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const kurtosis = (m: Moments): number => (m.weight * m.m4) / (m.m2 * m.m2) - 3;
+
+/**
+ * The mean of `values`, optionally weighted.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.mean([1, 2, 3], [1, 1, 2]) // 2.25
+ * ```
+ *
+ * @category moments
+ * @since 0.2.0
+ */
+export const mean = (values: ArrayLike<number>, weights?: ArrayLike<number>): number =>
+  moments(values, weights).mean;
+
+/**
+ * A quantile definition: Hyndman and Fan's types 1–9, numbered as R's
+ * `quantile(type = )`. Type 7 (linear interpolation, NumPy's default) is the
+ * default; type 8 is median-unbiased; types 1–3 return sample values.
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export type QuantileType = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+
+/**
+ * The `p` quantile of `values` by Hyndman and Fan's `type` (default 7).
+ * Selects the order statistics it needs in expected linear time, without
+ * sorting or changing `values`.
+ *
+ * Throws a `SummaryError` unless `p` is in `[0, 1]`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.quantile([1, 2, 3, 4], 0.25) // 1.75
+ * Summary.quantile([1, 2, 3, 4], 0.25, 1) // 1
+ * ```
+ *
+ * @category quantiles
+ * @since 0.2.0
+ */
+export const quantile = (values: ArrayLike<number>, p: number, type: QuantileType = 7): number => {
+  requireProbability("quantile", p);
+  return Kernel.quantileInPlace(Float64Array.from(values), p, type);
+};
+
+/**
+ * Several quantiles at once, sorting a copy once.
+ *
+ * Throws a `SummaryError` unless every probability is in `[0, 1]`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.quantiles([5, 1, 4, 2, 3], [0.1, 0.5, 0.9]) // [1.4, 3, 4.6]
+ * ```
+ *
+ * @category quantiles
+ * @since 0.2.0
+ */
+export const quantiles = (
+  values: ArrayLike<number>,
+  ps: ArrayLike<number>,
+  type: QuantileType = 7,
+): Float64Array => {
+  Array.from(ps, (p) => requireProbability("quantiles", p));
+  const sorted = Kernel.sortedCopy(values);
+  return Float64Array.from(ps, (p) => Kernel.quantileSorted(sorted, p, type));
+};
+
+/**
+ * The median (type 7, so the mean of the middle two for an even count), by
+ * selection.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.median([3, 1, 4, 1, 5]) // 3
+ * ```
+ *
+ * @category quantiles
+ * @since 0.2.0
+ */
+export const median = (values: ArrayLike<number>): number => quantile(values, 0.5);
+
+/**
+ * The weighted `p` quantile by the inverted CDF: the smallest value whose
+ * cumulative weight reaches `p · Σw` (NumPy's `quantile(weights=,
+ * method="inverted_cdf")`). With equal weights it is type 1.
+ *
+ * Throws a `SummaryError` unless `p` is in `[0, 1]` and the weights match the
+ * values and are finite and non-negative.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * // The median income, weighting each household by its size.
+ * Summary.weightedQuantile([40_000, 60_000, 90_000], [4, 1, 1], 0.5) // 40000
+ * ```
+ *
+ * @category quantiles
+ * @since 0.2.0
+ */
+export const weightedQuantile = (
+  values: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  p: number,
+): number => {
+  requireProbability("weightedQuantile", p);
+  requireWeights("weightedQuantile", values, weights);
+  const total = Array.from(weights).reduce((s, w) => s + w, 0);
+  return Kernel.weightedQuantile(values, weights, Kernel.argsort(values), total, p);
+};
+
+/**
+ * The (weighted) empirical CDF: a function giving the share of weight at or
+ * below `x`, by binary search over a sorted copy.
+ *
+ * Throws a `SummaryError` unless the weights match the values and are finite
+ * and non-negative.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * const F = Summary.ecdf([1, 2, 2, 3])
+ * F(2) // 0.75
+ * ```
+ *
+ * @category quantiles
+ * @since 0.2.0
+ */
+export const ecdf = (
+  values: ArrayLike<number>,
+  weights?: ArrayLike<number>,
+): ((x: number) => number) => {
+  requireWeights("ecdf", values, weights);
+  const order = Kernel.argsort(values);
+  const sorted = Float64Array.from(order, (i) => values[i] ?? Number.NaN);
+  const cumulative = new Float64Array(order.length);
+  Array.from(order).reduce((total, i, k) => (cumulative[k] = total + (weights?.[i] ?? 1)), 0);
+  const total = cumulative[order.length - 1] ?? 0;
+  return (x) => {
+    const k = Kernel.upperBound(sorted, x);
+    return k === 0 ? 0 : (cumulative[k - 1] ?? 0) / total;
+  };
+};
+
+/**
+ * How to choose a histogram's bins: a count of equal-width bins, explicit
+ * increasing edges, or a rule from the data (NumPy's names): `"sturges"`,
+ * `"scott"`, `"fd"` (Freedman–Diaconis) or `"auto"` (Freedman–Diaconis held
+ * above half the square-root rule's width, or Sturges if narrower).
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export type Bins = number | ArrayLike<number> | "sturges" | "scott" | "fd" | "auto";
+
+/**
+ * A histogram: `counts[i]` is the (weighted) count in `[edges[i],
+ * edges[i + 1])`, the last bin closed.
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export interface Histogram {
+  readonly edges: Float64Array;
+  readonly counts: Float64Array;
+}
+
+const binCount = (
+  values: ArrayLike<number>,
+  rule: "sturges" | "scott" | "fd" | "auto",
+  lo: number,
+  hi: number,
+) => {
+  const n = values.length;
+  const range = hi - lo;
+  if (n === 0 || range === 0) return 1;
+  const sd = Math.sqrt(variance(moments(values), { corrected: false }));
+  const iqr = quantile(values, 0.75) - quantile(values, 0.25);
+  const sturges = range / (Math.log2(n) + 1);
+  const fd = (2 * iqr) / Math.cbrt(n);
+  const width =
+    rule === "sturges"
+      ? sturges
+      : rule === "scott"
+        ? ((24 * Math.sqrt(Math.PI)) / n) ** (1 / 3) * sd
+        : rule === "fd"
+          ? fd
+          : // NumPy's "auto": Freedman–Diaconis, kept from going below half the
+            // square-root rule's width, unless Sturges is narrower.
+            Math.min(Math.max(fd, range / Math.sqrt(n) / 2), sturges);
+  return width > 0 ? Math.ceil(range / width) : 1;
+};
+
+/**
+ * A histogram of `values`, with bins chosen as `bins` says (default
+ * `"auto"`) over `range` (default the data's extent).
+ *
+ * Throws a `SummaryError` for a non-positive bin count, edges that don't
+ * increase, or weights that don't match the values.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.histogram([1, 2, 2, 3, 3, 3], { bins: 3 }).counts // [1, 2, 3]
+ * ```
+ *
+ * @category histograms
+ * @since 0.2.0
+ */
+export const histogram = (
+  values: ArrayLike<number>,
+  options: {
+    readonly bins?: Bins;
+    readonly range?: readonly [number, number];
+    readonly weights?: ArrayLike<number>;
+  } = {},
+): Histogram => {
+  requireWeights("histogram", values, options.weights);
+  const bins = options.bins ?? "auto";
+  const edges =
+    P.isNumber(bins) || P.isString(bins)
+      ? uniformEdges(values, bins, options.range)
+      : Float64Array.from(bins);
+  require(edges.length >= 2 &&
+    edges.every(
+      (e, i) => i === 0 || e > (edges[i - 1] ?? -Infinity),
+    ), "histogram", "edges must increase");
+  return { edges, counts: Kernel.histogram(values, edges, options.weights) };
+};
+
+const uniformEdges = (
+  values: ArrayLike<number>,
+  bins: Exclude<Bins, ArrayLike<number>>,
+  range?: readonly [number, number],
+): Float64Array => {
+  const [lo0, hi0] = range ?? Kernel.extent(values);
+  // An empty sample or a single value gets the unit interval around it, as NumPy does.
+  const [lo, hi] = !Number.isFinite(lo0)
+    ? [0, 1]
+    : lo0 === hi0
+      ? [lo0 - 0.5, hi0 + 0.5]
+      : [lo0, hi0];
+  const inRange =
+    range === undefined ? values : Array.from(values).filter((x) => x >= lo && x <= hi);
+  const count = P.isNumber(bins) ? bins : binCount(inRange, bins, lo, hi);
+  require(Number.isSafeInteger(count) &&
+    count > 0, "histogram", `bin count must be a positive integer, got ${count}`);
+  return Float64Array.from({ length: count + 1 }, (_, i) =>
+    i === count ? hi : lo + (i * (hi - lo)) / count,
+  );
+};
+
+/**
+ * The (weighted) covariance of two equal-length arrays, with Bessel's
+ * correction unless `corrected: false`.
+ *
+ * Throws a `SummaryError` unless the arrays (and weights) have the same
+ * length.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.covariance([1, 2, 3], [1, 2, 4]) // 1.5
+ * ```
+ *
+ * @category association
+ * @since 0.2.0
+ */
+export const covariance = (
+  x: ArrayLike<number>,
+  y: ArrayLike<number>,
+  options: { readonly weights?: ArrayLike<number>; readonly corrected?: boolean } = {},
+): number => {
+  require(x.length === y.length, "covariance", `lengths differ: ${x.length} and ${y.length}`);
+  requireWeights("covariance", x, options.weights);
+  const w = (i: number) => options.weights?.[i] ?? 1;
+  const mx = mean(x, options.weights);
+  const my = mean(y, options.weights);
+  const { cross, total } = Array.from(x).reduce(
+    (acc, xi, i) => ({
+      cross: acc.cross + w(i) * (xi - mx) * ((y[i] ?? Number.NaN) - my),
+      total: acc.total + w(i),
+    }),
+    { cross: 0, total: 0 },
+  );
+  return cross / (options.corrected === false ? total : total - 1);
+};
+
+/**
+ * Pearson's correlation of two equal-length arrays, optionally weighted.
+ *
+ * Throws a `SummaryError` unless the arrays (and weights) have the same
+ * length.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.correlation([1, 2, 3], [2, 4, 6]) // 1
+ * ```
+ *
+ * @category association
+ * @since 0.2.0
+ */
+export const correlation = (
+  x: ArrayLike<number>,
+  y: ArrayLike<number>,
+  weights?: ArrayLike<number>,
+): number => {
+  const options = weights === undefined ? {} : { weights };
+  return (
+    covariance(x, y, options) / Math.sqrt(covariance(x, x, options) * covariance(y, y, options))
+  );
+};
+
+/**
+ * The covariance matrix of `columns` (one array per variable).
+ *
+ * Throws a `SummaryError` unless the columns have the same length.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.covarianceMatrix([[1, 2, 3], [1, 2, 4]])
+ * ```
+ *
+ * @category association
+ * @since 0.2.0
+ */
+export const covarianceMatrix = (
+  columns: ReadonlyArray<ArrayLike<number>>,
+  options: { readonly weights?: ArrayLike<number>; readonly corrected?: boolean } = {},
+): Linalg.Matrix => {
+  const k = columns.length;
+  const entries = Arr.flatMap(Arr.range(0, k - 1), (i) =>
+    Arr.map(Arr.range(0, k - 1), (j) =>
+      j < i ? Number.NaN : covariance(columns[i] ?? [], columns[j] ?? [], options),
+    ),
+  );
+  // Fill the lower triangle from the upper.
+  const data = Float64Array.from(entries, (v, idx) => {
+    const i = Math.floor(idx / k);
+    const j = idx % k;
+    return j < i ? (entries[j * k + i] ?? Number.NaN) : v;
+  });
+  return k === 0 ? Linalg.make(0, 0) : Linalg.make(k, k, data);
+};
+
+/**
+ * A Lorenz curve: `share[k]` of the total held by the poorest
+ * `population[k]` of the population.
+ *
+ * @category models
+ * @since 0.2.0
+ */
+export interface Lorenz {
+  /** Cumulative population shares, from 0 to 1. */
+  readonly population: Float64Array;
+  /** Cumulative value shares, from 0 to 1. */
+  readonly share: Float64Array;
+}
+
+/**
+ * The Lorenz curve of `values`, each weighted by a population size (default
+ * one): cumulative population shares and value shares, from `(0, 0)` to
+ * `(1, 1)`.
+ *
+ * Throws a `SummaryError` unless the weights match the values and are finite
+ * and non-negative.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.lorenz([1, 1, 2]).share // [0, 0.25, 0.5, 1]
+ * ```
+ *
+ * @category inequality
+ * @since 0.2.0
+ */
+export const lorenz = (values: ArrayLike<number>, weights?: ArrayLike<number>): Lorenz => {
+  requireWeights("lorenz", values, weights);
+  return Kernel.lorenz(values, weights);
+};
+
+/**
+ * The Gini coefficient: twice the area between the Lorenz curve and the line
+ * of equality. With weights it is the grouped Gini of group means weighted
+ * by group sizes (the population-weighted Gini of a table).
+ *
+ * Throws a `SummaryError` unless the weights match the values and are finite
+ * and non-negative.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.gini([1, 1, 1, 1]) // 0
+ * Summary.gini([0, 0, 0, 1]) // 0.75
+ * ```
+ *
+ * @category inequality
+ * @since 0.2.0
+ */
+export const gini = (values: ArrayLike<number>, weights?: ArrayLike<number>): number =>
+  Kernel.gini(lorenz(values, weights));
+
+const requireKeys = (operation: string, keys: ArrayLike<number>, n: number, groups: number) => {
+  require(keys.length === n, operation, `needs ${n} keys, got ${keys.length}`);
+  require(Number.isSafeInteger(groups) &&
+    groups >= 0, operation, `groups must be a non-negative integer, got ${groups}`);
+};
+
+/**
+ * The (weighted) count of rows in each group, for integer `keys` in
+ * `[0, groups)`; other keys are ignored.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.groupCount(new Int32Array([0, 1, 1, 2]), 3) // [1, 2, 1]
+ * ```
+ *
+ * @category grouped
+ * @since 0.2.0
+ */
+export const groupCount = (
+  keys: ArrayLike<number>,
+  groups: number,
+  weights?: ArrayLike<number>,
+): Float64Array => {
+  requireKeys("groupCount", keys, weights?.length ?? keys.length, groups);
+  return Kernel.groupSums(keys, groups, undefined, weights).weights;
+};
+
+/**
+ * The (weighted) sum of `values` in each group.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.groupSum(new Int32Array([0, 1, 1]), [5, 2, 3], 2) // [5, 5]
+ * ```
+ *
+ * @category grouped
+ * @since 0.2.0
+ */
+export const groupSum = (
+  keys: ArrayLike<number>,
+  values: ArrayLike<number>,
+  groups: number,
+  weights?: ArrayLike<number>,
+): Float64Array => {
+  requireKeys("groupSum", keys, values.length, groups);
+  requireWeights("groupSum", values, weights);
+  return Kernel.groupSums(keys, groups, values, weights).sums;
+};
+
+/**
+ * The (weighted) mean of `values` in each group; `NaN` for an empty group.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * // Mean income by region.
+ * Summary.groupMean(new Int32Array([0, 1, 1]), [50, 40, 60], 2) // [50, 50]
+ * ```
+ *
+ * @category grouped
+ * @since 0.2.0
+ */
+export const groupMean = (
+  keys: ArrayLike<number>,
+  values: ArrayLike<number>,
+  groups: number,
+  weights?: ArrayLike<number>,
+): Float64Array => {
+  requireKeys("groupMean", keys, values.length, groups);
+  requireWeights("groupMean", values, weights);
+  const { sums, weights: totals } = Kernel.groupSums(keys, groups, values, weights);
+  return sums.map((s, g) => s / (totals[g] ?? 0));
+};
+
+/**
+ * The `p` quantile of `values` in each group (Hyndman–Fan `type`, default
+ * 7); `NaN` for an empty group. One counting sort by key, then a selection
+ * per group.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * // Median income by region.
+ * Summary.groupQuantile(new Int32Array([0, 0, 0, 1]), [1, 5, 3, 7], 2, 0.5) // [3, 7]
+ * ```
+ *
+ * @category grouped
+ * @since 0.2.0
+ */
+export const groupQuantile = (
+  keys: ArrayLike<number>,
+  values: ArrayLike<number>,
+  groups: number,
+  p: number,
+  type: QuantileType = 7,
+): Float64Array => {
+  requireKeys("groupQuantile", keys, values.length, groups);
+  requireProbability("groupQuantile", p);
+  const { sorted, starts } = Kernel.byGroup(keys, values, groups);
+  return Float64Array.from({ length: groups }, (_, g) =>
+    Kernel.quantileInPlace(sorted.subarray(starts[g] ?? 0, starts[g + 1] ?? 0), p, type),
+  );
+};

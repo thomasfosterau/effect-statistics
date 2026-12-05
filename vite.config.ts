@@ -28,6 +28,11 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
+        // Benchmark scripts are entry points, so they run their own Effect.
+        files: ["packages/*/tests/bench/**"],
+        rules: { "effect/effect-run-in-body": "off" },
+      },
+      {
         // The sampling kernels: rejection loops and per-element fills that run
         // once per draw, where a combinator's closure would cost more than the
         // draw. Their typed-array reads are within bounds the loop establishes.
@@ -35,6 +40,9 @@ export default defineConfig({
         rules: {
           "effect/imperative-loops": "off",
           "effect/avoid-non-null-assertion": "off",
+          // Typed arrays sort natively in place, several times faster than a
+          // copying `Arr.sort` with a comparator.
+          "effect/prefer-arr-sort": "off",
         },
       },
       {

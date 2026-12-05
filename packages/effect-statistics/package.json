@@ -38,6 +38,81 @@
       "types": "./dist/Distribution.d.ts",
       "default": "./dist/Distribution.js"
     },
+    "./Draws": {
+      "effect-statistics-source": "./src/Draws.ts",
+      "types": "./dist/Draws.d.ts",
+      "default": "./dist/Draws.js"
+    },
+    "./Glm": {
+      "effect-statistics-source": "./src/Glm.ts",
+      "types": "./dist/Glm.d.ts",
+      "default": "./dist/Glm.js"
+    },
+    "./Linalg": {
+      "effect-statistics-source": "./src/Linalg.ts",
+      "types": "./dist/Linalg.d.ts",
+      "default": "./dist/Linalg.js"
+    },
+    "./Mcmc": {
+      "effect-statistics-source": "./src/Mcmc.ts",
+      "types": "./dist/Mcmc.d.ts",
+      "default": "./dist/Mcmc.js"
+    },
+    "./MonteCarlo": {
+      "effect-statistics-source": "./src/MonteCarlo.ts",
+      "types": "./dist/MonteCarlo.d.ts",
+      "default": "./dist/MonteCarlo.js"
+    },
+    "./Mrp": {
+      "effect-statistics-source": "./src/Mrp.ts",
+      "types": "./dist/Mrp.d.ts",
+      "default": "./dist/Mrp.js"
+    },
+    "./Multilevel": {
+      "effect-statistics-source": "./src/Multilevel.ts",
+      "types": "./dist/Multilevel.d.ts",
+      "default": "./dist/Multilevel.js"
+    },
+    "./Optimise": {
+      "effect-statistics-source": "./src/Optimise.ts",
+      "types": "./dist/Optimise.d.ts",
+      "default": "./dist/Optimise.js"
+    },
+    "./Roots": {
+      "effect-statistics-source": "./src/Roots.ts",
+      "types": "./dist/Roots.d.ts",
+      "default": "./dist/Roots.js"
+    },
+    "./Scoring": {
+      "effect-statistics-source": "./src/Scoring.ts",
+      "types": "./dist/Scoring.d.ts",
+      "default": "./dist/Scoring.js"
+    },
+    "./Special": {
+      "effect-statistics-source": "./src/Special.ts",
+      "types": "./dist/Special.d.ts",
+      "default": "./dist/Special.js"
+    },
+    "./StateSpace": {
+      "effect-statistics-source": "./src/StateSpace.ts",
+      "types": "./dist/StateSpace.d.ts",
+      "default": "./dist/StateSpace.js"
+    },
+    "./Summary": {
+      "effect-statistics-source": "./src/Summary.ts",
+      "types": "./dist/Summary.d.ts",
+      "default": "./dist/Summary.js"
+    },
+    "./Survey": {
+      "effect-statistics-source": "./src/Survey.ts",
+      "types": "./dist/Survey.d.ts",
+      "default": "./dist/Survey.js"
+    },
+    "./Test": {
+      "effect-statistics-source": "./src/Test.ts",
+      "types": "./dist/Test.d.ts",
+      "default": "./dist/Test.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
