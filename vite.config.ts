@@ -75,7 +75,33 @@ export default defineConfig({
         cache: false,
       },
       "fallow:audit": {
-        command: "vp exec fallow audit --base origin/main --quiet",
+        command: "vp exec fallow audit --base origin/trunk --quiet",
+        cache: false,
+      },
+      // The Release workflow's version step: bumps versions, writes the
+      // changelogs and refreshes the lockfile.
+      "changeset:version": {
+        command: "changeset version && vp fmt && vp install --lockfile-only",
+        cache: false,
+      },
+      // The release job's publish script (.github/workflows/release.yml): pnpm
+      // publishes each package whose version npm doesn't have yet (`-r` is what
+      // checks the registry, so a re-run with nothing new is a no-op), under
+      // OIDC trusted publishing; then `changeset git-tag` tags it and reports
+      // the tag to `changesets/action`, which pushes it and creates the GitHub
+      // release. A failed publish stops before tagging.
+      release: {
+        command: [
+          "vp pm publish -r --access public --no-git-checks -- --ignore-scripts",
+          "changeset git-tag",
+        ],
+        dependsOn: ["build"],
+        cache: false,
+      },
+      // What `release` would publish, without publishing or tagging.
+      "release:dry-run": {
+        command: "vp pm publish -r --access public --dry-run --no-git-checks -- --ignore-scripts",
+        dependsOn: ["build"],
         cache: false,
       },
       // The single CI command.

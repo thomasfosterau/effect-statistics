@@ -4,6 +4,6 @@
   "commit": false,
   "format": false,
   "access": "public",
-  "baseBranch": "main",
+  "baseBranch": "trunk",
   "privatePackages": { "version": false, "tag": false }
 }
