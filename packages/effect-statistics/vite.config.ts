@@ -16,6 +16,7 @@ export default defineConfig({
       Roots: "src/Roots.ts",
       Special: "src/Special.ts",
       Summary: "src/Summary.ts",
+      Survey: "src/Survey.ts",
     },
     platform: "neutral",
     unbundle: true,

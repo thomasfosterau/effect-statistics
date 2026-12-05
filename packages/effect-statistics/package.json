@@ -83,6 +83,11 @@
       "types": "./dist/Summary.d.ts",
       "default": "./dist/Summary.js"
     },
+    "./Survey": {
+      "effect-statistics-source": "./src/Survey.ts",
+      "types": "./dist/Survey.d.ts",
+      "default": "./dist/Survey.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

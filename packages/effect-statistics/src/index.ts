@@ -84,3 +84,11 @@ export * as Special from "./Special.ts";
  * @since 0.2.0
  */
 export * as Summary from "./Summary.ts";
+
+/**
+ * Survey weights: raking, calibration and post-stratification, Kish's
+ * effective sample size, and post-stratified cell estimates.
+ *
+ * @since 0.2.0
+ */
+export * as Survey from "./Survey.ts";
