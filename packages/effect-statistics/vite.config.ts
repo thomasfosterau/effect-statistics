@@ -19,6 +19,7 @@ export default defineConfig({
       Mrp: "src/Mrp.ts",
       Multilevel: "src/Multilevel.ts",
       Optimise: "src/Optimise.ts",
+      Resample: "src/Resample.ts",
       Roots: "src/Roots.ts",
       Scoring: "src/Scoring.ts",
       Special: "src/Special.ts",
