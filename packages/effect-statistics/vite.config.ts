@@ -6,6 +6,7 @@ export default defineConfig({
     // importable by its PascalCase subpath and tree-shakes on its own.
     entry: {
       index: "src/index.ts",
+      Autodiff: "src/Autodiff.ts",
       Distribution: "src/Distribution.ts",
       Draws: "src/Draws.ts",
       Fft: "src/Fft.ts",

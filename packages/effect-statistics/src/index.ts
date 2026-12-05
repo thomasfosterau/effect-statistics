@@ -7,6 +7,14 @@
  */
 
 /**
+ * Reverse-mode automatic differentiation on a typed-array tape, with
+ * log densities of the distribution families.
+ *
+ * @since 0.3.0
+ */
+export * as Autodiff from "./Autodiff.ts";
+
+/**
  * Probability distributions to sample from, synchronously, in bulk or as an
  * `Effect`.
  *
