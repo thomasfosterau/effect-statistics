@@ -7,6 +7,7 @@ export default defineConfig({
     entry: {
       index: "src/index.ts",
       Distribution: "src/Distribution.ts",
+      Special: "src/Special.ts",
     },
     platform: "neutral",
     unbundle: true,

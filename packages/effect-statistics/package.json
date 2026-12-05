@@ -38,6 +38,11 @@
       "types": "./dist/Distribution.d.ts",
       "default": "./dist/Distribution.js"
     },
+    "./Special": {
+      "effect-statistics-source": "./src/Special.ts",
+      "types": "./dist/Special.d.ts",
+      "default": "./dist/Special.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

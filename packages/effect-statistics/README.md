@@ -2,11 +2,12 @@
 
 The core of [effect-statistics](../../README.md), with no native or platform dependencies, so it runs on every JavaScript runtime.
 
-| Module         | What it holds                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `Distribution` | Normal, gamma, beta, Dirichlet, binomial, Poisson and categorical (alias table) distributions, to sample from |
+| Module         | What it holds                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Distribution` | Univariate, multivariate, truncated and mixture distributions: sampling, log densities, CDFs, survival functions and quantiles              |
+| `Special`      | Gamma and beta functions, their regularised incomplete forms and inverses, the error function, the normal quantile, `logSumExp` and friends |
 
-A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean` and `variance`. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
+A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean`, `variance`, `logDensity`, `density`, `cdf`, `survival`, `quantile` and `inverseSurvival`. Densities use Loader's saddle-point method (as R's `dbinom` does), and CDFs and quantiles go through the incomplete gamma and beta functions, so they stay accurate in the tails and for large parameters; the tests check them against SciPy and mpmath. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
 
 ```ts
 import * as Distribution from "@thomasfosterau/effect-statistics/Distribution";
@@ -16,14 +17,21 @@ Distribution.binomial(1_000_000, 0.52).sample(source); // exact for any n
 Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000));
 ```
 
-| Distribution  | Algorithm                                                                        |
-| ------------- | -------------------------------------------------------------------------------- |
-| `normal`      | Box–Muller; a fill uses both values of each pair                                 |
-| `gamma`       | Marsaglia and Tsang, boosted by `U^(1/shape)` below shape 1                      |
-| `beta`        | Jöhnk (in log space for tiny shapes) when both shapes are at most 1, else gammas |
-| `binomial`    | Beta-distributed order statistics (Knuth) down to `n·p < 30`, then inversion     |
-| `poisson`     | Multiplying uniforms below 10, Hörmann's PTRS from 10                            |
-| `categorical` | Vose's alias table: one double per draw                                          |
-| `dirichlet`   | Normalised gammas, or beta stick-breaking when every alpha is below 0.1          |
+| Distribution                       | Algorithm                                                                        |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `normal`                           | Box–Muller; a fill uses both values of each pair                                 |
+| `gamma`                            | Marsaglia and Tsang, boosted by `U^(1/shape)` below shape 1                      |
+| `beta`                             | Jöhnk (in log space for tiny shapes) when both shapes are at most 1, else gammas |
+| `binomial`                         | Beta-distributed order statistics (Knuth) down to `n·p < 30`, then inversion     |
+| `poisson`                          | Multiplying uniforms below 10, Hörmann's PTRS from 10                            |
+| `categorical`                      | Vose's alias table: one double per draw                                          |
+| `dirichlet`                        | Normalised gammas, or beta stick-breaking when every alpha is below 0.1          |
+| `lognormal`, `studentT`            | `exp` of a normal; a normal over the root of a scaled chi-squared                |
+| `uniform`, `exponential`, `pareto` | Inversion                                                                        |
+| `negativeBinomial`                 | Gamma–Poisson mixture (any real `r > 0`)                                         |
+| `hypergeometric`                   | Inversion walking out from the mode: about one standard deviation of steps       |
+| `multinomial`                      | Conditional binomials; `dirichletMultinomial` draws its probabilities first      |
+| `truncated`                        | Inversion from whichever tail holds the interval                                 |
+| `mixture`                          | An alias table picks the component                                               |
 
 Each module is also importable by its own subpath, such as `@thomasfosterau/effect-statistics/Distribution`.

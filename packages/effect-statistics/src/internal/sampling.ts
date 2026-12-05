@@ -245,3 +245,8 @@ export const dirichlet = (u: Uniform, alpha: ArrayLike<number>, out: Writable): 
 export const fillWith = (out: Writable, draw: () => number): void => {
   for (let i = 0; i < out.length; i++) out[i] = draw();
 };
+
+/** Applies `f` to every element of `out` in place. @internal */
+export const mapInPlace = (out: Writable, f: (x: number) => number): void => {
+  for (let i = 0; i < out.length; i++) out[i] = f(out[i]!);
+};

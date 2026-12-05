@@ -13,3 +13,11 @@
  * @since 0.1.0
  */
 export * as Distribution from "./Distribution.ts";
+
+/**
+ * Special functions: gamma, beta and their incomplete forms, the error
+ * function and the normal quantile.
+ *
+ * @since 0.2.0
+ */
+export * as Special from "./Special.ts";
