@@ -46,6 +46,21 @@ export const links = {
       Special.normalCdf(Math.min(Math.max(eta, -PROBIT_THRESHOLD), PROBIT_THRESHOLD)),
     derivative: (eta) => Math.max(Math.exp(-0.5 * eta * eta - Special.LN_SQRT_2PI), EPS),
   },
+  inverse: {
+    link: (mu) => 1 / mu,
+    inverse: (eta) => 1 / eta,
+    derivative: (eta) => -1 / (eta * eta),
+  },
+  inverseSquare: {
+    link: (mu) => 1 / (mu * mu),
+    inverse: (eta) => 1 / Math.sqrt(eta),
+    derivative: (eta) => -1 / (2 * eta ** 1.5),
+  },
+  sqrt: {
+    link: Math.sqrt,
+    inverse: (eta) => eta * eta,
+    derivative: (eta) => 2 * eta,
+  },
   cloglog: {
     link: (mu) => Math.log(-Math.log1p(-mu)),
     inverse: (eta) => Math.max(Math.min(-Math.expm1(-Math.exp(eta)), 1 - EPS), EPS),
@@ -88,7 +103,98 @@ export const families = {
     start: (y) => y + 0.1,
     estimatesDispersion: false,
   },
+  gamma: {
+    variance: (mu) => mu * mu,
+    deviance: (y, mu, w) => -2 * w * (Math.log(y === 0 ? 1 : y / mu) - (y - mu) / mu),
+    start: (y) => y,
+    estimatesDispersion: true,
+  },
+  inverseGaussian: {
+    variance: (mu) => mu * mu * mu,
+    deviance: (y, mu, w) => (w * (y - mu) * (y - mu)) / (y * mu * mu),
+    start: (y) => y,
+    estimatesDispersion: true,
+  },
 } satisfies Record<string, FamilyFunctions>;
+
+/** The negative binomial with known `theta` (MASS's `negative.binomial(theta)`). */
+export const negativeBinomial = (theta: number): FamilyFunctions => ({
+  variance: (mu) => mu + (mu * mu) / theta,
+  deviance: (y, mu, w) =>
+    2 *
+    w *
+    (y * Math.log(Math.max(1, y) / mu) - (y + theta) * Math.log((y + theta) / (mu + theta))),
+  start: (y) => y + (y === 0 ? 1 / 6 : 0),
+  estimatesDispersion: false,
+});
+
+/** The negative binomial log-likelihood at `mu`, as MASS's `glm.nb` computes it. */
+export const negativeBinomialLogLikelihood = (
+  theta: number,
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+): number => {
+  let ll = 0;
+  for (let i = 0; i < y.length; i++) {
+    const yi = y[i]!;
+    ll +=
+      weights[i]! *
+      (Special.logGamma(theta + yi) -
+        Special.logGamma(theta) -
+        Special.logGamma(yi + 1) +
+        theta * Math.log(theta) +
+        yi * Math.log(mu[i]! + (yi === 0 ? 1 : 0)) -
+        (theta + yi) * Math.log(theta + mu[i]!));
+  }
+  return ll;
+};
+
+/** MASS's `theta.ml`: Newton's method for the negative binomial's θ at fixed means. */
+export const thetaMaximumLikelihood = (
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  limit: number,
+) => {
+  let total = 0;
+  let spread = 0;
+  for (let i = 0; i < y.length; i++) {
+    total += weights[i]!;
+    spread += weights[i]! * (y[i]! / mu[i]! - 1) ** 2;
+  }
+  let theta = total / spread;
+  let information = 0;
+  for (let it = 0; it < limit; it++) {
+    theta = Math.abs(theta);
+    let score = 0;
+    information = 0;
+    for (let i = 0; i < y.length; i++) {
+      const yi = y[i]!;
+      const m = mu[i]!;
+      const w = weights[i]!;
+      score +=
+        w *
+        (Special.digamma(theta + yi) -
+          Special.digamma(theta) +
+          Math.log(theta) +
+          1 -
+          Math.log(theta + m) -
+          (yi + theta) / (m + theta));
+      information +=
+        w *
+        (-Special.trigamma(theta + yi) +
+          Special.trigamma(theta) -
+          1 / theta +
+          2 / (m + theta) -
+          (yi + theta) / (m + theta) ** 2);
+    }
+    const delta = score / information;
+    theta += delta;
+    if (Math.abs(delta) <= 1e-12 * Math.max(1, theta)) break;
+  }
+  return { theta, standardError: Math.sqrt(1 / information) };
+};
 
 /** A model's data, after the public module has checked shapes. */
 export interface Problem {
@@ -356,11 +462,33 @@ export const logLikelihood = (
   priorWeights: Float64Array,
   trials: Float64Array,
 ): number => {
-  const { n, weights } = problem;
+  const { n, weights, y } = problem;
   const indices = Arr.range(0, n - 1);
   if (family === "gaussian") {
     const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
     return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
+  }
+  if (family === "gamma" || family === "inverseGaussian") {
+    // R's aic: the dispersion is the deviance over the total weight.
+    const totalWeight = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0));
+    const dispersion = deviance / totalWeight;
+    if (family === "inverseGaussian") {
+      const logY = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0) * Math.log(y[i] ?? 1));
+      return -0.5 * (totalWeight * (Math.log(dispersion * 2 * Math.PI) + 1) + 3 * logY);
+    }
+    const shape = 1 / dispersion;
+    return Arr.reduce(indices, 0, (s, i) => {
+      const yi = y[i] ?? 0;
+      const scale = (mu[i] ?? 0) * dispersion;
+      return (
+        s +
+        (weights[i] ?? 0) *
+          (-Special.logGamma(shape) -
+            shape * Math.log(scale) +
+            (shape - 1) * Math.log(yi) -
+            yi / scale)
+      );
+    });
   }
   const binary = isBinary(family, n, trials);
   return Arr.reduce(

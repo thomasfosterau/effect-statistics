@@ -246,3 +246,18 @@ export * as Fit from "./Fit.ts";
  * @since 0.3.0
  */
 export * as SurveyDesign from "./SurveyDesign.ts";
+
+/**
+ * Non-linear least squares by Levenberg–Marquardt.
+ *
+ * @since 0.3.0
+ */
+export * as Nls from "./Nls.ts";
+
+/**
+ * Penalised least squares: ridge, the lasso and the elastic net, and the
+ * regularisation path.
+ *
+ * @since 0.3.0
+ */
+export * as Penalised from "./Penalised.ts";

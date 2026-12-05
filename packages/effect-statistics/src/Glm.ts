@@ -21,6 +21,7 @@
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Distribution from "./Distribution.ts";
 import * as Kernel from "./internal/glm.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Optimise from "./internal/optimise.ts";
@@ -34,7 +35,14 @@ import { NotConvergedError } from "./Optimise.ts";
  * @category models
  * @since 0.2.0
  */
-export const Family = Schema.Literals(["gaussian", "binomial", "poisson"]);
+export const Family = Schema.Literals([
+  "gaussian",
+  "binomial",
+  "poisson",
+  "gamma",
+  "inverseGaussian",
+  "negativeBinomial",
+]);
 
 /**
  * @category models
@@ -48,7 +56,16 @@ export type Family = typeof Family.Type;
  * @category models
  * @since 0.2.0
  */
-export const Link = Schema.Literals(["identity", "log", "logit", "probit", "cloglog"]);
+export const Link = Schema.Literals([
+  "identity",
+  "log",
+  "logit",
+  "probit",
+  "cloglog",
+  "inverse",
+  "inverseSquare",
+  "sqrt",
+]);
 
 /**
  * @category models
@@ -129,6 +146,8 @@ export interface Options {
   readonly weights?: ArrayLike<number>;
   /** A known term added to the linear predictor, such as a log exposure. */
   readonly offset?: ArrayLike<number>;
+  /** Negative binomial only, and required there: the shape θ, with variance μ + μ²/θ. `fitNegativeBinomial` estimates it. */
+  readonly theta?: number;
   /** Binomial only: the number of trials behind each count of successes in `y`. */
   readonly trials?: ArrayLike<number>;
   /** The relative change in deviance that counts as converged. Default `1e-10`. */
@@ -170,7 +189,14 @@ export class SeparationError extends Schema.TaggedError<
   }
 }
 
-const canonical = { gaussian: "identity", binomial: "logit", poisson: "log" } as const;
+const canonical = {
+  gaussian: "identity",
+  binomial: "logit",
+  poisson: "log",
+  gamma: "inverse",
+  inverseGaussian: "inverseSquare",
+  negativeBinomial: "log",
+} as const;
 
 const require = (condition: boolean, message: string): void => {
   if (!condition) throw new Linalg.DimensionError({ operation: "Glm", reason: message });
@@ -185,6 +211,13 @@ const column = (
   if (values === undefined) return new Float64Array(n).fill(fallback);
   require(values.length === n, `${name} needs ${n} entries, got ${values.length}`);
   return Float64Array.from(values);
+};
+
+const familyFunctions = (family: Family, options: Options): Kernel.FamilyFunctions => {
+  if (family !== "negativeBinomial") return Kernel.families[family];
+  const theta = options.theta ?? Number.NaN;
+  require(theta > 0, "the negative binomial needs a positive theta");
+  return Kernel.negativeBinomial(theta);
 };
 
 const problemOf = (
@@ -208,7 +241,7 @@ const problemOf = (
         : Float64Array.from(y),
     weights: Float64Array.from(weights, (w, i) => w * (trials[i] ?? 1)),
     offset: column(n, 0, "offset", options.offset),
-    family: Kernel.families[family],
+    family: familyFunctions(family, options),
     link: Kernel.links[options.link ?? canonical[family]],
   };
 };
@@ -336,7 +369,15 @@ export const fit = (
   const covariance = unscaled.map((v) => v * dispersion);
   const priorWeights = column(n, 1, "weights", options.weights);
   const trials = column(n, 1, "trials", options.trials);
-  const ll = Kernel.logLikelihood(family, problem, state.mu, state.deviance, priorWeights, trials);
+  const ll =
+    family === "negativeBinomial"
+      ? Kernel.negativeBinomialLogLikelihood(
+          options.theta ?? 1,
+          problem.y,
+          state.mu,
+          problem.weights,
+        )
+      : Kernel.logLikelihood(family, problem, state.mu, state.deviance, priorWeights, trials);
   const parameters = p + (problem.family.estimatesDispersion ? 1 : 0);
   return Result.succeed({
     family,
@@ -639,5 +680,322 @@ export const multinomialLogit = (
     deviance: 2 * outcome.value,
     aic: 2 * outcome.value + 2 * m,
     iterations: outcome.iterations,
+  });
+};
+
+/**
+ * A negative binomial fit with its estimated shape θ.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface NegativeBinomialFit extends Fit {
+  readonly theta: number;
+  readonly thetaStandardError: number;
+}
+
+/**
+ * Fits a negative binomial regression, estimating θ by maximum likelihood
+ * alongside the coefficients, as MASS's `glm.nb`: IRLS at fixed θ
+ * alternates with Newton's method for θ at fixed means, from a Poisson
+ * start. The AIC counts θ as a parameter.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Glm from "@thomasfosterau/effect-statistics/Glm"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * const x = Linalg.fromRows([[1, 0], [1, 0], [1, 0], [1, 1], [1, 1], [1, 1]])
+ * Result.map(Glm.fitNegativeBinomial(x, [2, 9, 0, 14, 3, 25]), (f) => f.theta)
+ * ```
+ *
+ * @category fitting
+ * @since 0.3.0
+ */
+export const fitNegativeBinomial = (
+  design: Linalg.Matrix,
+  y: ArrayLike<number>,
+  options: Omit<Options, "family" | "theta" | "trials"> = {},
+): Result.Result<
+  NegativeBinomialFit,
+  SeparationError | Linalg.SingularMatrixError | NotConvergedError
+> => {
+  const maxIterations = options.maxIterations ?? 100;
+  const weights = column(design.rows, 1, "weights", options.weights);
+  const step = (
+    model: Fit,
+    theta: number,
+    iteration: number,
+  ): Result.Result<
+    NegativeBinomialFit,
+    SeparationError | Linalg.SingularMatrixError | NotConvergedError
+  > => {
+    const estimate = Kernel.thetaMaximumLikelihood(y, model.fitted, weights, maxIterations);
+    const done = Math.abs(estimate.theta - theta) <= 1e-10 * Math.max(1, estimate.theta);
+    if (done || iteration >= maxIterations) {
+      const ll = Kernel.negativeBinomialLogLikelihood(estimate.theta, y, model.fitted, weights);
+      return done
+        ? Result.succeed({
+            ...model,
+            theta: estimate.theta,
+            thetaStandardError: estimate.standardError,
+            logLikelihood: ll,
+            aic: -2 * ll + 2 * (model.coefficients.length + 1),
+          })
+        : Result.fail(
+            new NotConvergedError({
+              method: "Glm.fitNegativeBinomial",
+              reason: "maxIterations",
+              iterations: iteration,
+              value: ll,
+            }),
+          );
+    }
+    return Result.flatMap(
+      fit(design, y, { ...options, family: "negativeBinomial", theta: estimate.theta }),
+      (next) => step(next, estimate.theta, iteration + 1),
+    );
+  };
+  return Result.flatMap(fit(design, y, { ...options, family: "poisson" }), (start) =>
+    step(start, Number.NaN, 0),
+  );
+};
+
+/**
+ * Predictions with intervals: the mean on the response scale, the standard
+ * error of the linear predictor, and the interval's bounds.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Prediction {
+  readonly fit: Float64Array;
+  /** On the link scale. */
+  readonly standardError: Float64Array;
+  readonly lower: Float64Array;
+  readonly upper: Float64Array;
+}
+
+/**
+ * The mean response for new rows with an interval, as R's `predict` with
+ * `se.fit`: a confidence interval for the mean, built on the link scale
+ * (t-based for the Gaussian, normal otherwise) and mapped through the
+ * inverse link; or, for the Gaussian family, a prediction interval for a
+ * new observation, as `predict.lm(interval = "prediction")`.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Glm from "@thomasfosterau/effect-statistics/Glm"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * const x = Linalg.fromRows([[1, 1], [1, 2], [1, 3], [1, 4]])
+ * const ols = Result.getOrThrow(Glm.fit(x, [2.1, 3.9, 6.2, 7.8]))
+ * Glm.predictInterval(ols, Linalg.fromRows([[1, 5]]), { interval: "prediction" }).upper
+ * ```
+ *
+ * @category prediction
+ * @since 0.3.0
+ */
+export const predictInterval = (
+  model: Summary,
+  design: Linalg.Matrix,
+  options: {
+    readonly level?: number;
+    readonly interval?: "confidence" | "prediction";
+    readonly offset?: ArrayLike<number>;
+  } = {},
+): Prediction => {
+  const p = model.coefficients.length;
+  require(design.cols === p, "the design has the wrong number of columns");
+  const prediction = options.interval === "prediction";
+  require(!prediction || model.family === "gaussian", "prediction intervals are for the Gaussian");
+  const level = options.level ?? 0.95;
+  const gaussian = model.family === "gaussian";
+  const critical = gaussian
+    ? Distribution.studentT(model.residualDf).quantile((1 + level) / 2)
+    : Special.normalQuantile((1 + level) / 2);
+  const link = Kernel.links[model.link];
+  const eta = Float64Array.from(
+    Linalg.multiplyVector(design, model.coefficients),
+    (e, i) => e + (options.offset?.[i] ?? 0),
+  );
+  const standardError = Float64Array.from({ length: design.rows }, (_, i) => {
+    const row = design.data.subarray(i * p, (i + 1) * p);
+    return Math.sqrt(
+      Arr.reduce(model.covariance, 0, (s, cov, j) =>
+        Arr.reduce(cov, s, (t, c, k) => t + (row[j] ?? 0) * c * (row[k] ?? 0)),
+      ),
+    );
+  });
+  const half = Float64Array.from(standardError, (se) =>
+    prediction ? critical * Math.sqrt(se * se + model.dispersion) : critical * se,
+  );
+  const a = Float64Array.from(eta, (e, i) => link.inverse(e - (half[i] ?? 0)));
+  const b = Float64Array.from(eta, (e, i) => link.inverse(e + (half[i] ?? 0)));
+  return {
+    fit: Float64Array.from(eta, link.inverse),
+    standardError,
+    lower: Float64Array.from(a, (v, i) => Math.min(v, b[i] ?? v)),
+    upper: Float64Array.from(a, (v, i) => Math.max(v, b[i] ?? v)),
+  };
+};
+
+/**
+ * Per-observation diagnostics: leverages, residuals and influence, as R's
+ * `hatvalues`, `residuals(type = "deviance" | "pearson")`, `rstandard`,
+ * `rstudent` and `cooks.distance` for a GLM.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Influence {
+  readonly hat: Float64Array;
+  readonly deviance: Float64Array;
+  readonly pearson: Float64Array;
+  /** Standardised deviance residuals. */
+  readonly standardized: Float64Array;
+  /** Studentised (leave-one-out) residuals. */
+  readonly studentized: Float64Array;
+  readonly cooksDistance: Float64Array;
+}
+
+/**
+ * The diagnostics of a fit, from the design, response and options it was
+ * fitted with.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Glm from "@thomasfosterau/effect-statistics/Glm"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * const x = Linalg.fromRows([[1, 1], [1, 2], [1, 3], [1, 4], [1, 10]])
+ * const y = [2.1, 3.9, 6.2, 7.8, 30]
+ * Glm.influence(Result.getOrThrow(Glm.fit(x, y)), x, y).cooksDistance // the last point dominates
+ * ```
+ *
+ * @category diagnostics
+ * @since 0.3.0
+ */
+export const influence = (
+  model: Fit,
+  design: Linalg.Matrix,
+  y: ArrayLike<number>,
+  options: Options = {},
+): Influence => {
+  const problem = problemOf(design, y, { ...options, family: model.family, link: model.link });
+  const { n, p } = problem;
+  require(model.fitted.length === n, "the design must be the one the model was fitted with");
+  const { sx } = Kernel.whitened(problem, model.linearPredictor, model.fitted);
+  const unscaled = Float64Array.from(Arr.flatten(model.covariance), (v) => v / model.dispersion);
+  const hat = Kernel.leverages(sx, n, p, unscaled);
+  const indices = Arr.makeBy(n, (i) => i);
+  const deviance = Float64Array.from(indices, (i) => {
+    const yi = problem.y[i] ?? 0;
+    const mi = model.fitted[i] ?? 0;
+    const d = problem.family.deviance(yi, mi, problem.weights[i] ?? 0);
+    return Math.sign(yi - mi) * Math.sqrt(Math.max(d, 0));
+  });
+  const pearson = Float64Array.from(indices, (i) => {
+    const mi = model.fitted[i] ?? 0;
+    return (
+      (((problem.y[i] ?? 0) - mi) * Math.sqrt(problem.weights[i] ?? 0)) /
+      Math.sqrt(problem.family.variance(mi))
+    );
+  });
+  const phi = model.dispersion;
+  const h = (i: number) => hat[i] ?? 0;
+  const totalSquares = Arr.reduce(Array.from(deviance), 0, (s, r) => s + r * r);
+  const sigma = (i: number) =>
+    problem.family.estimatesDispersion
+      ? Math.sqrt((totalSquares - (deviance[i] ?? 0) ** 2 / (1 - h(i))) / (model.residualDf - 1))
+      : 1;
+  return {
+    hat,
+    deviance,
+    pearson,
+    standardized: Float64Array.from(deviance, (r, i) => r / Math.sqrt(phi * (1 - h(i)))),
+    studentized: Float64Array.from(deviance, (r, i) => {
+      const adjusted =
+        Math.sign(r) * Math.sqrt(r * r + (h(i) * (pearson[i] ?? 0) ** 2) / (1 - h(i)));
+      return adjusted / sigma(i);
+    }),
+    cooksDistance: Float64Array.from(pearson, (r, i) => ((r / (1 - h(i))) ** 2 * h(i)) / (phi * p)),
+  };
+};
+
+/**
+ * A generalised least-squares fit.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Gls {
+  readonly coefficients: Array<number>;
+  readonly standardErrors: Array<number>;
+  readonly covariance: Array<Array<number>>;
+  /** The residual standard error after whitening. */
+  readonly sigma: number;
+  readonly residualDf: number;
+}
+
+/**
+ * Generalised least squares with errors correlated as `correlation` (up to
+ * scale), as R's `nlme::gls` with a fixed correlation structure or
+ * statsmodels' `GLS`: whitens by the Cholesky factor, then fits by least
+ * squares. Fails when the correlation is not positive definite or the
+ * design is rank-deficient.
+ *
+ * @example
+ * ```ts
+ * import * as Glm from "@thomasfosterau/effect-statistics/Glm"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * const ar1 = Linalg.fromRows([[1, 0.5, 0.25], [0.5, 1, 0.5], [0.25, 0.5, 1]])
+ * Glm.generalisedLeastSquares(Linalg.fromRows([[1, 0], [1, 1], [1, 2]]), [1, 2.2, 2.9], ar1)
+ * ```
+ *
+ * @category fitting
+ * @since 0.3.0
+ */
+export const generalisedLeastSquares = (
+  design: Linalg.Matrix,
+  y: ArrayLike<number>,
+  correlation: Linalg.Matrix,
+): Result.Result<Gls, Linalg.SingularMatrixError | Linalg.NotPositiveDefiniteError> => {
+  const { cols: p, rows: n } = design;
+  require(y.length === n && correlation.rows === n, `y and the correlation need ${n} rows`);
+  return Result.flatMap(Linalg.cholesky(correlation), (factor) => {
+    const l = factor.lower.data;
+    const whitenedY = LinalgKernel.forwardSubstitute(l, n, Float64Array.from(y));
+    const whitenedColumns = Arr.makeBy(p, (j) =>
+      LinalgKernel.forwardSubstitute(
+        l,
+        n,
+        Float64Array.from({ length: n }, (_, i) => design.data[i * p + j] ?? 0),
+      ),
+    );
+    const whitenedX = Float64Array.from(
+      { length: n * p },
+      (_, k) => whitenedColumns[k % p]?.[Math.floor(k / p)] ?? 0,
+    );
+    return Result.map(Linalg.leastSquares(Linalg.make(n, p, whitenedX), whitenedY), (fit): Gls => {
+      const residualDf = n - p;
+      const sigma = Math.sqrt(fit.residualSumOfSquares / residualDf);
+      const unscaled = Kernel.unscaledCovariance(fit.r.data, p);
+      const covariance = rows(
+        unscaled.map((v) => v * sigma * sigma),
+        p,
+      );
+      return {
+        coefficients: Array.from(fit.solution),
+        standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? 0)),
+        covariance,
+        sigma,
+        residualDf,
+      };
+    });
   });
 };
