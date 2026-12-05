@@ -11,6 +11,8 @@ The core of [effect-statistics](../../README.md), with no native or platform dep
 | `Roots`        | Bisection, Brent's method and fixed-point iteration, reporting convergence                                                                                                                                        |
 | `Optimise`     | Minimisation: Brent's method on an interval, Nelder–Mead, L-BFGS with a strong Wolfe line search, damped Newton; numerical gradients and Hessians                                                                 |
 | `Glm`          | Generalised linear models by IRLS (Gaussian, binomial with trials, Poisson; identity, log, logit, probit, cloglog), weights and offsets, sandwich standard errors, multinomial logit, separation as a typed error |
+| `Draws`        | Chains × draws × named parameters: central and HDI intervals, event probabilities, count distributions; rank-normalised split R-hat, bulk and tail ESS and MCSE as in R's `posterior`                             |
+| `MonteCarlo`   | Simulation into `Draws` with a stream keyed by draw (slices reproduce the whole run), and stopping at a target standard error                                                                                     |
 
 A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean`, `variance`, `logDensity`, `density`, `cdf`, `survival`, `quantile` and `inverseSurvival`. Densities use Loader's saddle-point method (as R's `dbinom` does), and CDFs and quantiles go through the incomplete gamma and beta functions, so they stay accurate in the tails and for large parameters; the tests check them against SciPy and mpmath. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
 
@@ -42,6 +44,8 @@ Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000))
 `Linalg` works in f64 at the sizes models use (up to about a thousand). Operations that can fail on a valid input return a `Result` (`SingularMatrixError`, `NotPositiveDefiniteError`); a shape mismatch throws a `DimensionError`. `Distribution.multivariateNormal` and `multivariateT` sample through the Cholesky factor.
 
 `Glm` fits match R's `glm`, `sandwich::vcovHC` and `nnet::multinom` (`tests/fixtures/glm.json`, from R 4.3). Fitting is IRLS as in R's `glm.fit`, with the same starting values and link clamps; probit and cloglog converge only linearly, so pass a smaller `tolerance` for more digits.
+
+`Draws`' diagnostics match R's `posterior` 1.5 (`tests/fixtures/draws.json`). `MonteCarlo` takes a stream factory rather than a generator: key it by the draw (effect-ext's `Random.philox(seed, { stream: draw })`), and any split of a run across workers reproduces it.
 
 `Summary` works on plain arrays and typed arrays. Its timings over a million rows are in `tests/bench/summary.ts` (`node --experimental-strip-types tests/bench/summary.ts`).
 

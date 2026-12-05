@@ -7,8 +7,10 @@ export default defineConfig({
     entry: {
       index: "src/index.ts",
       Distribution: "src/Distribution.ts",
+      Draws: "src/Draws.ts",
       Glm: "src/Glm.ts",
       Linalg: "src/Linalg.ts",
+      MonteCarlo: "src/MonteCarlo.ts",
       Optimise: "src/Optimise.ts",
       Roots: "src/Roots.ts",
       Special: "src/Special.ts",

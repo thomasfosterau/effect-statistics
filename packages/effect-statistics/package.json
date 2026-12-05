@@ -38,6 +38,11 @@
       "types": "./dist/Distribution.d.ts",
       "default": "./dist/Distribution.js"
     },
+    "./Draws": {
+      "effect-statistics-source": "./src/Draws.ts",
+      "types": "./dist/Draws.d.ts",
+      "default": "./dist/Draws.js"
+    },
     "./Glm": {
       "effect-statistics-source": "./src/Glm.ts",
       "types": "./dist/Glm.d.ts",
@@ -47,6 +52,11 @@
       "effect-statistics-source": "./src/Linalg.ts",
       "types": "./dist/Linalg.d.ts",
       "default": "./dist/Linalg.js"
+    },
+    "./MonteCarlo": {
+      "effect-statistics-source": "./src/MonteCarlo.ts",
+      "types": "./dist/MonteCarlo.d.ts",
+      "default": "./dist/MonteCarlo.js"
     },
     "./Optimise": {
       "effect-statistics-source": "./src/Optimise.ts",

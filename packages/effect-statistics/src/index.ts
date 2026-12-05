@@ -15,6 +15,14 @@
 export * as Distribution from "./Distribution.ts";
 
 /**
+ * Draws from simulations and posteriors: intervals, event probabilities,
+ * count distributions, and R-hat and effective sample sizes.
+ *
+ * @since 0.2.0
+ */
+export * as Draws from "./Draws.ts";
+
+/**
  * Generalised linear models: least squares, logistic, probit and Poisson
  * regression, multinomial logit and sandwich standard errors.
  *
@@ -29,6 +37,14 @@ export * as Glm from "./Glm.ts";
  * @since 0.2.0
  */
 export * as Linalg from "./Linalg.ts";
+
+/**
+ * Monte Carlo simulation with a random stream keyed by each draw, so
+ * slices of a run reproduce the whole, and early stopping at a precision.
+ *
+ * @since 0.2.0
+ */
+export * as MonteCarlo from "./MonteCarlo.ts";
 
 /**
  * Minimisation: Brent's method, Nelder–Mead, L-BFGS and damped Newton, with
