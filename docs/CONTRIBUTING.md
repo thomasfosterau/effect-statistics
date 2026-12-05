@@ -4,7 +4,7 @@ Read the [README](../README.md) first. Agents should also read [AGENTS.md](../AG
 
 ## Workflow
 
-- Branch off the default branch (`main`) and open a pull request into it; never commit to it directly. Open a draft PR as soon as you start, so others can see the work.
+- Branch off the default branch (`trunk`) and open a pull request into it; never commit to it directly. Open a draft PR as soon as you start, so others can see the work.
 - One PR per change, however large. It is your job to get the PR green, reviewed and free of conflicts. Rebase rather than merging the default branch in; PRs are squash-merged with a conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`).
 - Found something out of scope? File an issue and carry on. Keep issue bodies evergreen: update the body with context, rationale and the proposed fix rather than appending comments.
 - Dependabot keeps dependencies current; update one by hand only when your change needs it.
@@ -23,7 +23,7 @@ Read the [README](../README.md) first. Agents should also read [AGENTS.md](../AG
 | `vp run ci`        | All of the above, in order: the single CI command                                        |
 | `vp run fallow`    | [Fallow](https://docs.fallow.tools): dead code, dependencies, duplication and complexity |
 
-The pre-commit hook ([.vite-hooks/pre-commit](../.vite-hooks/pre-commit)) runs `vp staged` and then `vp run fallow:audit`, which fails only on findings the change introduces against `origin/main`. Fallow's findings are guidance; trace "unused" code before deleting it (`vp exec fallow dead-code --trace <file>:<export>`).
+The pre-commit hook ([.vite-hooks/pre-commit](../.vite-hooks/pre-commit)) runs `vp staged` and then `vp run fallow:audit`, which fails only on findings the change introduces against `origin/trunk`. Fallow's findings are guidance; trace "unused" code before deleting it (`vp exec fallow dead-code --trace <file>:<export>`).
 
 ### Dependencies
 
@@ -44,7 +44,7 @@ Every package must run on every runtime (Node, Bun, Deno, browsers, Cloudflare W
 
 ### Changesets
 
-Every change to a published package's behaviour or its emitted `.d.ts` (doc comments included, as a `patch`) carries a changeset: `pnpm changeset`. README, guides, CI and tooling need none. While pre-1.0, a breaking change is a `minor`. Nothing is published yet; the release workflow comes with the first release.
+Every change to a published package's behaviour or its emitted `.d.ts` (doc comments included, as a `patch`) carries a changeset: `pnpm changeset`. README, guides, CI and tooling need none. While pre-1.0, a breaking change is a `minor`. Never version or publish by hand: the Release workflow opens the `chore: version packages` PR, and merging it publishes ([PUBLISHING.md](PUBLISHING.md)).
 
 ## Coding guidelines
 
