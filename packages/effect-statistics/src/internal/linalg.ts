@@ -207,12 +207,27 @@ export const transpose = (
 
 /** The largest absolute entry. */
 export const maxAbs = (a: ArrayLike<number>): number => {
-  let max = 0;
-  for (let i = 0; i < a.length; i++) {
-    const v = Math.abs(a[i]!);
-    if (v > max) max = v;
+  // Four running maxima, so the comparisons don't wait on each other; NaN is skipped either way.
+  let m0 = 0;
+  let m1 = 0;
+  let m2 = 0;
+  let m3 = 0;
+  let i = 0;
+  for (; i + 3 < a.length; i += 4) {
+    const v0 = Math.abs(a[i]!);
+    const v1 = Math.abs(a[i + 1]!);
+    const v2 = Math.abs(a[i + 2]!);
+    const v3 = Math.abs(a[i + 3]!);
+    if (v0 > m0) m0 = v0;
+    if (v1 > m1) m1 = v1;
+    if (v2 > m2) m2 = v2;
+    if (v3 > m3) m3 = v3;
   }
-  return max;
+  for (; i < a.length; i++) {
+    const v = Math.abs(a[i]!);
+    if (v > m0) m0 = v;
+  }
+  return Math.max(m0, m1, m2, m3);
 };
 
 /** An LU factorisation with partial pivoting: `P·A = L·U`, packed in one matrix. */
@@ -242,13 +257,11 @@ const pivotRow = (m: Float64Array, n: number, k: number): number => {
   return p;
 };
 
-/** Swaps rows `i` and `j` of an `n`-column matrix. */
-const swapRows = (m: Float64Array, n: number, i: number, j: number): void => {
-  for (let c = 0; c < n; c++) {
-    const t = m[i * n + c]!;
-    m[i * n + c] = m[j * n + c]!;
-    m[j * n + c] = t;
-  }
+/** Swaps rows `i` and `j` of an `n`-column matrix, through `row`. */
+const swapRows = (m: Float64Array, n: number, i: number, j: number, row: Float64Array): void => {
+  row.set(m.subarray(i * n, i * n + n));
+  m.copyWithin(i * n, j * n, j * n + n);
+  m.set(row, j * n);
 };
 
 /**
@@ -301,13 +314,14 @@ export const lu = (a: Float64Array, n: number): Lu => {
   m.set(a);
   const pivots = Int32Array.from({ length: n }, (_, i) => i);
   const tolerance = n * EPS * maxAbs(a);
+  const row = new Float64Array(n);
   let sign = 1;
   for (let k0 = 0; k0 < n; k0 += LU_BLOCK) {
     const end = Math.min(k0 + LU_BLOCK, n);
     for (let k = k0; k < end; k++) {
       const p = pivotRow(m, n, k);
       if (p !== k) {
-        swapRows(m, n, k, p);
+        swapRows(m, n, k, p, row);
         const t = pivots[k]!;
         pivots[k] = pivots[p]!;
         pivots[p] = t;
