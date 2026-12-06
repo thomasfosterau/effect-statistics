@@ -80,28 +80,45 @@ const powerOfTwo = (twos: number, inCache: boolean): Array<number> => {
   ];
 };
 
-/** Relative cost per point of one pass: unrolled radices scale as log p, the generic one as p. */
-const passCost = (p: number): number => (p in unrolled ? Math.log2(p) : 0.9 * p);
+/** Measured ns per point of one pass, by radix; the generic pass costs about 0.85p. */
+const unrolledCost: Array<number> = [];
+unrolledCost[2] = 1.8;
+unrolledCost[3] = 2.5;
+unrolledCost[4] = 2;
+unrolledCost[5] = 3.2;
+unrolledCost[7] = 3.7;
+unrolledCost[8] = 2.75;
+unrolledCost[11] = 5.1;
+unrolledCost[13] = 5.4;
 
-/** The smallest 2ᵃ3ᵇ5ᶜ at least n. */
-export const smooth = (n: number): number => {
-  let best = 2 ** Math.ceil(Math.log2(n));
-  for (let f5 = 1; f5 < best; f5 *= 5) {
-    for (let f35 = f5; f35 < best; f35 *= 3) {
+const passCost = (p: number): number => unrolledCost[p] ?? 0.85 * p;
+
+/** The cost of a mixed-radix transform of length n, in passCost units. */
+const cost = (n: number): number => n * factor(n).reduce((sum, p) => sum + passCost(p), 0);
+
+/** Every 2ᵃ3ᵇ5ᶜ from n up to the next power of two, smallest first. */
+const smoothFrom = (n: number): Array<number> => {
+  const limit = 2 ** Math.ceil(Math.log2(n));
+  const sizes: Array<number> = [];
+  for (let f5 = 1; f5 <= limit; f5 *= 5) {
+    for (let f35 = f5; f35 <= limit; f35 *= 3) {
       let size = f35;
       while (size < n) size *= 2;
-      best = Math.min(best, size);
+      if (size <= limit) sizes.push(size);
     }
   }
-  return best;
+  return sizes.sort((a, b) => a - b);
 };
 
+/** The smallest 2ᵃ3ᵇ5ᶜ at least n. */
+export const smooth = (n: number): number => smoothFrom(n)[0]!;
+
 const makePlan = (n: number): Transform => {
-  const radices = factor(n);
-  const stockham = n * radices.reduce((sum, p) => sum + passCost(p), 0);
-  const m = smooth(2 * n - 1);
-  const bluestein = 2 * m * factor(m).reduce((sum, p) => sum + passCost(p), 0) + 6 * n + 2 * m;
-  return bluestein < stockham ? makeBluestein(n, m) : makeStockham(n, radices);
+  // Bluestein's inner length: the cheapest 2ᵃ3ᵇ5ᶜ at least 2n − 1.
+  const m = smoothFrom(2 * n - 1).reduce((best, size) => (cost(size) < cost(best) ? size : best));
+  // Its three pointwise products cost about as much as a pass each.
+  const bluestein = 2 * cost(m) + 3 * 2 * m;
+  return bluestein < cost(n) ? makeBluestein(n, m) : makeStockham(n, factor(n));
 };
 
 const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
@@ -165,10 +182,15 @@ const pass = (p: number, m: number, s: number, twiddles: Float64Array, offset: n
   if (unrolledPass !== undefined) {
     return (xr, xi, yr, yi) => unrolledPass(xr, xi, yr, yi, m, s, twiddles, offset);
   }
-  const roots = new Float64Array(2 * p);
-  for (let j = 0; j < p; j++) {
-    roots[2 * j] = Math.cos((2 * Math.PI * j) / p);
-    roots[2 * j + 1] = Math.sin((2 * Math.PI * j) / p);
+  const h = (p - 1) >> 1;
+  const roots = new Float64Array(2 * h * h);
+  for (let r = 1; r <= h; r++) {
+    for (let j = 1; j <= h; j++) {
+      // jr mod p keeps the angle exact.
+      const angle = (2 * Math.PI * ((j * r) % p)) / p;
+      roots[2 * ((r - 1) * h + j - 1)] = Math.cos(angle);
+      roots[2 * ((r - 1) * h + j - 1) + 1] = Math.sin(angle);
+    }
   }
   const scratch = new Float64Array(4 * p);
   return (xr, xi, yr, yi) =>

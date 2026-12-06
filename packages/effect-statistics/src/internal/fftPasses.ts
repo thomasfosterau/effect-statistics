@@ -876,7 +876,10 @@ export const radix8 = (
   }
 };
 
-/** Any odd radix p, through conjugate pairs: `cs` holds cos and sin of 2πj/p, `a` is scratch of 4p. */
+/**
+ * Any odd radix p, through conjugate pairs. `roots` holds cos and sin of
+ * 2πjr/p for r, j in 1..(p − 1)/2, row by row; `a` is scratch of 4p.
+ */
 export const radixN = (
   xr: Float64Array,
   xi: Float64Array,
@@ -887,87 +890,90 @@ export const radixN = (
   tw: Float64Array,
   off: number,
   p: number,
-  cs: Float64Array,
+  roots: Float64Array,
   a: Float64Array,
 ) => {
+  const h = (p - 1) >> 1;
+  const ms = m * s;
   for (let q = 0; q < m; q++) {
+    const t = off + 2 * (p - 1) * q;
     for (let k = 0; k < s; k++) {
-      pairs(xr, xi, s * q + k, s * m, p, a);
-      yr[s * p * q + k] = a[2]!;
-      yi[s * p * q + k] = a[3]!;
-      combine(yr, yi, s * p * q + k, s, tw, off + 2 * (p - 1) * q, p, cs, a);
+      const at = s * q + k;
+      const o = s * p * q + k;
+      const a0r = xr[at]!;
+      const a0i = xi[at]!;
+      let sumr = a0r;
+      let sumi = a0i;
+      // a[4j..4j+3] = (xⱼ + x₍ₚ₋ⱼ₎, xⱼ − x₍ₚ₋ⱼ₎).
+      for (let j = 1, u = at + ms, v = at + (p - 1) * ms; j <= h; j++, u += ms, v -= ms) {
+        const tr = xr[u]! + xr[v]!;
+        const ti = xi[u]! + xi[v]!;
+        a[4 * j] = tr;
+        a[4 * j + 1] = ti;
+        a[4 * j + 2] = xr[u]! - xr[v]!;
+        a[4 * j + 3] = xi[u]! - xi[v]!;
+        sumr += tr;
+        sumi += ti;
+      }
+      yr[o] = sumr;
+      yi[o] = sumi;
+      // Rows r and r + 1 together share each pair's loads; an odd h leaves row h, done twice.
+      for (let r = 1; r <= h; r += 2) {
+        const r2 = Math.min(r + 1, h);
+        let pr = a0r;
+        let pi = a0i;
+        let qr = 0;
+        let qi = 0;
+        let pr2 = a0r;
+        let pi2 = a0i;
+        let qr2 = 0;
+        let qi2 = 0;
+        for (let j = 1, c = 2 * (r - 1) * h, d = 2 * (r2 - 1) * h; j <= h; j++, c += 2, d += 2) {
+          const tr = a[4 * j]!;
+          const ti = a[4 * j + 1]!;
+          const dr = a[4 * j + 2]!;
+          const di = a[4 * j + 3]!;
+          pr += roots[c]! * tr;
+          pi += roots[c]! * ti;
+          qr += roots[c + 1]! * dr;
+          qi += roots[c + 1]! * di;
+          pr2 += roots[d]! * tr;
+          pi2 += roots[d]! * ti;
+          qr2 += roots[d + 1]! * dr;
+          qi2 += roots[d + 1]! * di;
+        }
+        emit(yr, yi, o, s, p, r, pr, pi, qr, qi, tw, t);
+        emit(yr, yi, o, s, p, r2, pr2, pi2, qr2, qi2, tw, t);
+      }
     }
   }
 };
 
-/** a[0..1] = a₀, a[2..3] = Σ aⱼ, a[4j..4j+3] = (tⱼ, dⱼ) = (aⱼ + a₍ₚ₋ⱼ₎, aⱼ − a₍ₚ₋ⱼ₎). */
-const pairs = (
-  xr: Float64Array,
-  xi: Float64Array,
-  at: number,
-  stride: number,
-  p: number,
-  a: Float64Array,
-) => {
-  let sumr = xr[at]!;
-  let sumi = xi[at]!;
-  a[0] = sumr;
-  a[1] = sumi;
-  for (let j = 1; 2 * j < p; j++) {
-    const ur = xr[at + j * stride]!;
-    const ui = xi[at + j * stride]!;
-    const vr = xr[at + (p - j) * stride]!;
-    const vi = xi[at + (p - j) * stride]!;
-    a[4 * j] = ur + vr;
-    a[4 * j + 1] = ui + vi;
-    a[4 * j + 2] = ur - vr;
-    a[4 * j + 3] = ui - vi;
-    sumr += ur + vr;
-    sumi += ui + vi;
-  }
-  a[2] = sumr;
-  a[3] = sumi;
-};
-
-/** Outputs r and p − r from the pairs: P − iQ and P + iQ, each twiddled. */
-const combine = (
+/** Outputs r = P − iQ and p − r = P + iQ of a generic pass, each twiddled. */
+const emit = (
   yr: Float64Array,
   yi: Float64Array,
-  at: number,
+  o: number,
   s: number,
-  tw: Float64Array,
-  t: number,
   p: number,
-  cs: Float64Array,
-  a: Float64Array,
-) => {
-  for (let r = 1; 2 * r < p; r++) {
-    let pr = a[0]!;
-    let pi = a[1]!;
-    let qr = 0;
-    let qi = 0;
-    for (let j = 1, e = r; 2 * j < p; j++, e = (e + r) % p) {
-      pr += cs[2 * e]! * a[4 * j]!;
-      pi += cs[2 * e]! * a[4 * j + 1]!;
-      qr += cs[2 * e + 1]! * a[4 * j + 2]!;
-      qi += cs[2 * e + 1]! * a[4 * j + 3]!;
-    }
-    twiddle(yr, yi, at + s * r, pr + qi, pi - qr, tw, t + 2 * (r - 1));
-    twiddle(yr, yi, at + s * (p - r), pr - qi, pi + qr, tw, t + 2 * (p - r - 1));
-  }
-};
-
-const twiddle = (
-  yr: Float64Array,
-  yi: Float64Array,
-  at: number,
-  er: number,
-  ei: number,
+  r: number,
+  pr: number,
+  pi: number,
+  qr: number,
+  qi: number,
   tw: Float64Array,
   t: number,
 ) => {
-  yr[at] = er * tw[t]! - ei * tw[t + 1]!;
-  yi[at] = er * tw[t + 1]! + ei * tw[t]!;
+  const w = t + 2 * (r - 1);
+  const z = t + 2 * (p - r - 1);
+  const er = pr + qi;
+  const ei = pi - qr;
+  yr[o + s * r] = er * tw[w]! - ei * tw[w + 1]!;
+  yi[o + s * r] = er * tw[w + 1]! + ei * tw[w]!;
+  const fr = pr - qi;
+  const fi = pi + qr;
+  yr[o + s * (p - r)] = fr * tw[z]! - fi * tw[z + 1]!;
+  yi[o + s * (p - r)] = fr * tw[z + 1]! + fi * tw[z]!;
 };
 
 /** The radix-4 pass with m = 1, the last one, whose twiddles are all 1. */
