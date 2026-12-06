@@ -1,7 +1,8 @@
 /**
  * Markov chain Monte Carlo: adaptive random-walk Metropolis and slice
- * sampling for any log density, and Pólya-Gamma Gibbs sampling for logistic
- * models with random intercepts. Every sampler runs several chains, each on
+ * sampling for any log density, NUTS and static HMC for one with a gradient,
+ * blocked Gibbs sampling that composes them, and Pólya-Gamma Gibbs sampling
+ * for logistic models with random intercepts. Every sampler runs several chains, each on
  * its own keyed stream, into `Draws`, whose R-hat and effective sample sizes
  * say whether to trust them.
  *
@@ -31,6 +32,7 @@ import * as P from "effect/Predicate";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
+import * as Hmc from "./internal/hmc.ts";
 import * as Kernel from "./internal/mcmc.ts";
 import * as Special from "./internal/special.ts";
 import * as Linalg from "./Linalg.ts";
@@ -73,31 +75,39 @@ const require = (condition: boolean, reason: string): void => {
   if (!condition) throw new Draws.DrawsError({ reason });
 };
 
-interface Chain {
-  readonly rows: Float64Array;
-  readonly acceptance: number;
+interface Run<S> {
+  readonly draws: Draws.Draws;
+  readonly chains: ReadonlyArray<S>;
 }
+
+const runChainsWith = <S>(
+  options: ChainOptions,
+  dimension: number,
+  chain: (source: Source, warmup: number, draws: number, out: Float64Array) => S,
+): Run<S> => {
+  require(options.parameters.length === dimension, `needs ${dimension} parameter names`);
+  const chains = options.chains ?? 4;
+  const warmup = options.warmup ?? 1000;
+  const draws = options.draws ?? 1000;
+  const data = new Float64Array(chains * draws * dimension);
+  const results = Arr.makeBy(chains, (c) =>
+    chain(
+      options.stream(c),
+      warmup,
+      draws,
+      data.subarray(c * draws * dimension, (c + 1) * draws * dimension),
+    ),
+  );
+  return { draws: Draws.make(chains, draws, options.parameters, data), chains: results };
+};
 
 const runChains = (
   options: ChainOptions,
   dimension: number,
   chain: (source: Source, warmup: number, draws: number, out: Float64Array) => number,
 ): Sampled => {
-  require(options.parameters.length === dimension, `needs ${dimension} parameter names`);
-  const chains = options.chains ?? 4;
-  const warmup = options.warmup ?? 1000;
-  const draws = options.draws ?? 1000;
-  const results: ReadonlyArray<Chain> = Arr.makeBy(chains, (c) => {
-    const rows = new Float64Array(draws * dimension);
-    const acceptance = chain(options.stream(c), warmup, draws, rows);
-    return { rows, acceptance };
-  });
-  const data = new Float64Array(chains * draws * dimension);
-  Arr.forEach(results, (r, c) => data.set(r.rows, c * draws * dimension));
-  return {
-    draws: Draws.make(chains, draws, options.parameters, data),
-    acceptance: Arr.map(results, (r) => r.acceptance),
-  };
+  const run = runChainsWith(options, dimension, chain);
+  return { draws: run.draws, acceptance: run.chains };
 };
 
 /** The sample covariance of `rows` (each `d` wide), plus a small ridge. */
@@ -387,4 +397,429 @@ export const logisticLogDensity = (
       return s + (y[i] ?? 0) * eta - trialsI * Special.log1pExp(eta);
     });
   };
+};
+
+/**
+ * A log density that also writes its gradient: `Autodiff.objective` builds
+ * one from a recorded function. Return `-Infinity` (or `NaN`) outside the
+ * support; a Hamiltonian sampler treats the step as divergent.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export type GradientLogDensity = (x: Float64Array, gradient: Float64Array) => number;
+
+/**
+ * The mass matrix a Hamiltonian sampler adapts during warmup: none (`unit`),
+ * each coordinate's variance (`diagonal`), or the full covariance (`dense`),
+ * which suits strongly correlated posteriors of moderate dimension.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export type Metric = "unit" | "diagonal" | "dense";
+
+/**
+ * Tuning shared by the Hamiltonian samplers. The defaults are Stan's.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface HamiltonianTuning {
+  /** Default `"diagonal"`. */
+  readonly metric?: Metric;
+  /** The average acceptance probability that dual averaging aims for. Default 0.8. */
+  readonly targetAcceptance?: number;
+  /** The initial step size, before the heuristic and adaptation. Default 1. */
+  readonly stepSize?: number;
+}
+
+/**
+ * Options for `nuts`.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface NutsOptions extends ChainOptions, HamiltonianTuning {
+  /** The deepest tree: at most `2^maxTreeDepth` leapfrog steps per draw. Default 10. */
+  readonly maxTreeDepth?: number;
+}
+
+/**
+ * Options for `hmc`.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface HmcOptions extends ChainOptions, HamiltonianTuning {
+  /** Leapfrog steps per draw. */
+  readonly steps: number;
+}
+
+/**
+ * A Hamiltonian sampler's output: the draws, and for each chain after
+ * warmup its average acceptance statistic, divergent transitions, adapted
+ * step size, inverse metric and leapfrog steps per draw. Any divergence
+ * means the sampler missed part of the posterior: reparameterise, or raise
+ * `targetAcceptance`.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface HamiltonianSampled extends Sampled {
+  readonly divergences: ReadonlyArray<number>;
+  readonly stepSize: ReadonlyArray<number>;
+  /** The adapted inverse metric: `d` variances, or `d²` covariances for a dense metric. */
+  readonly inverseMetric: ReadonlyArray<Float64Array>;
+  readonly leapfrogs: ReadonlyArray<number>;
+}
+
+interface HamiltonianChain {
+  readonly acceptance: number;
+  readonly divergences: number;
+  readonly stepSize: number;
+  readonly inverseMetric: Float64Array;
+  readonly leapfrogs: number;
+}
+
+const runHamiltonian = (
+  logDensity: GradientLogDensity,
+  start: ArrayLike<number>,
+  options: ChainOptions & HamiltonianTuning,
+  maxDepth: number,
+  transition: (s: Hmc.Sampler, source: Source) => Hmc.Transition,
+): HamiltonianSampled => {
+  const d = start.length;
+  const delta = options.targetAcceptance ?? 0.8;
+  require(delta > 0 && delta < 1, "targetAcceptance must be in (0, 1)");
+  const run = runChainsWith(options, d, (source, warmup, draws, out): HamiltonianChain => {
+    const s = Hmc.sampler(
+      logDensity,
+      start,
+      Hmc.unitMetric(options.metric ?? "diagonal", d),
+      maxDepth,
+      options.stepSize ?? 1,
+    );
+    require(Number.isFinite(s.z.lp), "the log density is not finite at the start");
+    Hmc.initialiseStepSize(s, source);
+    const adaptation = Hmc.adaptation(s, delta, warmup);
+    Arr.forEach(Arr.range(1, warmup), () =>
+      Hmc.adapt(adaptation, s, source, transition(s, source).acceptance),
+    );
+    Hmc.finishAdaptation(adaptation, s);
+    const kept = Arr.map(Arr.range(1, draws), (t) => {
+      const step = transition(s, source);
+      out.set(s.z.q, (t - 1) * d);
+      return step;
+    });
+    return {
+      acceptance: Arr.reduce(kept, 0, (sum, k) => sum + k.acceptance) / draws,
+      divergences: Arr.reduce(kept, 0, (sum, k) => sum + (k.divergent ? 1 : 0)),
+      stepSize: s.stepSize,
+      inverseMetric: Float64Array.from(s.metric.inverse),
+      leapfrogs: Arr.reduce(kept, 0, (sum, k) => sum + k.leapfrogs) / draws,
+    };
+  });
+  return {
+    draws: run.draws,
+    acceptance: Arr.map(run.chains, (c) => c.acceptance),
+    divergences: Arr.map(run.chains, (c) => c.divergences),
+    stepSize: Arr.map(run.chains, (c) => c.stepSize),
+    inverseMetric: Arr.map(run.chains, (c) => c.inverseMetric),
+    leapfrogs: Arr.map(run.chains, (c) => c.leapfrogs),
+  };
+};
+
+/**
+ * The No-U-Turn sampler as Stan runs it: multinomial sampling along a
+ * trajectory doubled until it turns back on itself (Hoffman and Gelman, 2014;
+ * Betancourt, 2017), with the step size tuned by dual averaging and the
+ * metric estimated in Stan's doubling warmup windows. Needs the gradient, and
+ * works on unconstrained coordinates: map a positive parameter through `exp`
+ * and add its log-Jacobian.
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as Autodiff from "@thomasfosterau/effect-statistics/Autodiff"
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * // The mean and log standard deviation of a normal sample.
+ * const ys = [1.2, 0.4, 2.2, 1.9, 0.8]
+ * const logDensity = Autodiff.objective((t, [mu, logSigma]) =>
+ *   t.sum(ys.map((y) => Autodiff.normalLogDensity(t, t.constant(y), mu, t.exp(logSigma)))),
+ * )
+ * const run = Mcmc.nuts(logDensity, [0, 0], {
+ *   parameters: ["mu", "logSigma"],
+ *   stream: (chain) => Random.philox(4, { stream: chain }),
+ * })
+ * run.divergences // [0, 0, 0, 0]
+ * ```
+ *
+ * @category samplers
+ * @since 0.3.0
+ */
+export const nuts = (
+  logDensity: GradientLogDensity,
+  start: ArrayLike<number>,
+  options: NutsOptions,
+): HamiltonianSampled =>
+  runHamiltonian(logDensity, start, options, options.maxTreeDepth ?? 10, Hmc.nutsTransition);
+
+/**
+ * Hamiltonian Monte Carlo with a fixed number of leapfrog steps per draw
+ * (Neal, 2011), and the step size and metric adapted as in `nuts`. NUTS
+ * chooses the trajectory length itself; this suits a model whose good length
+ * is known, or a comparison.
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * // A standard normal, written by hand.
+ * const logDensity: Mcmc.GradientLogDensity = (x, g) => {
+ *   g[0] = -(x[0] ?? 0)
+ *   return -0.5 * (x[0] ?? 0) ** 2
+ * }
+ * Mcmc.hmc(logDensity, [1], {
+ *   parameters: ["z"],
+ *   steps: 8,
+ *   stream: (chain) => Random.philox(5, { stream: chain }),
+ * }).stepSize
+ * ```
+ *
+ * @category samplers
+ * @since 0.3.0
+ */
+export const hmc = (
+  logDensity: GradientLogDensity,
+  start: ArrayLike<number>,
+  options: HmcOptions,
+): HamiltonianSampled => {
+  require(Number.isInteger(options.steps) &&
+    options.steps >= 1, "steps must be a positive integer");
+  return runHamiltonian(logDensity, start, options, 0, (s, source) =>
+    Hmc.staticTransition(s, source, options.steps),
+  );
+};
+
+/**
+ * One chain's update of a block of coordinates in `gibbs`: it reads and
+ * writes the whole state `x` in place, and returns its acceptance statistic
+ * (1 for an exact draw).
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export type BlockStep = (x: Float64Array, source: Source, iteration: number) => number;
+
+/**
+ * How `gibbs` updates a block: `make` builds each chain's `BlockStep` for
+ * the block's coordinates, given the warmup length, so a step can adapt
+ * during warmup. `nutsUpdate`, `sliceUpdate` and `conditionalUpdate` make
+ * the common ones.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Update {
+  readonly make: (indices: ReadonlyArray<number>, start: Float64Array, warmup: number) => BlockStep;
+}
+
+/**
+ * A block of parameters, by name, and how to update it.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Block {
+  readonly parameters: ReadonlyArray<string>;
+  readonly update: Update;
+}
+
+const gather = (from: Float64Array, indices: ReadonlyArray<number>, to: Float64Array): void =>
+  Arr.forEach(indices, (j, k) => {
+    to[k] = from[j] ?? Number.NaN;
+  });
+
+const scatter = (from: Float64Array, indices: ReadonlyArray<number>, to: Float64Array): void =>
+  Arr.forEach(indices, (j, k) => {
+    to[j] = from[k] ?? Number.NaN;
+  });
+
+/**
+ * Updates a block by one NUTS transition on its conditional, from the joint
+ * log density and its full gradient; the block keeps its own step size and
+ * metric, adapted during warmup.
+ *
+ * @example
+ * ```ts
+ * import * as Autodiff from "@thomasfosterau/effect-statistics/Autodiff"
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * const joint = Autodiff.objective((t, [a, b]) =>
+ *   t.add(Autodiff.normalLogDensity(t, a, t.constant(0), t.constant(1)), Autodiff.normalLogDensity(t, b, a, t.constant(1))),
+ * )
+ * const block: Mcmc.Block = { parameters: ["a"], update: Mcmc.nutsUpdate(joint) }
+ * ```
+ *
+ * @category updates
+ * @since 0.3.0
+ */
+export const nutsUpdate = (
+  logDensity: GradientLogDensity,
+  tuning: HamiltonianTuning & { readonly maxTreeDepth?: number } = {},
+): Update => ({
+  make: (indices, start, warmup) => {
+    const full = new Float64Array(start.length);
+    let state: Float64Array = Float64Array.from(start);
+    const target: Hmc.Target = (q, g) => {
+      scatter(q, indices, state);
+      const lp = logDensity(state, full);
+      gather(full, indices, g);
+      return lp;
+    };
+    const q = new Float64Array(indices.length);
+    gather(start, indices, q);
+    const s = Hmc.sampler(
+      target,
+      q,
+      Hmc.unitMetric(tuning.metric ?? "diagonal", indices.length),
+      tuning.maxTreeDepth ?? 10,
+      tuning.stepSize ?? 1,
+    );
+    const adaptation = Hmc.adaptation(s, tuning.targetAcceptance ?? 0.8, warmup);
+    return (x, source, iteration) => {
+      state = x;
+      gather(x, indices, s.z.q);
+      Hmc.refresh(s);
+      if (iteration === 1) Hmc.initialiseStepSize(s, source);
+      const { acceptance } = Hmc.nutsTransition(s, source);
+      if (iteration <= warmup) Hmc.adapt(adaptation, s, source, acceptance);
+      if (iteration === warmup) Hmc.finishAdaptation(adaptation, s);
+      scatter(s.z.q, indices, x);
+      return acceptance;
+    };
+  },
+});
+
+/**
+ * Updates a block by slice sampling each of its coordinates in turn, as
+ * `slice` does, from the joint log density.
+ *
+ * @example
+ * ```ts
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * const block: Mcmc.Block = {
+ *   parameters: ["logTau"],
+ *   update: Mcmc.sliceUpdate((x) => -0.5 * (x[0] ?? 0) ** 2),
+ * }
+ * ```
+ *
+ * @category updates
+ * @since 0.3.0
+ */
+export const sliceUpdate = (
+  logDensity: (x: Float64Array) => number,
+  options: { readonly width?: number } = {},
+): Update => ({
+  make: (indices, _start, warmup) => {
+    const width = Float64Array.from(indices, () => options.width ?? 1);
+    const moved = new Float64Array(indices.length);
+    return (x, source, iteration) => {
+      let lp = logDensity(x);
+      Arr.forEach(indices, (j, k) => {
+        const before = x[j] ?? 0;
+        lp = Kernel.sliceStep(logDensity, x, lp, j, width[k] ?? 1, source);
+        moved[k] = (moved[k] ?? 0) + Math.abs((x[j] ?? 0) - before);
+        if (iteration <= warmup) width[k] = Math.max(1e-8, (2 * (moved[k] ?? 0)) / iteration);
+      });
+      return 1;
+    };
+  },
+});
+
+/**
+ * Updates a block by an exact draw from its full conditional, such as a
+ * conjugate normal or gamma: `draw` writes the block's new values into `x`.
+ *
+ * @example
+ * ```ts
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
+ *
+ * // mu | rest ~ N(x[1], 1): a toy conditional.
+ * const block: Mcmc.Block = {
+ *   parameters: ["mu"],
+ *   update: Mcmc.conditionalUpdate((x, source) => {
+ *     x[0] = Distribution.normal(x[1] ?? 0, 1).sample(source)
+ *   }),
+ * }
+ * ```
+ *
+ * @category updates
+ * @since 0.3.0
+ */
+export const conditionalUpdate = (draw: (x: Float64Array, source: Source) => void): Update => ({
+  make: () => (x, source) => {
+    draw(x, source);
+    return 1;
+  },
+});
+
+/**
+ * Blocked (Metropolis-within-)Gibbs sampling: each iteration updates every
+ * block in turn, each by its own method given the rest, as Turing's `Gibbs`
+ * composes samplers. Mix NUTS for continuous blocks with exact conditionals
+ * and slice sampling where gradients are awkward. A chain's acceptance is
+ * the average over blocks and kept iterations.
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * const logDensity = (x: Float64Array) => -0.5 * ((x[0] ?? 0) ** 2 + ((x[1] ?? 0) - (x[0] ?? 0)) ** 2)
+ * Mcmc.gibbs(
+ *   [
+ *     { parameters: ["a"], update: Mcmc.sliceUpdate(logDensity) },
+ *     { parameters: ["b"], update: Mcmc.sliceUpdate(logDensity) },
+ *   ],
+ *   [0, 0],
+ *   { parameters: ["a", "b"], stream: (chain) => Random.philox(6, { stream: chain }) },
+ * )
+ * ```
+ *
+ * @category samplers
+ * @since 0.3.0
+ */
+export const gibbs = (
+  blocks: ReadonlyArray<Block>,
+  start: ArrayLike<number>,
+  options: ChainOptions,
+): Sampled => {
+  const d = start.length;
+  const indices = Arr.map(blocks, (b) =>
+    Arr.map(b.parameters, (name) => {
+      const j = options.parameters.indexOf(name);
+      require(j >= 0, `no parameter named ${name}`);
+      return j;
+    }),
+  );
+  return runChains(options, d, (source, warmup, draws, out) => {
+    const x = Float64Array.from(start);
+    const steps = Arr.map(blocks, (b, k) =>
+      b.update.make(indices[k] ?? [], Float64Array.from(x), warmup),
+    );
+    let accepted = 0;
+    Arr.forEach(Arr.range(1, warmup + draws), (t) => {
+      const acceptance = Arr.reduce(steps, 0, (s, step) => s + step(x, source, t)) / steps.length;
+      if (t <= warmup) return;
+      accepted += acceptance;
+      out.set(x, (t - warmup - 1) * d);
+    });
+    return draws > 0 ? accepted / draws : Number.NaN;
+  });
 };
