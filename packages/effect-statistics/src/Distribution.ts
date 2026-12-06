@@ -644,15 +644,26 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
       ? 0.5 * Special.betaIComplement(0.5, half, t2 / (df + t2), df / (df + t2))
       : 0.5 * Special.betaI(half, 0.5, df / (df + t2), t2 / (df + t2));
   };
-  /** The standard `t > 0` with `P(T > t) = r`, for `r ≤ ½`. */
-  const upperQuantile = (r: number): number => {
-    if (r === 0.5) return 0;
+  const standardLogNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI);
+  /** The standard `t > 0` with `P(T > t) = r` by inverting the incomplete beta function. */
+  const upperQuantileByBeta = (r: number): number => {
     if (r > 0.25) {
       const y = Special.betaIInverse(0.5, half, 1 - 2 * r, 2 * r);
       return Math.sqrt((df * y) / (1 - y));
     }
     const x = Special.betaIInverse(half, 0.5, 2 * r, 1 - 2 * r);
     return Math.sqrt((df * (1 - x)) / x);
+  };
+  /** The standard `t > 0` with `P(T > t) = r`, for `r ≤ ½`. */
+  const upperQuantile = (r: number): number => {
+    if (r === 0.5) return 0;
+    if (r === 0) return Infinity;
+    const closed = Special.studentTUpperQuantileClosed(df, r);
+    const t =
+      Number.isNaN(closed) && df >= 3
+        ? Special.studentTUpperQuantile(df, r, standardLogNormaliser, upperTail)
+        : closed;
+    return t >= 0 ? t : upperQuantileByBeta(r);
   };
   return univariate({
     tag: "StudentT",
