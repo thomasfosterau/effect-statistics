@@ -514,6 +514,26 @@ export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array)
   return out;
 };
 
+/** `L` (unit diagonal) and `U`, each `n × n`. */
+export interface LuFactors {
+  readonly lower: Float64Array;
+  readonly upper: Float64Array;
+}
+
+/** Unpacks `L` and `U` from an LU. */
+export const luFactors = (f: Lu): LuFactors => {
+  const { lu: m, n } = f;
+  const lower = new Float64Array(n * n);
+  const upper = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    const r = i * n;
+    lower.set(m.subarray(r, r + i), r);
+    lower[r + i] = 1;
+    upper.set(m.subarray(r + i, r + n), r + i);
+  }
+  return { lower, upper };
+};
+
 /** `det(A)` from its LU. */
 export const luDeterminant = (f: Lu): number => {
   let det = f.sign;

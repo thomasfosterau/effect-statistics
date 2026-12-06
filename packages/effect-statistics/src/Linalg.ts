@@ -362,20 +362,10 @@ export const lu = (a: Matrix): Result.Result<Lu, SingularMatrixError> => {
   const f = luOf(a, "lu");
   if (f.singular) return Result.fail(new SingularMatrixError({ operation: "lu" }));
   const n = a.rows;
-  const lower = make(n, n);
-  const upper = make(n, n);
-  Array.from({ length: n * n }, (_, k) => {
-    const i = Math.floor(k / n);
-    const j = k % n;
-    const v = f.lu[k] ?? 0;
-    if (j < i) lower.data[k] = v;
-    else upper.data[k] = v;
-    if (i === j) lower.data[k] = 1;
-    return v;
-  });
+  const { lower, upper } = Kernel.luFactors(f);
   return Result.succeed({
-    lower,
-    upper,
+    lower: make(n, n, lower),
+    upper: make(n, n, upper),
     permutation: f.pivots,
     determinant: Kernel.luDeterminant(f),
     solve: (b) => {
