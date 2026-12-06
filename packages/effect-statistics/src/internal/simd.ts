@@ -1,0 +1,115 @@
+/**
+ * WebAssembly SIMD versions of the hottest Linalg kernels, compiled on first
+ * use. Where WebAssembly can't compile at runtime (Cloudflare Workers, a
+ * strict CSP) or its memory can't grow, each returns false and the caller
+ * runs its JS kernel, which gives identical results.
+ *
+ * @internal
+ */
+
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import { hex } from "./wasm/kernels.ts";
+
+interface Memory {
+  readonly buffer: ArrayBuffer;
+  grow(pages: number): number;
+}
+
+/** The exports of `kernels.wat`. */
+interface Kernels {
+  readonly memory: Memory;
+  readonly matmul: (
+    a: number,
+    b: number,
+    out: number,
+    mb: number,
+    k: number,
+    n: number,
+    nbl: number,
+  ) => void;
+}
+
+/** A compiled `WebAssembly.Module`, opaque here. */
+interface CompiledModule {
+  readonly brand?: "WebAssembly.Module";
+}
+
+/** The kernels import nothing. */
+interface Imports {}
+
+/** The parts of the `WebAssembly` global used here: the package compiles without DOM types. */
+interface WebAssemblyApi {
+  readonly Module: new (bytes: Uint8Array) => CompiledModule;
+  readonly Instance: new (
+    module: CompiledModule,
+    imports: Imports,
+  ) => { readonly exports: Kernels };
+}
+
+const bytes = (): Uint8Array => {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  return out;
+};
+
+/** Throws where the embedder forbids compiling WebAssembly from bytes. */
+const compile = Option.liftThrowable(
+  (api: WebAssemblyApi): Kernels => new api.Instance(new api.Module(bytes()), {}).exports,
+);
+
+/** Throws a `RangeError` when the memory can't grow that far. */
+const grow = Option.liftThrowable((memory: Memory, pages: number) => memory.grow(pages));
+
+/** Whether `u` looks like the `WebAssembly` global; `compile` catches the rest. */
+const isWebAssembly = (u: unknown): u is WebAssemblyApi =>
+  P.isObject(u) && P.hasProperty(u, "Module") && P.hasProperty(u, "Instance");
+
+const instantiate = (): Option.Option<Kernels> => {
+  const api: unknown = Object.getOwnPropertyDescriptor(globalThis, "WebAssembly")?.value;
+  return isWebAssembly(api) ? compile(api) : Option.none();
+};
+
+/** The kernels once first used: `None` where they can't compile. */
+interface Loaded {
+  kernels?: Option.Option<Kernels>;
+}
+
+const loaded: Loaded = {};
+
+/** The kernels and their memory as f64s, holding at least `doubles`. */
+const reserve = (doubles: number): Option.Option<readonly [Kernels, Float64Array]> =>
+  Option.flatMap((loaded.kernels ??= instantiate()), (kernels) => {
+    const missing = doubles * 8 - kernels.memory.buffer.byteLength;
+    const room = missing > 0 ? grow(kernels.memory, Math.ceil(missing / 65536)) : Option.some(0);
+    return Option.map(
+      room,
+      () => [kernels, new Float64Array(kernels.memory.buffer, 0, doubles)] as const,
+    );
+  });
+
+/**
+ * `out = a · b` for rows `i < m4` and columns `j < n4` (multiples of four),
+ * leaving the rest of `out` to the caller. False if SIMD isn't available.
+ */
+export const matmulBlocks = (
+  a: Float64Array,
+  b: Float64Array,
+  k: number,
+  n: number,
+  m4: number,
+  n4: number,
+  out: Float64Array,
+): boolean => {
+  const sizeA = m4 * k;
+  const sizeB = k * n;
+  const sizeOut = m4 * n;
+  const memory = reserve(sizeA + sizeB + sizeOut);
+  if (Option.isNone(memory)) return false;
+  const [simd, f64] = memory.value;
+  f64.set(a.subarray(0, sizeA), 0);
+  f64.set(b.subarray(0, sizeB), sizeA);
+  simd.matmul(0, 8 * sizeA, 8 * (sizeA + sizeB), m4, k, n, n4);
+  out.set(f64.subarray(sizeA + sizeB, sizeA + sizeB + sizeOut));
+  return true;
+};

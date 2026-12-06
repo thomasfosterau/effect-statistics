@@ -191,7 +191,8 @@
   "scripts": {
     "bench": "vp test bench --experimental.viteModuleRunner=false",
     "build": "vp pack",
-    "test": "vp test"
+    "test": "vp test",
+    "wasm": "vpx tests/wasm/assemble.ts"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
@@ -199,7 +200,8 @@
     "effect": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "wabt": "catalog:"
   },
   "peerDependencies": {
     "effect": "catalog:peers"

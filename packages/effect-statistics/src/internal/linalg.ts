@@ -8,6 +8,7 @@
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Simd from "./simd.ts";
 
 const EPS = 2.220446049250313e-16;
 
@@ -24,7 +25,14 @@ export const matmul = (
   out: Float64Array,
 ): Float64Array => {
   if (n === 1) return matvec(a, b, m, k, out);
+  const m4 = m - (m % 4);
   const n4 = n - (n % 4);
+  // Even a 4 × 4 product is several times faster in WebAssembly, copies included.
+  if (m4 > 0 && n4 > 0 && Simd.matmulBlocks(a, b, k, n, m4, n4, out)) {
+    entries(a, b, k, n, 0, m4, n4, n, out);
+    entries(a, b, k, n, m4, m, 0, n, out);
+    return out;
+  }
   // Columns `j..j+3` of `b`, packed so the micro-kernel reads them contiguously.
   const panel = new Float64Array(4 * k);
   for (let j = 0; j < n4; j += 4) {
@@ -35,18 +43,32 @@ export const matmul = (
       panel[q + 2] = b[r + 2]!;
       panel[q + 3] = b[r + 3]!;
     }
-    const m4 = m - (m % 4);
     for (let i = 0; i < m4; i += 4) block4x4(a, panel, k, n, i, j, out);
     for (let i = m4; i < m; i++) block1x4(a, panel, k, n, i, j, out);
   }
-  for (let j = n4; j < n; j++) {
-    for (let i = 0; i < m; i++) {
+  entries(a, b, k, n, 0, m, n4, n, out);
+  return out;
+};
+
+/** `out[i, j]` for `i` in `[i0, i1)` and `j` in `[j0, j1)`, one in-order dot product each. */
+const entries = (
+  a: Float64Array,
+  b: Float64Array,
+  k: number,
+  n: number,
+  i0: number,
+  i1: number,
+  j0: number,
+  j1: number,
+  out: Float64Array,
+): void => {
+  for (let i = i0; i < i1; i++) {
+    for (let j = j0; j < j1; j++) {
       let s = 0;
       for (let p = 0, r = i * k; p < k; p++) s += a[r + p]! * b[p * n + j]!;
       out[i * n + j] = s;
     }
   }
-  return out;
 };
 
 /** Rows `i..i+3` by panel columns `j..j+3`, in sixteen accumulators. */

@@ -21,6 +21,8 @@ catalog:
   typescript: 7.0.2
   vite-plus: 1.8.0
   vitest: 5.1.1
+  # Assembles src/internal/wasm/kernels.wat (`vp run wasm`) and checks it in tests.
+  wabt: 1.0.39
 
 catalogs:
   peers:
