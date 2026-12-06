@@ -526,10 +526,21 @@ export const luDeterminant = (f: Lu): number => {
  * (numerically) positive definite. Reads only `A`'s lower triangle.
  *
  * Left-looking, four columns at a time: the bulk of each entry's dot product
- * (the columns before the block) runs in a 4 × 4 register block like
- * `matmul`'s. Each entry still subtracts its terms in order of `k`.
+ * (the columns before the block) runs as a block update, in WebAssembly SIMD
+ * for larger matrices and in 4 × 4 JS register blocks otherwise. Each entry
+ * still subtracts its terms in order of `k`, so both give the same bits.
  */
-export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> => {
+export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> =>
+  Option.match(n < CHOLESKY_SIMD_MIN ? Option.none() : Simd.workspace(n * n + 4 * n), {
+    onNone: () => choleskyJs(a, n),
+    onSome: (w) => choleskySimd(a, n, w),
+  });
+
+/** Below this order the JS factorisation wins: packing and copying cost more than SIMD saves. */
+const CHOLESKY_SIMD_MIN = 48;
+
+/** The JS factorisation: each 4 × 4 block of rows below the diagonal in registers. */
+const choleskyJs = (a: Float64Array, n: number): Option.Option<Float64Array> => {
   const l = new Float64Array(n * n);
   for (let j0 = 0; j0 < n; j0 += 4) {
     const width = Math.min(4, n - j0);
@@ -539,6 +550,52 @@ export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array
     for (; i < n; i++) choleskyRow(a, l, n, j0, width, i);
   }
   return Option.some(l);
+};
+
+/** The factorisation in WebAssembly memory, the rows below each diagonal block in one SIMD update. */
+/**
+ * Packs rows `j0..j0+3` of `L` transposed at `panel`, and starts the rows
+ * below the block, columns `j0..j0+3`, from `a`.
+ */
+const choleskyPrepare = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  panel: number,
+): void => {
+  for (let p = 0; p < j0; p++)
+    for (let c = 0; c < 4; c++) l[panel + 4 * p + c] = l[(j0 + c) * n + p]!;
+  for (let i = j0 + 4; i < n; i++)
+    for (let c = 0; c < 4; c++) l[i * n + j0 + c] = a[i * n + j0 + c]!;
+};
+
+const choleskySimd = (
+  a: Float64Array,
+  n: number,
+  w: Simd.Workspace,
+): Option.Option<Float64Array> => {
+  const l = w.data;
+  l.fill(0, 0, n * n);
+  const panel = n * n;
+  for (let j0 = 0; j0 < n; j0 += 4) {
+    const width = Math.min(4, n - j0);
+    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
+    const below = j0 + width;
+    if (width < 4) {
+      for (let i = below; i < n; i++) choleskyRow(a, l, n, j0, width, i);
+      continue;
+    }
+    // Rows below the block, columns j0..j0+3: start from `a`, subtract the
+    // terms for k < j0 as one block update against the block's rows of L
+    // (packed transposed, so `L·Lᵀ` reads as a plain product), then finish
+    // the terms inside the block in order.
+    choleskyPrepare(a, l, n, j0, panel);
+    update(w, below * n, n, panel, 4, below * n + j0, n, n - below, j0, 4);
+    for (let r = below * n; r < n * n; r += n)
+      choleskyFinish(l, n, j0, r, l[r + j0]!, l[r + j0 + 1]!, l[r + j0 + 2]!, l[r + j0 + 3]!);
+  }
+  return Option.some(l.slice(0, n * n));
 };
 
 /** The `width × width` diagonal block at `j0`, entry by entry; false if a pivot isn't positive. */
@@ -620,6 +677,7 @@ const choleskyBlock4 = (a: Float64Array, l: Float64Array, n: number, j0: number,
     const y1 = l[q1 + k]!;
     const y2 = l[q2 + k]!;
     const y3 = l[q3 + k]!;
+    // fallow-ignore-next-line code-duplication -- the 4 × 4 outer product `subtractBlock` also takes, here of `L·Lᵀ`
     s00 -= x0 * y0;
     s01 -= x0 * y1;
     s02 -= x0 * y2;
