@@ -66,6 +66,32 @@ describe("Linalg", () => {
       );
     }));
 
+  it("multiplies every shape the blocked kernel splits, summing in order", () =>
+    Arr.forEach(
+      [
+        [1, 1, 1],
+        [3, 5, 1],
+        [4, 4, 4],
+        [5, 3, 7],
+        [7, 9, 6],
+        [9, 2, 13],
+      ] as const,
+      ([m, k, n]) => {
+        const a = random(m, k, m + 10 * k);
+        const b = random(k, n, n + 10 * k);
+        const expected = Float64Array.from({ length: m * n }, (_, ij) => {
+          const i = Math.floor(ij / n);
+          const j = ij % n;
+          return Arr.reduce(
+            Arr.range(0, k - 1),
+            0,
+            (s, p) => s + (a.data[i * k + p] ?? 0) * (b.data[p * n + j] ?? 0),
+          );
+        });
+        assert.deepStrictEqual(Linalg.multiply(a, b).data, expected, `${m} × ${k} by ${k} × ${n}`);
+      },
+    ));
+
   it("decompositions reconstruct their input", () =>
     Arr.forEach([2, 5, 17, 40], (n, i) => {
       const a = random(n, n, 100 + i);
