@@ -145,7 +145,7 @@ const dogHistory = Arr.map(dogs.data.y, (outcomes) =>
   }),
 );
 
-const dogsPosterior: Posterior = {
+export const dogsPosterior: Posterior = {
   name: "dogs",
   parameters: ["beta[1]", "beta[2]", "beta[3]"],
   logDensity: (t, x) => {

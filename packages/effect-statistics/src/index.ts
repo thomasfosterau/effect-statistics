@@ -133,6 +133,14 @@ export * as Roots from "./Roots.ts";
 export * as Scoring from "./Scoring.ts";
 
 /**
+ * Sequential Monte Carlo: likelihood-tempered SMC with an evidence estimate,
+ * and the bootstrap particle filter.
+ *
+ * @since 0.3.0
+ */
+export * as Smc from "./Smc.ts";
+
+/**
  * Special functions: gamma, beta and their incomplete forms, the error
  * function and the normal quantile.
  *
@@ -171,3 +179,11 @@ export * as Survey from "./Survey.ts";
  * @since 0.2.0
  */
 export * as Test from "./Test.ts";
+
+/**
+ * Variational inference: mean-field and full-rank ADVI, and Pathfinder's
+ * normal approximations along an L-BFGS path.
+ *
+ * @since 0.3.0
+ */
+export * as Variational from "./Variational.ts";

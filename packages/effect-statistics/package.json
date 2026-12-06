@@ -113,6 +113,11 @@
       "types": "./dist/Scoring.d.ts",
       "default": "./dist/Scoring.js"
     },
+    "./Smc": {
+      "effect-statistics-source": "./src/Smc.ts",
+      "types": "./dist/Smc.d.ts",
+      "default": "./dist/Smc.js"
+    },
     "./Special": {
       "effect-statistics-source": "./src/Special.ts",
       "types": "./dist/Special.d.ts",
@@ -137,6 +142,11 @@
       "effect-statistics-source": "./src/Test.ts",
       "types": "./dist/Test.d.ts",
       "default": "./dist/Test.js"
+    },
+    "./Variational": {
+      "effect-statistics-source": "./src/Variational.ts",
+      "types": "./dist/Variational.d.ts",
+      "default": "./dist/Variational.js"
     },
     "./package.json": "./package.json"
   },
