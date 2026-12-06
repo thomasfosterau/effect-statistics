@@ -118,10 +118,30 @@
       "types": "./dist/Multivariate.d.ts",
       "default": "./dist/Multivariate.js"
     },
+    "./Nls": {
+      "effect-statistics-source": "./src/Nls.ts",
+      "types": "./dist/Nls.d.ts",
+      "default": "./dist/Nls.js"
+    },
     "./Optimise": {
       "effect-statistics-source": "./src/Optimise.ts",
       "types": "./dist/Optimise.d.ts",
       "default": "./dist/Optimise.js"
+    },
+    "./Ordinal": {
+      "effect-statistics-source": "./src/Ordinal.ts",
+      "types": "./dist/Ordinal.d.ts",
+      "default": "./dist/Ordinal.js"
+    },
+    "./Penalised": {
+      "effect-statistics-source": "./src/Penalised.ts",
+      "types": "./dist/Penalised.d.ts",
+      "default": "./dist/Penalised.js"
+    },
+    "./QuantileRegression": {
+      "effect-statistics-source": "./src/QuantileRegression.ts",
+      "types": "./dist/QuantileRegression.d.ts",
+      "default": "./dist/QuantileRegression.js"
     },
     "./Resample": {
       "effect-statistics-source": "./src/Resample.ts",

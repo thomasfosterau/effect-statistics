@@ -46,6 +46,21 @@ export const links = {
       Special.normalCdf(Math.min(Math.max(eta, -PROBIT_THRESHOLD), PROBIT_THRESHOLD)),
     derivative: (eta) => Math.max(Math.exp(-0.5 * eta * eta - Special.LN_SQRT_2PI), EPS),
   },
+  inverse: {
+    link: (mu) => 1 / mu,
+    inverse: (eta) => 1 / eta,
+    derivative: (eta) => -1 / (eta * eta),
+  },
+  inverseSquare: {
+    link: (mu) => 1 / (mu * mu),
+    inverse: (eta) => 1 / Math.sqrt(eta),
+    derivative: (eta) => -1 / (2 * eta ** 1.5),
+  },
+  sqrt: {
+    link: Math.sqrt,
+    inverse: (eta) => eta * eta,
+    derivative: (eta) => 2 * eta,
+  },
   cloglog: {
     link: (mu) => Math.log(-Math.log1p(-mu)),
     inverse: (eta) => Math.max(Math.min(-Math.expm1(-Math.exp(eta)), 1 - EPS), EPS),
@@ -88,7 +103,143 @@ export const families = {
     start: (y) => y + 0.1,
     estimatesDispersion: false,
   },
+  gamma: {
+    variance: (mu) => mu * mu,
+    deviance: (y, mu, w) => -2 * w * (Math.log(y === 0 ? 1 : y / mu) - (y - mu) / mu),
+    start: (y) => y,
+    estimatesDispersion: true,
+  },
+  inverseGaussian: {
+    variance: (mu) => mu * mu * mu,
+    deviance: (y, mu, w) => (w * (y - mu) * (y - mu)) / (y * mu * mu),
+    start: (y) => y,
+    estimatesDispersion: true,
+  },
 } satisfies Record<string, FamilyFunctions>;
+
+/** The negative binomial with known `theta` (MASS's `negative.binomial(theta)`). */
+export const negativeBinomial = (theta: number): FamilyFunctions => ({
+  variance: (mu) => mu + (mu * mu) / theta,
+  deviance: (y, mu, w) =>
+    2 *
+    w *
+    (y * Math.log(Math.max(1, y) / mu) - (y + theta) * Math.log((y + theta) / (mu + theta))),
+  start: (y) => y + (y === 0 ? 1 / 6 : 0),
+  estimatesDispersion: false,
+});
+
+/** The Tweedie family with variance `μ^power`, `1 < power < 2` (statmod's `tweedie(var.power)`). */
+export const tweedie = (power: number): FamilyFunctions => ({
+  variance: (mu) => mu ** power,
+  deviance: (y, mu, w) =>
+    2 *
+    w *
+    ((y === 0 ? 0 : y ** (2 - power) / ((1 - power) * (2 - power))) -
+      (y * mu ** (1 - power)) / (1 - power) +
+      mu ** (2 - power) / (2 - power)),
+  start: (y) => y + (y === 0 ? 0.1 : 0),
+  estimatesDispersion: true,
+});
+
+/**
+ * The Tweedie log density for `1 < power < 2`: the point mass at zero, and
+ * Dunn and Smyth's series for the compound Poisson–gamma density elsewhere,
+ * summed outward from its largest term.
+ */
+export const tweedieLogDensity = (y: number, mu: number, phi: number, power: number): number => {
+  const kappa = mu ** (2 - power) / (2 - power);
+  if (y === 0) return -kappa / phi;
+  const alpha = (2 - power) / (1 - power);
+  const base =
+    -alpha * Math.log(y) +
+    alpha * Math.log(power - 1) -
+    (1 - alpha) * Math.log(phi) -
+    Math.log(2 - power);
+  const term = (j: number) => j * base - Special.logGamma(j + 1) - Special.logGamma(-j * alpha);
+  const peak = Math.max(1, Math.round(y ** (2 - power) / (phi * (2 - power))));
+  const top = term(peak);
+  let sum = 1;
+  for (let j = peak + 1; ; j++) {
+    const t = term(j) - top;
+    sum += Math.exp(t);
+    if (t < -37) break;
+  }
+  for (let j = peak - 1; j >= 1; j--) {
+    const t = term(j) - top;
+    sum += Math.exp(t);
+    if (t < -37) break;
+  }
+  const theta = mu ** (1 - power) / (1 - power);
+  return -Math.log(y) + top + Math.log(sum) + (y * theta - kappa) / phi;
+};
+
+/** The negative binomial log-likelihood at `mu`, as MASS's `glm.nb` computes it. */
+export const negativeBinomialLogLikelihood = (
+  theta: number,
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+): number => {
+  let ll = 0;
+  for (let i = 0; i < y.length; i++) {
+    const yi = y[i]!;
+    ll +=
+      weights[i]! *
+      (Special.logGamma(theta + yi) -
+        Special.logGamma(theta) -
+        Special.logGamma(yi + 1) +
+        theta * Math.log(theta) +
+        yi * Math.log(mu[i]! + (yi === 0 ? 1 : 0)) -
+        (theta + yi) * Math.log(theta + mu[i]!));
+  }
+  return ll;
+};
+
+/** MASS's `theta.ml`: Newton's method for the negative binomial's θ at fixed means. */
+export const thetaMaximumLikelihood = (
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  limit: number,
+) => {
+  let total = 0;
+  let spread = 0;
+  for (let i = 0; i < y.length; i++) {
+    total += weights[i]!;
+    spread += weights[i]! * (y[i]! / mu[i]! - 1) ** 2;
+  }
+  let theta = total / spread;
+  let information = 0;
+  for (let it = 0; it < limit; it++) {
+    theta = Math.abs(theta);
+    let score = 0;
+    information = 0;
+    for (let i = 0; i < y.length; i++) {
+      const yi = y[i]!;
+      const m = mu[i]!;
+      const w = weights[i]!;
+      score +=
+        w *
+        (Special.digamma(theta + yi) -
+          Special.digamma(theta) +
+          Math.log(theta) +
+          1 -
+          Math.log(theta + m) -
+          (yi + theta) / (m + theta));
+      information +=
+        w *
+        (-Special.trigamma(theta + yi) +
+          Special.trigamma(theta) -
+          1 / theta +
+          2 / (m + theta) -
+          (yi + theta) / (m + theta) ** 2);
+    }
+    const delta = score / information;
+    theta += delta;
+    if (Math.abs(delta) <= 1e-12 * Math.max(1, theta)) break;
+  }
+  return { theta, standardError: Math.sqrt(1 / information) };
+};
 
 /** A model's data, after the public module has checked shapes. */
 export interface Problem {
@@ -371,11 +522,33 @@ export const logLikelihood = (
   priorWeights: Float64Array,
   trials: Float64Array,
 ): number => {
-  const { n, weights } = problem;
+  const { n, weights, y } = problem;
   const indices = Arr.range(0, n - 1);
   if (family === "gaussian") {
     const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
     return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
+  }
+  if (family === "gamma" || family === "inverseGaussian") {
+    // R's aic: the dispersion is the deviance over the total weight.
+    const totalWeight = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0));
+    const dispersion = deviance / totalWeight;
+    if (family === "inverseGaussian") {
+      const logY = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0) * Math.log(y[i] ?? 1));
+      return -0.5 * (totalWeight * (Math.log(dispersion * 2 * Math.PI) + 1) + 3 * logY);
+    }
+    const shape = 1 / dispersion;
+    return Arr.reduce(indices, 0, (s, i) => {
+      const yi = y[i] ?? 0;
+      const scale = (mu[i] ?? 0) * dispersion;
+      return (
+        s +
+        (weights[i] ?? 0) *
+          (-Special.logGamma(shape) -
+            shape * Math.log(scale) +
+            (shape - 1) * Math.log(yi) -
+            yi / scale)
+      );
+    });
   }
   const binary = isBinary(family, n, trials);
   return Arr.reduce(
@@ -384,4 +557,20 @@ export const logLikelihood = (
     (s, i) =>
       s + observationLogLikelihood(family, problem, mu[i] ?? 0, i, binary, priorWeights, trials),
   );
+};
+
+/** The Tweedie log-likelihood with prior weights `w` (dispersion `φ / w`); zero weights drop out. */
+export const tweedieLogLikelihood = (
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  dispersion: number,
+  power: number,
+): number => {
+  let sum = 0;
+  for (let i = 0; i < y.length; i++) {
+    const w = weights[i]!;
+    if (w > 0) sum += tweedieLogDensity(y[i]!, mu[i]!, dispersion / w, power);
+  }
+  return sum;
 };
