@@ -197,10 +197,34 @@ export const logBinomialRaw = (k: number, n: number, p: number, q: number): numb
   return lc - 0.5 * lf;
 };
 
+// One-entry memos of `ln Γ(a)` and `ln B(a, b)` for the incomplete gamma and
+// beta functions: a distribution's CDF calls them with the same shape every
+// time, and these logarithms were a third of each call. Slots: the
+// arguments, then the value.
+const logGammaMemo = new Float64Array([Number.NaN, Number.NaN]);
+const logBetaMemo = new Float64Array([Number.NaN, Number.NaN, Number.NaN]);
+
+const logGammaOfShape = (a: number): number => {
+  if (a !== logGammaMemo[0]) {
+    logGammaMemo[1] = logGamma(a);
+    logGammaMemo[0] = a;
+  }
+  return logGammaMemo[1]!;
+};
+
+const logBetaOfShape = (a: number, b: number): number => {
+  if (a !== logBetaMemo[0] || b !== logBetaMemo[1]) {
+    logBetaMemo[2] = logBeta(a, b);
+    logBetaMemo[0] = a;
+    logBetaMemo[1] = b;
+  }
+  return logBetaMemo[2]!;
+};
+
 /** `a ln x − x − ln Γ(a)`, the incomplete gamma functions' common factor. */
 const logGammaPrefix = (a: number, x: number): number =>
   a < 10
-    ? a * Math.log(x) - x - logGamma(a)
+    ? a * Math.log(x) - x - logGammaOfShape(a)
     : -bd0(a, x) + 0.5 * Math.log(a) - LN_SQRT_2PI - stirlerr(a);
 
 const gammaSeries = (a: number, x: number): number => {
@@ -255,7 +279,7 @@ export const gammaPInverse = (a: number, p: number, q = 1 - p): number => {
   if (Number.isNaN(a) || Number.isNaN(p)) return Number.NaN;
   if (p <= 0) return 0;
   if (q <= 0) return Infinity;
-  const lnGammaA = logGamma(a);
+  const lnGammaA = logGammaOfShape(a);
   const a1 = a - 1;
   const lna1 = a > 1 ? Math.log(a1) : 0;
   const afac = a > 1 ? Math.exp(a1 * (lna1 - 1) - lnGammaA) : 0;
@@ -290,7 +314,7 @@ const logBetaPrefix = (a: number, b: number, x: number, y: number): number => {
   if (Math.min(a, b) < 10) {
     const lnX = x < 0.5 ? Math.log(x) : Math.log1p(-y);
     const lnY = y < 0.5 ? Math.log(y) : Math.log1p(-x);
-    return a * lnX + b * lnY - logBeta(a, b);
+    return a * lnX + b * lnY - logBetaOfShape(a, b);
   }
   const c = a + b;
   return (
@@ -382,7 +406,7 @@ const betaIInverseLower = (a: number, b: number, p: number, q: number): number =
     x = p < t / w ? (a * w * p) ** (1 / a) : 1 - (b * w * q) ** (1 / b);
   }
   if (!(x > 0 && x < 1)) x = 0.5;
-  const lnBeta = logBeta(a, b);
+  const lnBeta = logBetaOfShape(a, b);
   let lo = 0;
   let hi = 1;
   for (let j = 0; j < 200; j++) {
