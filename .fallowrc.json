@@ -2,5 +2,10 @@
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
   "entry": ["packages/*/tests/**/*.test.ts", "packages/*/tests/bench/*.ts", "**/vite.config.ts"],
   // The Effect language service plugin named in tsconfig.json comes from @effect/tsgo.
-  "ignoreDependencies": ["@effect/language-service"]
+  "ignoreDependencies": ["@effect/language-service"],
+  "duplicates": {
+    // The FFT's butterfly passes are unrolled per radix on purpose: a shared
+    // helper would put a call (or closure) in the innermost loop.
+    "ignore": ["packages/effect-statistics/src/internal/fftPasses.ts"]
+  }
 }
