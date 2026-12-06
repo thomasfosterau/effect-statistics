@@ -947,9 +947,16 @@ const reflector = (
   const norm = norm2By(x, from, count, stride);
   if (norm === 0) return false;
   const top = x[from]!;
-  v[at] = top - (top > 0 ? -norm : norm);
-  for (let i = 1; i < count; i++) v[at + i] = x[from + i * stride]!;
-  const scale = norm2(v, at, at + count);
+  const head = top - (top > 0 ? -norm : norm);
+  v[at] = head;
+  // The copy and `norm2`'s plain sum of squares in one pass.
+  let squares = head * head;
+  for (let i = 1, from_ = from + stride; i < count; i++, from_ += stride) {
+    const xi = x[from_]!;
+    v[at + i] = xi;
+    squares += xi * xi;
+  }
+  const scale = squares > 1e-280 && squares < 1e280 ? Math.sqrt(squares) : norm2(v, at, at + count);
   for (let i = 0; i < count; i++) v[at + i]! /= scale;
   return true;
 };
@@ -1206,6 +1213,13 @@ export const qrSolve = (
   const { r, qtb } = householder(a, m, n, { b });
   const y = Option.getOrElse(qtb, () => Float64Array.from(b));
   return { r, solution: upperSolve(r, n, y.slice(0, n)) };
+};
+
+/** `Σ (b[i] − f[i])²` in order of `i`, over `f`'s length. */
+export const sumSquaredDifferences = (b: ArrayLike<number>, f: Float64Array): number => {
+  let s = 0;
+  for (let i = 0; i < f.length; i++) s += ((b[i] ?? 0) - f[i]!) ** 2;
+  return s;
 };
 
 /** Solves `R·x = y` for upper-triangular `R` (`n × n`), in place. */

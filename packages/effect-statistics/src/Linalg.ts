@@ -620,10 +620,7 @@ export const leastSquares = (
   );
   if (rankDeficient) return Result.fail(new SingularMatrixError({ operation: "leastSquares" }));
   const fitted = multiplyVector(a, solution);
-  const residualSumOfSquares = Array.from(fitted, (f, i) => ((b[i] ?? 0) - f) ** 2).reduce(
-    (s, x) => s + x,
-    0,
-  );
+  const residualSumOfSquares = Kernel.sumSquaredDifferences(b, fitted);
   return Result.succeed({ solution, residualSumOfSquares, r });
 };
 
