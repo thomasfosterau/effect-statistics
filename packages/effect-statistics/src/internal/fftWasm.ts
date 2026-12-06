@@ -22,25 +22,38 @@ type Pass = (
   tw: number,
 ) => void;
 
-/** The exports of `fft.wat`. */
+/** The radices `fft.wat` has a pass for: `pass{p}`. */
+export const radices = [2, 3, 4, 5, 7, 11, 13, 17] as const;
+
+/** The exports of `fft.wat`, with its passes indexed by radix. */
 interface Exports {
   readonly memory: Load.Memory;
-  readonly pass2: Pass;
-  readonly pass3: Pass;
-  readonly pass4: Pass;
-  readonly pass5: Pass;
+  readonly passes: ReadonlyArray<Pass>;
+}
+
+/** The module's exports as instantiated, before their passes are checked. */
+interface Module {
+  readonly memory: Load.Memory;
 }
 
 /** An unscaled forward transform from (xr, xi) into (yr, yi), which may be the same arrays. */
 type Transform = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
 
-const isExports = (u: unknown): u is Exports =>
-  P.isObject(u) &&
-  P.hasProperty(u, "memory") &&
-  P.hasProperty(u, "pass2") &&
-  P.hasProperty(u, "pass3") &&
-  P.hasProperty(u, "pass4") &&
-  P.hasProperty(u, "pass5");
+const isModule = (u: unknown): u is Module => P.isObject(u) && P.hasProperty(u, "memory");
+
+/** A WebAssembly export that is a function; its signature is what `fft.wat` declares. */
+const isPass = (u: unknown): u is Pass => P.isFunction(u);
+
+/** The module's memory and passes, if it exports a pass for every radix. */
+const exportsOf = (module: Module): Option.Option<Exports> => {
+  const passes: Array<Pass> = [];
+  for (const p of radices) {
+    const name = `pass${p}`;
+    if (!P.hasProperty(module, name) || !isPass(module[name])) return Option.none();
+    passes[p] = module[name];
+  }
+  return Option.some({ memory: module.memory, passes });
+};
 
 interface State {
   exports?: Option.Option<Exports>;
@@ -52,19 +65,16 @@ const state: State = { top: 0 };
 
 const align = (bytes: number): number => Math.ceil(bytes / 16) * 16;
 
+/** Fours before a two, then the odd radices ascending, as the JS plans. */
+const order = [4, 2, 3, 5, 7, 11, 13, 17];
+
 /** The radices of n for the SIMD passes, or `None` if n has another prime factor. */
-const radices = (n: number): Option.Option<Array<number>> => {
+const factor = (n: number): Option.Option<Array<number>> => {
   const out: Array<number> = [];
   let rest = n;
-  for (; rest % 4 === 0; rest /= 4) out.push(4);
-  for (; rest % 2 === 0; rest /= 2) out.push(2);
-  for (; rest % 3 === 0; rest /= 3) out.push(3);
-  for (; rest % 5 === 0; rest /= 5) out.push(5);
+  for (const p of order) for (; rest % p === 0; rest /= p) out.push(p);
   return rest === 1 ? Option.some(out) : Option.none();
 };
-
-const passOf = (exports: Exports, p: number): Pass =>
-  p === 2 ? exports.pass2 : p === 3 ? exports.pass3 : p === 4 ? exports.pass4 : exports.pass5;
 
 /** Below this length, copying into and out of the module's memory costs more than SIMD saves. */
 const minLength = 100;
@@ -73,8 +83,9 @@ const minLength = 100;
 export const plan = (n: number, fallback: Transform): Option.Option<Transform> =>
   n < minLength
     ? Option.none()
-    : Option.flatMap((state.exports ??= Load.instantiate(hex, isExports)), (exports) =>
-        Option.flatMap(radices(n), (ps) => build(exports, n, ps, fallback)),
+    : Option.flatMap(
+        (state.exports ??= Option.flatMap(Load.instantiate(hex, isModule), exportsOf)),
+        (exports) => Option.flatMap(factor(n), (ps) => build(exports, n, ps, fallback)),
       );
 
 const build = (
@@ -109,13 +120,14 @@ const build = (
         twiddles[at + (2 * r - 1) * m + q] = Math.sin(angle);
       }
     }
-    passes.push({ run: passOf(exports, p), m, s, tw: base + 8 * at });
+    passes.push({ run: exports.passes[p]!, m, s, tw: base + 8 * at });
     at += 2 * (p - 1) * m;
     s *= p;
   }
   return Option.some((xr, xi, yr, yi) => {
     const data = align(state.top);
-    if (!Load.reserve(exports.memory, data + 32 * n)) return fallback(xr, xi, yr, yi);
+    // The passes may read 16 bytes past the data.
+    if (!Load.reserve(exports.memory, data + 32 * n + 16)) return fallback(xr, xi, yr, yi);
     const f64 = new Float64Array(exports.memory.buffer);
     f64.set(xr, data / 8);
     f64.set(xi, data / 8 + n);
