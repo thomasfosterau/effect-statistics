@@ -23,16 +23,115 @@ export interface Accumulated {
   readonly m4: number;
 }
 
-/** The moments of `values` (weighted by `weights`, if given), in two passes for stability. */
-// fallow-ignore-next-line complexity -- one pass per moment over typed arrays, weighted and unweighted
-export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number>): Accumulated => {
+/** `values` as a `Float64Array`, copying only when it is another kind of array. */
+export const toFloat64 = (values: ArrayLike<number>): Float64Array =>
+  values instanceof Float64Array ? values : new Float64Array(values);
+
+/**
+ * `Σ (xs[i] − shift)` in four interleaved lanes: independent additions
+ * pipeline, and indexing by `k << 2` lets V8 drop the bounds checks.
+ */
+const shiftedSum = (xs: Float64Array, shift: number): number => {
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let d = 0;
+  const quads = xs.length >> 2;
+  for (let k = 0; k < quads; k++) {
+    const i = k << 2;
+    a += xs[i]! - shift;
+    b += xs[i + 1]! - shift;
+    c += xs[i + 2]! - shift;
+    d += xs[i + 3]! - shift;
+  }
+  for (let i = quads << 2; i < xs.length; i++) a += xs[i]! - shift;
+  return a + b + (c + d);
+};
+
+/** The mean, corrected by a second pass over the deviations from the first. */
+export const mean = (xs: Float64Array): number => {
+  const n = xs.length;
+  if (n === 0) return Number.NaN;
+  const first = shiftedSum(xs, 0) / n;
+  return first + shiftedSum(xs, first) / n;
+};
+
+/**
+ * `Σ d`, `Σ d²`, `Σ d³` and `Σ d⁴` for `d = xs[i] − shift`, in two lanes
+ * (more lanes spill registers).
+ */
+const powerSums = (xs: Float64Array, shift: number): readonly [number, number, number, number] => {
+  let s1 = 0;
+  let s2 = 0;
+  let s3 = 0;
+  let s4 = 0;
+  let t1 = 0;
+  let t2 = 0;
+  let t3 = 0;
+  let t4 = 0;
+  const pairs = xs.length >> 1;
+  for (let k = 0; k < pairs; k++) {
+    const i = k << 1;
+    const d = xs[i]! - shift;
+    const d2 = d * d;
+    s1 += d;
+    s2 += d2;
+    s3 += d2 * d;
+    s4 += d2 * d2;
+    const e = xs[i + 1]! - shift;
+    const e2 = e * e;
+    t1 += e;
+    t2 += e2;
+    t3 += e2 * e;
+    t4 += e2 * e2;
+  }
+  if ((xs.length & 1) === 1) {
+    const d = xs[xs.length - 1]! - shift;
+    const d2 = d * d;
+    s1 += d;
+    s2 += d2;
+    s3 += d2 * d;
+    s4 += d2 * d2;
+  }
+  return [s1 + t1, s2 + t2, s3 + t3, s4 + t4];
+};
+
+/**
+ * Unweighted moments in two passes: a provisional mean, then power sums
+ * about it, re-centred on the corrected mean `shift + δ` by the binomial
+ * expansion (δ is a rounding error, so nothing cancels).
+ */
+const unweighted = (xs: Float64Array): Accumulated => {
+  const n = xs.length;
+  if (n === 0) {
+    const nan = Number.NaN;
+    return { count: 0, weight: 0, weight2: 0, mean: nan, m2: 0, m3: 0, m4: 0 };
+  }
+  const shift = shiftedSum(xs, 0) / n;
+  const [s1, s2, s3, s4] = powerSums(xs, shift);
+  const delta = s1 / n;
+  const delta2 = delta * delta;
+  return {
+    count: n,
+    weight: n,
+    weight2: n,
+    mean: shift + delta,
+    m2: s2 - s1 * delta,
+    m3: s3 - 3 * delta * s2 + 2 * n * delta2 * delta,
+    m4: s4 - 4 * delta * s3 + 6 * delta2 * s2 - 3 * n * delta2 * delta2,
+  };
+};
+
+/** Weighted moments: the weighted mean, corrected by a second pass, then central sums. */
+// fallow-ignore-next-line complexity -- one pass per moment, skipping zero weights
+const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
   const n = values.length;
   let count = 0;
   let weight = 0;
   let weight2 = 0;
   let sum = 0;
   for (let i = 0; i < n; i++) {
-    const w = weights === undefined ? 1 : weights[i]!;
+    const w = weights[i]!;
     if (w === 0) continue;
     count++;
     weight += w;
@@ -40,20 +139,17 @@ export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number
     sum += w * values[i]!;
   }
   let mean = weight > 0 ? sum / weight : Number.NaN;
-  // A second pass corrects the mean's rounding, then takes the central sums.
   let correction = 0;
+  for (let i = 0; i < n; i++) {
+    const w = weights[i]!;
+    if (w !== 0) correction += w * (values[i]! - mean);
+  }
+  if (weight > 0) mean += correction / weight;
   let m2 = 0;
   let m3 = 0;
   let m4 = 0;
   for (let i = 0; i < n; i++) {
-    const w = weights === undefined ? 1 : weights[i]!;
-    if (w === 0) continue;
-    const d = values[i]! - mean;
-    correction += w * d;
-  }
-  if (weight > 0) mean += correction / weight;
-  for (let i = 0; i < n; i++) {
-    const w = weights === undefined ? 1 : weights[i]!;
+    const w = weights[i]!;
     if (w === 0) continue;
     const d = values[i]! - mean;
     const d2 = d * d;
@@ -63,6 +159,12 @@ export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number
   }
   return { count, weight, weight2, mean, m2, m3, m4 };
 };
+
+/** The moments of `values` (weighted by `weights`, if given), in two passes for stability. */
+export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number>): Accumulated =>
+  weights === undefined
+    ? unweighted(toFloat64(values))
+    : weighted(toFloat64(values), toFloat64(weights));
 
 /** Combines two summaries (Pébay's pairwise formulas, with weights for counts). */
 export const combine = (a: Accumulated, b: Accumulated): Accumulated => {
@@ -105,30 +207,48 @@ const swap = (xs: Float64Array, i: number, j: number): void => {
 };
 
 /**
- * Rearranges `xs[lo..hi]` so `xs[k]` holds the value it would sorted, with
- * nothing larger before it and nothing smaller after (Hoare's quickselect,
- * median-of-three pivots).
+ * Rearranges `xs[left..right]` so `xs[k]` holds the value it would sorted,
+ * with nothing larger before it and nothing smaller after (Floyd and
+ * Rivest's SELECT: it first recurses on a sample around `k`, so the
+ * partitions that follow shrink fast, about `n + min(k, n − k)` comparisons).
  */
-// fallow-ignore-next-line complexity -- Hoare's quickselect, kept as one loop
-const select = (xs: Float64Array, k: number, loIn = 0, hiIn = xs.length - 1): number => {
-  let lo = loIn;
-  let hi = hiIn;
-  while (hi > lo) {
-    const mid = lo + ((hi - lo) >> 1);
-    if (xs[mid]! < xs[lo]!) swap(xs, mid, lo);
-    if (xs[hi]! < xs[lo]!) swap(xs, hi, lo);
-    if (xs[hi]! < xs[mid]!) swap(xs, hi, mid);
-    const pivot = xs[mid]!;
-    let i = lo;
-    let j = hi;
-    while (i <= j) {
+// fallow-ignore-next-line complexity -- Floyd–Rivest SELECT, kept as one loop
+const select = (xs: Float64Array, k: number, leftIn = 0, rightIn = xs.length - 1): number => {
+  let left = leftIn;
+  let right = rightIn;
+  while (right > left) {
+    if (right - left > 600) {
+      const n = right - left + 1;
+      const m = k - left + 1;
+      const z = Math.log(n);
+      const s = 0.5 * Math.exp((2 * z) / 3);
+      const sd = 0.5 * Math.sqrt((z * s * (n - s)) / n) * (m - n / 2 < 0 ? -1 : 1);
+      select(
+        xs,
+        k,
+        Math.max(left, Math.floor(k - (m * s) / n + sd)),
+        Math.min(right, Math.floor(k + ((n - m) * s) / n + sd)),
+      );
+    }
+    const pivot = xs[k]!;
+    let i = left;
+    let j = right;
+    swap(xs, left, k);
+    if (xs[right]! > pivot) swap(xs, left, right);
+    while (i < j) {
+      swap(xs, i, j);
+      i++;
+      j--;
       while (xs[i]! < pivot) i++;
       while (xs[j]! > pivot) j--;
-      if (i <= j) swap(xs, i++, j--);
     }
-    if (k <= j) hi = j;
-    else if (k >= i) lo = i;
-    else break;
+    if (xs[left] === pivot) swap(xs, left, j);
+    else {
+      j++;
+      swap(xs, j, right);
+    }
+    if (j <= k) left = j + 1;
+    if (k <= j) right = j - 1;
   }
   return xs[k]!;
 };
@@ -198,6 +318,59 @@ export const quantileInPlace = (xs: Float64Array, p: number, type: number): numb
   if (gamma === 0 || upper === lower) return a;
   const b = upper === lower + 1 ? minFrom(xs, upper, n - 1) : select(xs, upper);
   return gamma === 1 ? b : a + gamma * (b - a);
+};
+
+/**
+ * Puts each of the ascending `ranks` (repeats allowed) of `xs` in its sorted
+ * place, so each selection only searches what lies above the last (as
+ * NumPy's `partition` with several `kth`).
+ */
+const selectRanks = (xs: Float64Array, ranks: Int32Array): void => {
+  let from = 0;
+  let previous = -1;
+  for (const k of ranks) {
+    // The next rank up is the minimum of what lies above, a single scan.
+    if (k === previous + 1 && previous >= 0) swap(xs, k, minIndex(xs, k, xs.length - 1));
+    else if (k !== previous) select(xs, k, from, xs.length - 1);
+    from = k + 1;
+    previous = k;
+  }
+};
+
+/** Several quantiles of `xs` (rearranged in place), selecting only the order statistics they need. */
+export const quantilesInPlace = (
+  xs: Float64Array,
+  ps: ArrayLike<number>,
+  type: number,
+): Float64Array => {
+  const n = xs.length;
+  const m = ps.length;
+  const out = new Float64Array(m);
+  if (n === 0) return out.fill(Number.NaN);
+  // Lower ranks in [0, m), upper in [m, 2m).
+  const ranks = new Int32Array(2 * m);
+  const gammas = new Float64Array(m);
+  for (let q = 0; q < m; q++) {
+    const [j, gamma] = position(type, n, ps[q]!);
+    ranks[q] = Math.min(n, Math.max(1, j)) - 1;
+    ranks[m + q] = Math.min(n, Math.max(1, j + 1)) - 1;
+    gammas[q] = gamma;
+  }
+  selectRanks(xs, ranks.slice().sort());
+  for (let q = 0; q < m; q++) {
+    const a = xs[ranks[q]!]!;
+    const b = xs[ranks[m + q]!]!;
+    const gamma = gammas[q]!;
+    out[q] = gamma === 0 ? a : gamma === 1 ? b : a + gamma * (b - a);
+  }
+  return out;
+};
+
+/** The index of the smallest value in `xs[from..to]`. */
+const minIndex = (xs: Float64Array, from: number, to: number): number => {
+  let at = from;
+  for (let i = from + 1; i <= to; i++) if (xs[i]! < xs[at]!) at = i;
+  return at;
 };
 
 /** The quantile of an already sorted array. */
@@ -357,14 +530,49 @@ export const groupSums = (
 ): GroupSums => {
   const sums = new Float64Array(groups);
   const totals = new Float64Array(groups);
+  // One loop per case, so none tests per row what it was given.
+  if (weights !== undefined) weightedGroupSums(keys, toFloat64(weights), sums, totals, values);
+  else if (values === undefined) groupCounts(keys, totals);
+  else unweightedGroupSums(keys, toFloat64(values), sums, totals);
+  return { sums, weights: totals };
+};
+
+const weightedGroupSums = (
+  keys: ArrayLike<number>,
+  weights: Float64Array,
+  sums: Float64Array,
+  totals: Float64Array,
+  values?: ArrayLike<number>,
+): void => {
+  const xs = values === undefined ? undefined : toFloat64(values);
   for (let i = 0; i < keys.length; i++) {
     const g = keys[i]!;
-    if (!(g >= 0 && g < groups)) continue;
-    const w = weights === undefined ? 1 : weights[i]!;
+    if (!(g >= 0 && g < totals.length)) continue;
+    const w = weights[i]!;
     totals[g]! += w;
-    if (values !== undefined) sums[g]! += w * values[i]!;
+    if (xs !== undefined) sums[g]! += w * xs[i]!;
   }
-  return { sums, weights: totals };
+};
+
+const groupCounts = (keys: ArrayLike<number>, totals: Float64Array): void => {
+  for (let i = 0; i < keys.length; i++) {
+    const g = keys[i]!;
+    if (g >= 0 && g < totals.length) totals[g]!++;
+  }
+};
+
+const unweightedGroupSums = (
+  keys: ArrayLike<number>,
+  xs: Float64Array,
+  sums: Float64Array,
+  totals: Float64Array,
+): void => {
+  for (let i = 0; i < keys.length; i++) {
+    const g = keys[i]!;
+    if (!(g >= 0 && g < totals.length)) continue;
+    totals[g]!++;
+    sums[g]! += xs[i]!;
+  }
 };
 
 /** Values arranged by group, and where each group starts. */

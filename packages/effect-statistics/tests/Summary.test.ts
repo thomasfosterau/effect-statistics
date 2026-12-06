@@ -56,6 +56,39 @@ describe("Summary", () => {
     assert.strictEqual(Summary.quantile([2, 2, 2, 2], 0.3), 2);
   });
 
+  it("several quantiles by selection equal those of the sorted sample", () => {
+    const source = seeded(3);
+    // Large enough for Floyd–Rivest's sampling step, with ties and odd lengths.
+    Arr.forEach([100_003, 50_000], (n) => {
+      const xs = Float64Array.from({ length: n }, () => Math.floor(source.nextDouble() * 5000));
+      const sorted = Float64Array.from(Arr.sort(Array.from(xs), Order.Number));
+      const ps = [0.9, 0, 0.1, 0.5, 0.50001, 1, 0.1];
+      Arr.forEach([1, 3, 6, 7, 9] as const, (type) => {
+        const expected = Arr.map(ps, (p) => Summary.quantiles(sorted, [p], type)[0]);
+        assert.deepStrictEqual(Array.from(Summary.quantiles(xs, ps, type)), expected);
+        assert.strictEqual(
+          Summary.quantile(xs, 0.37, type),
+          Summary.quantiles(sorted, [0.37], type)[0],
+        );
+      });
+    });
+  });
+
+  it("unweighted moments keep their digits at a large offset and odd length", () => {
+    const source = seeded(4);
+    const small = Float64Array.from({ length: 4001 }, () => source.nextDouble() * 10);
+    // Adding 1e9 rounds each value; subtracting it again is exact, giving the reference.
+    const xs = small.map((x) => 1e9 + x);
+    const reference = Summary.moments(xs.map((x) => x - 1e9));
+    const plain = Summary.moments(xs);
+    assertRelativeClose(plain.mean - 1e9, reference.mean, 1e-6, "mean");
+    assertRelativeClose(Summary.mean(Array.from(xs)), plain.mean, 1e-15, "mean of a plain array");
+    assertRelativeClose(plain.m2, reference.m2, 1e-12, "m2");
+    assertRelativeClose(Summary.skewness(plain), Summary.skewness(reference), 1e-9, "skewness");
+    assertRelativeClose(Summary.kurtosis(plain), Summary.kurtosis(reference), 1e-9, "kurtosis");
+    assert.isNaN(Summary.mean([]));
+  });
+
   it("weighted quantiles match NumPy's inverted CDF, and the ECDF", () => {
     Arr.forEach(fixtures.weighted, ({ quantiles, values, weights }) =>
       Arr.forEach(fixtures.ps.slice(1), (p, k) =>

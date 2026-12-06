@@ -282,7 +282,7 @@ export const kurtosis = (m: Moments): number => (m.weight * m.m4) / (m.m2 * m.m2
  * @since 0.2.0
  */
 export const mean = (values: ArrayLike<number>, weights?: ArrayLike<number>): number =>
-  moments(values, weights).mean;
+  weights === undefined ? Kernel.mean(Kernel.toFloat64(values)) : moments(values, weights).mean;
 
 /**
  * A quantile definition: Hyndman and Fan's types 1–9, numbered as R's
@@ -314,11 +314,12 @@ export type QuantileType = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
  */
 export const quantile = (values: ArrayLike<number>, p: number, type: QuantileType = 7): number => {
   requireProbability("quantile", p);
-  return Kernel.quantileInPlace(Float64Array.from(values), p, type);
+  return Kernel.quantileInPlace(new Float64Array(values), p, type);
 };
 
 /**
- * Several quantiles at once, sorting a copy once.
+ * Several quantiles at once, selecting each order statistic they need from
+ * one copy in expected linear time, without sorting.
  *
  * Throws a `SummaryError` unless every probability is in `[0, 1]`.
  *
@@ -338,8 +339,7 @@ export const quantiles = (
   type: QuantileType = 7,
 ): Float64Array => {
   Array.from(ps, (p) => requireProbability("quantiles", p));
-  const sorted = Kernel.sortedCopy(values);
-  return Float64Array.from(ps, (p) => Kernel.quantileSorted(sorted, p, type));
+  return Kernel.quantilesInPlace(new Float64Array(values), ps, type);
 };
 
 /**
