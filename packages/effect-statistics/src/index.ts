@@ -38,6 +38,13 @@ export * as Draws from "./Draws.ts";
 export * as Fft from "./Fft.ts";
 
 /**
+ * Model formulas to design matrices, as R's model.matrix and lme4.
+ *
+ * @since 0.3.0
+ */
+export * as Formula from "./Formula.ts";
+
+/**
  * Generalised linear models: least squares, logistic, probit and Poisson
  * regression, multinomial logit and sandwich standard errors.
  *
