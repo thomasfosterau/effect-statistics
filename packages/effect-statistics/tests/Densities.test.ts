@@ -3,6 +3,7 @@ import * as Arr from "effect/Array";
 import * as Distribution from "../src/Distribution.ts";
 import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/distributions.json" with { type: "json" };
+import studentTQuantiles from "./fixtures/student-t-quantiles.json" with { type: "json" };
 import { moments, seeded } from "./helpers/source.ts";
 
 const at = (params: ReadonlyArray<number>, i: number) => params[i] ?? Number.NaN;
@@ -43,6 +44,15 @@ const simpson = (f: (x: number) => number, a: number, b: number, n = 20_000) => 
 };
 
 describe("Distribution densities, CDFs and quantiles", () => {
+  it("Student t quantiles match mpmath, deep tails and the centre included", () =>
+    Arr.forEach(studentTQuantiles, ({ df, r, t }) => {
+      const d = Distribution.studentT(df);
+      // At ν = 1e8 the tail itself is good to only about 1e-9.
+      const tolerance = df > 1e6 ? 1e-9 : 1e-14;
+      assertClose(d.inverseSurvival(r), t, tolerance, `t(${df}) inverseSurvival(${r})`);
+      assertClose(d.quantile(r), -t, tolerance, `t(${df}) quantile(${r})`);
+    }));
+
   it("match SciPy on every family, tails included", () =>
     Arr.forEach(fixtures, (fixture) => {
       if (!isFamily(fixture.name)) return assert.fail(`unknown family ${fixture.name}`);

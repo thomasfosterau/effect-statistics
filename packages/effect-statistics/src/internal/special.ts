@@ -824,3 +824,73 @@ export const logMultivariateGamma = (p: number, a: number): number => {
   for (let j = 1; j <= p; j++) sum += logGamma(a + (1 - j) / 2);
   return sum;
 };
+
+/**
+ * Hill's approximation (ACM Algorithm 396) to the Student t quantile with
+ * two-sided tail probability `P` (so `P(|T| > t) = P`), for `ν ≥ 1`: a start
+ * for Newton's method, good to a few significant digits or better.
+ */
+const studentTQuantileStart = (df: number, twoSided: number): number => {
+  const a = 1 / (df - 0.5);
+  const b = 48 / (a * a);
+  let c = (((20700 * a) / b - 98) * a - 16) * a + 96.36;
+  const d = ((94.5 / (b + c) - 3) / b + 1) * Math.sqrt(a * Math.PI * 0.5) * df;
+  let y = (d * twoSided) ** (2 / df);
+  if (y > 0.05 + a) {
+    const x = normalQuantile(0.5 * twoSided);
+    y = x * x;
+    if (df < 5) c += 0.3 * (df - 4.5) * (x + 0.6);
+    c = (((0.05 * d * x - 5) * x - 7) * x - 2) * x + b + c;
+    y = (((((0.4 * y + 6.3) * y + 36) * y + 94.5) / c - y - 3) / b + 1) * x;
+    y = Math.expm1(a * y * y);
+  } else {
+    y =
+      ((1 / (((df + 6) / (df * y) - 0.089 * d - 0.822) * (df + 2) * 3) + 0.5 / (df + 4)) * y - 1) *
+        ((df + 1) / (df + 2)) +
+      1 / y;
+  }
+  return Math.sqrt(df * y);
+};
+
+/**
+ * The standard Student t with `P(T > t) = r` (`r ≤ ½`, `ν ≥ 3`): Hill's
+ * start polished by Halley's method on `upperTail`; `NaN` if it fails to
+ * settle. Halley's step triples the digits, so one tail evaluation usually
+ * suffices. `logNormaliser` is the log of the density's constant.
+ */
+export const studentTUpperQuantile = (
+  df: number,
+  r: number,
+  logNormaliser: number,
+  upperTail: (t: number) => number,
+): number => {
+  let t = studentTQuantileStart(df, 2 * r);
+  for (let i = 0; i < 8 && t > 0 && Number.isFinite(t); i++) {
+    const t2 = t * t;
+    const density = Math.exp(logNormaliser - ((df + 1) / 2) * Math.log1p(t2 / df));
+    // Near the centre `r − P(T > t)` cancels; `I_x(½, ν/2) = 1 − 2 P(T > t)` doesn't.
+    const residual =
+      r > 0.25
+        ? (betaI(0.5, df / 2, t2 / (df + t2), df / (df + t2)) - (1 - 2 * r)) / 2
+        : r - upperTail(t);
+    const u = residual / density;
+    const step = u / (1 + (u * (df + 1) * t) / (2 * (df + t2)));
+    t -= step;
+    if (Math.abs(step) <= 1e-7 * t) return t;
+  }
+  return Number.NaN;
+};
+
+/**
+ * The standard Student t with `P(T > t) = r` (`0 < r ≤ ½`) in closed form
+ * for `ν` = 1, 2 and 4 (Shaw's, for 4, rearranged so it keeps its digits
+ * near the centre); `NaN` for any other `ν`.
+ */
+export const studentTUpperQuantileClosed = (df: number, r: number): number => {
+  if (df === 1) return r > 0.25 ? Math.tan(Math.PI * (0.5 - r)) : 1 / Math.tan(Math.PI * r);
+  if (df === 2) return (1 - 2 * r) / Math.sqrt(2 * r * (1 - r));
+  if (df !== 4) return Number.NaN;
+  const c = Math.sqrt(4 * r * (1 - r));
+  const theta = r < 0.25 ? Math.acos(c) : Math.asin(1 - 2 * r);
+  return 2 * Math.sqrt((2 * Math.sin((2 * theta) / 3) * Math.sin(theta / 3)) / c);
+};
