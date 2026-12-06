@@ -14,8 +14,9 @@ const hashed = (rows: number, cols = rows) =>
   );
 
 /**
- * A 37 × 37 determinant and solve, against the exact bits trunk's unblocked
- * JS LU gives: the WebAssembly and JS kernels must both reproduce them.
+ * A 37 × 37 determinant, solve and inverse, against pinned bits: the
+ * WebAssembly and JS kernels must both reproduce them, and each column of the
+ * inverse must equal the solve for that column of the identity.
  */
 export const assertExactLu = (): void => {
   const n = 37;
@@ -29,7 +30,22 @@ export const assertExactLu = (): void => {
   assert.strictEqual(Linalg.determinant(a), -199.29207215863266);
   assert.strictEqual(
     x.reduce((s, v) => s + v, 0),
-    2.011110907329296,
+    2.0111109073293028,
+  );
+  const inverse = assertSuccess(Linalg.inverse(a)).data;
+  assert.strictEqual(
+    inverse.reduce((s, v) => s + v, 0),
+    -0.3173785254572062,
+  );
+  const column = assertSuccess(
+    Linalg.solve(
+      a,
+      Float64Array.from({ length: n }, (_, i) => (i === 5 ? 1 : 0)),
+    ),
+  );
+  assert.deepStrictEqual(
+    column,
+    Float64Array.from({ length: n }, (_, i) => inverse[i * n + 5] ?? Number.NaN),
   );
 };
 

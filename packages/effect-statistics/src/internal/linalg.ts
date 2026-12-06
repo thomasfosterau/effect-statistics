@@ -498,18 +498,36 @@ const subtractRows = (
   }
 };
 
-/** Solves `A·X = B` for `B` of `n × cols`, given `A`'s LU. */
+/**
+ * Solves `A·X = B` for `B` of `n × cols`, given `A`'s LU. Rows go in blocks of
+ * four: each row of `U·X = Y` subtracts the terms beyond its block before
+ * those inside it, so a block's outer terms are one matrix update.
+ */
 export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array): Float64Array => {
-  const { lu: m, n, pivots } = f;
+  const { n, pivots } = f;
   for (let i = 0; i < n; i++)
     out.set(b.subarray(pivots[i]! * cols, (pivots[i]! + 1) * cols), i * cols);
+  return Option.match(
+    cols < SOLVE_SIMD_MIN_COLUMNS || n < SOLVE_SIMD_MIN
+      ? Option.none()
+      : Simd.workspace(n * n + n * cols),
+    { onNone: () => luSolveJs(f, out, cols), onSome: (w) => luSolveSimd(f, out, cols, w) },
+  );
+};
+
+const SOLVE_SIMD_MIN = 8;
+const SOLVE_SIMD_MIN_COLUMNS = 4;
+
+const luSolveJs = (f: Lu, out: Float64Array, cols: number): Float64Array => {
+  const { lu: m, n } = f;
   // Forward: L·Y = P·B, with L's unit diagonal.
   for (let i = 1; i < n; i++) subtractRows(m, n, out, cols, i, 0, i);
   // Back: U·X = Y.
   for (let i = n - 1; i >= 0; i--) {
-    subtractRows(m, n, out, cols, i, i + 1, n);
-    const d = m[i * n + i]!;
-    for (let c = 0, r = i * cols; c < cols; c++) out[r + c]! /= d;
+    const end = Math.min(i - (i % 4) + 4, n);
+    subtractRows(m, n, out, cols, i, end, n);
+    subtractRows(m, n, out, cols, i, i + 1, end);
+    divideRow(out, cols, i, m[i * n + i]!);
   }
   return out;
 };
@@ -532,6 +550,35 @@ export const luFactors = (f: Lu): LuFactors => {
     upper.set(m.subarray(r + i, r + n), r + i);
   }
   return { lower, upper };
+};
+
+const divideRow = (out: Float64Array, cols: number, i: number, d: number): void => {
+  for (let c = 0, r = i * cols; c < cols; c++) out[r + c]! /= d;
+};
+
+/** `luSolveJs` with each block's outer terms on the workspace kernel. */
+const luSolveSimd = (f: Lu, out: Float64Array, cols: number, w: Simd.Workspace): Float64Array => {
+  const { lu: m, n } = f;
+  const d = w.data;
+  const x = n * n;
+  d.set(m, 0);
+  d.set(out, x);
+  const rows = d.subarray(x, x + n * cols);
+  for (let i0 = 0; i0 < n; i0 += 4) {
+    const end = Math.min(i0 + 4, n);
+    update(w, i0 * n, n, x, cols, x + i0 * cols, cols, end - i0, i0, cols);
+    for (let i = i0 + 1; i < end; i++) subtractRows(m, n, rows, cols, i, i0, i);
+  }
+  for (let i0 = n - 1 - ((n - 1) % 4); i0 >= 0; i0 -= 4) {
+    const end = Math.min(i0 + 4, n);
+    update(w, i0 * n + end, n, x + end * cols, cols, x + i0 * cols, cols, end - i0, n - end, cols);
+    for (let i = end - 1; i >= i0; i--) {
+      subtractRows(m, n, rows, cols, i, i + 1, end);
+      divideRow(rows, cols, i, m[i * n + i]!);
+    }
+  }
+  out.set(rows);
+  return out;
 };
 
 /** `det(A)` from its LU. */
