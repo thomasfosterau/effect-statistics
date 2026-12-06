@@ -356,4 +356,104 @@
             (local.set $r (i32.sub (local.get $r) (i32.const 1)))
             (br $chain1)))
         (f64.store (local.get $p) (local.get $bs)))))
+
+  ;; w[k, j] −= g[j]·u[k] for $rows rows k and $cols columns j of the
+  ;; row-major block at $w (row stride $ld elements), where g[j] = Σₖ v[k]·w[k, j]
+  ;; summed in order of k. Four columns at a time, then pairs, then one.
+  (func (export "project")
+    (param $v i32) (param $u i32) (param $w i32) (param $ld i32) (param $rows i32) (param $cols i32)
+    (local $ls i32) (local $j i32) (local $i i32) (local $vp i32) (local $up i32) (local $wp i32)
+    (local $x v128) (local $g0 v128) (local $g1 v128) (local $gs f64)
+    (local.set $ls (i32.shl (local.get $ld) (i32.const 3)))
+    (local.set $j (i32.const 0))
+    (block $quads_done
+      (loop $quads
+        (br_if $quads_done (i32.gt_u (i32.add (local.get $j) (i32.const 4)) (local.get $cols)))
+        (local.set $g0 (v128.const i64x2 0 0))
+        (local.set $g1 (v128.const i64x2 0 0))
+        (local.set $vp (local.get $v))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $dot_done
+          (br_if $dot_done (i32.eqz (local.get $i)))
+          (loop $dot
+            (local.set $x (f64x2.splat (f64.load (local.get $vp))))
+            (local.set $g0 (f64x2.add (local.get $g0) (f64x2.mul (local.get $x) (v128.load (local.get $wp)))))
+            (local.set $g1 (f64x2.add (local.get $g1) (f64x2.mul (local.get $x) (v128.load offset=16 (local.get $wp)))))
+            (local.set $vp (i32.add (local.get $vp) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $dot (local.get $i))))
+        (local.set $up (local.get $u))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $update_done
+          (br_if $update_done (i32.eqz (local.get $i)))
+          (loop $update
+            (local.set $x (f64x2.splat (f64.load (local.get $up))))
+            (v128.store (local.get $wp)
+              (f64x2.sub (v128.load (local.get $wp)) (f64x2.mul (local.get $g0) (local.get $x))))
+            (v128.store offset=16 (local.get $wp)
+              (f64x2.sub (v128.load offset=16 (local.get $wp)) (f64x2.mul (local.get $g1) (local.get $x))))
+            (local.set $up (i32.add (local.get $up) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $update (local.get $i))))
+        (local.set $j (i32.add (local.get $j) (i32.const 4)))
+        (br $quads)))
+    (if (i32.le_u (i32.add (local.get $j) (i32.const 2)) (local.get $cols))
+      (then
+        (local.set $g0 (v128.const i64x2 0 0))
+        (local.set $vp (local.get $v))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $dot2_done
+          (br_if $dot2_done (i32.eqz (local.get $i)))
+          (loop $dot2
+            (local.set $g0 (f64x2.add (local.get $g0)
+              (f64x2.mul (f64x2.splat (f64.load (local.get $vp))) (v128.load (local.get $wp)))))
+            (local.set $vp (i32.add (local.get $vp) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $dot2 (local.get $i))))
+        (local.set $up (local.get $u))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $update2_done
+          (br_if $update2_done (i32.eqz (local.get $i)))
+          (loop $update2
+            (v128.store (local.get $wp)
+              (f64x2.sub (v128.load (local.get $wp))
+                (f64x2.mul (local.get $g0) (f64x2.splat (f64.load (local.get $up))))))
+            (local.set $up (i32.add (local.get $up) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $update2 (local.get $i))))
+        (local.set $j (i32.add (local.get $j) (i32.const 2)))))
+    (if (i32.lt_u (local.get $j) (local.get $cols))
+      (then
+        (local.set $gs (f64.const 0))
+        (local.set $vp (local.get $v))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $dot1_done
+          (br_if $dot1_done (i32.eqz (local.get $i)))
+          (loop $dot1
+            (local.set $gs (f64.add (local.get $gs) (f64.mul (f64.load (local.get $vp)) (f64.load (local.get $wp)))))
+            (local.set $vp (i32.add (local.get $vp) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $dot1 (local.get $i))))
+        (local.set $up (local.get $u))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $update1_done
+          (br_if $update1_done (i32.eqz (local.get $i)))
+          (loop $update1
+            (f64.store (local.get $wp)
+              (f64.sub (f64.load (local.get $wp)) (f64.mul (local.get $gs) (f64.load (local.get $up)))))
+            (local.set $up (i32.add (local.get $up) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $update1 (local.get $i)))))))
 )

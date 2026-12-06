@@ -1201,9 +1201,8 @@ const tridiagonalise = (
   n: number,
   d: Float64Array,
   e: Float64Array,
-  vectors: boolean,
+  accumulate: Option.Option<(d: Float64Array) => void>,
 ): void => {
-  const last = (n - 1) * n;
   for (let j = 0; j < n; j++) d[j] = w[j * n + n - 1]!;
   for (let i = n - 1; i > 0; i--) {
     let scale = 0;
@@ -1257,13 +1256,16 @@ const tridiagonalise = (
     }
     d[i] = h;
   }
-  if (!vectors) {
+  if (Option.isNone(accumulate)) {
     // `d[j]` holds `h` for the reflection at row `j`; the diagonal is where
     // the accumulation below would have read it from.
     for (let j = 0; j < n; j++) d[j] = w[j * n + j]!;
-    e[0] = 0;
-    return;
-  }
+  } else accumulate.value(d);
+  e[0] = 0;
+};
+
+/** Accumulates the reflections in `w` into the orthogonal `Q` (`tred2`'s second half). */
+const accumulate = (w: Float64Array, n: number, d: Float64Array): void => {
   for (let i = 0; i < n - 1; i++) {
     const wi = i * n;
     const next = (i + 1) * n;
@@ -1272,21 +1274,58 @@ const tridiagonalise = (
     const h = d[i + 1]!;
     if (h !== 0) {
       for (let k = 0; k <= i; k++) d[k] = w[next + k]! / h;
-      for (let j = 0; j <= i; j++) {
-        const wj = j * n;
-        let g = 0;
-        for (let k = 0; k <= i; k++) g += w[next + k]! * w[wj + k]!;
-        for (let k = 0; k <= i; k++) w[wj + k]! -= g * d[k]!;
-      }
+      for (let j = 0; j <= i; j++) projectRow(w, j * n, next, d, i + 1);
     }
     for (let k = 0; k <= i; k++) w[next + k] = 0;
   }
+  finishAccumulate(w, 0, n, d);
+};
+
+/** `w[r..r+len) −= (w[r..r+len) · w[v..v+len)) · u[0..len)`, the dot product in order. */
+const projectRow = (w: Float64Array, r: number, v: number, u: Float64Array, len: number): void => {
+  let g = 0;
+  for (let k = 0; k < len; k++) g += w[v + k]! * w[r + k]!;
+  for (let k = 0; k < len; k++) w[r + k]! -= g * u[k]!;
+};
+
+/** Moves the last column of the `n × n` matrix at `w + q` into `d` and leaves `eₙ` there. */
+const finishAccumulate = (w: Float64Array, q: number, n: number, d: Float64Array): void => {
   for (let j = 0; j < n; j++) {
-    d[j] = w[j * n + n - 1]!;
-    w[j * n + n - 1] = 0;
+    d[j] = w[q + j * n + n - 1]!;
+    w[q + j * n + n - 1] = 0;
   }
-  w[last + n - 1] = 1;
-  e[0] = 0;
+  w[q + n * n - 1] = 1;
+};
+
+/** Copies the transpose of the `n × n` matrix at `from` to `to`. */
+const transposeInto = (x: Float64Array, from: number, to: number, n: number): void => {
+  for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) x[to + k * n + j] = x[from + j * n + k]!;
+};
+
+/**
+ * `accumulate` on `Qᵀ`, held after `w` in the workspace, so the SIMD kernel
+ * takes the dot products of many columns at once. Every entry sees the same
+ * operations in the same order.
+ */
+const accumulateSimd = (ws: Simd.SimdWorkspace, n: number, d: Float64Array): void => {
+  const x = ws.data;
+  const t = n * n + 2 * n;
+  const v = t + n * n;
+  const u = v + n;
+  transposeInto(x, 0, t, n);
+  for (let i = 0; i < n - 1; i++) {
+    x[t + (n - 1) * n + i] = x[t + i * n + i]!;
+    x[t + i * n + i] = 1;
+    const h = d[i + 1]!;
+    if (h !== 0) {
+      for (let k = 0; k <= i; k++) x[v + k] = x[t + k * n + i + 1]!;
+      for (let k = 0; k <= i; k++) x[u + k] = x[v + k]! / h;
+      ws.project(v, u, t, n, i + 1, i + 1);
+    }
+    for (let k = 0; k <= i; k++) x[t + k * n + i + 1] = 0;
+  }
+  transposeInto(x, t, 0, n);
+  finishAccumulate(x, 0, n, d);
 };
 
 /**
@@ -1453,7 +1492,7 @@ const tridiagonalQl = (
  */
 export const symmetricEigen = (a: Float64Array, n: number): Eigen => {
   if (n === 0) return { values: new Float64Array(0), vectors: new Float64Array(0) };
-  const simd = n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(n * n + 2 * n);
+  const simd = n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(2 * n * n + 4 * n);
   const w = Option.match(simd, {
     onNone: () => symmetricCopy(a, n),
     onSome: (ws) => {
@@ -1464,7 +1503,18 @@ export const symmetricEigen = (a: Float64Array, n: number): Eigen => {
   });
   const d = new Float64Array(n);
   const e = new Float64Array(n);
-  tridiagonalise(w, n, d, e, true);
+  tridiagonalise(
+    w,
+    n,
+    d,
+    e,
+    Option.some(
+      Option.match(simd, {
+        onNone: () => (d: Float64Array) => accumulate(w, n, d),
+        onSome: (ws) => (d: Float64Array) => accumulateSimd(ws, n, d),
+      }),
+    ),
+  );
   const rotations = Option.match(simd, {
     onNone: () => jsRotations(w, n),
     onSome: (ws) => simdRotations(ws, n),
@@ -1479,7 +1529,7 @@ export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array =
   const w = symmetricCopy(a, n);
   const d = new Float64Array(n);
   const e = new Float64Array(n);
-  tridiagonalise(w, n, d, e, false);
+  tridiagonalise(w, n, d, e, Option.none());
   if (n > 0 && !tridiagonalQl(n, d, e, noRotations(n))) return jacobiEigen(a, n).values;
   return d.sort();
 };
