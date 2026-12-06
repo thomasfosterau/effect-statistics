@@ -6,6 +6,7 @@ export default defineConfig({
     // importable by its PascalCase subpath and tree-shakes on its own.
     entry: {
       Autodiff: "src/Autodiff.ts",
+      Cluster: "src/Cluster.ts",
       Distribution: "src/Distribution.ts",
       Draws: "src/Draws.ts",
       Fft: "src/Fft.ts",
@@ -20,6 +21,7 @@ export default defineConfig({
       MonteCarlo: "src/MonteCarlo.ts",
       Mrp: "src/Mrp.ts",
       Multilevel: "src/Multilevel.ts",
+      Multivariate: "src/Multivariate.ts",
       Optimise: "src/Optimise.ts",
       Resample: "src/Resample.ts",
       Roots: "src/Roots.ts",

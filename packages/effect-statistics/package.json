@@ -38,6 +38,11 @@
       "types": "./dist/Autodiff.d.ts",
       "default": "./dist/Autodiff.js"
     },
+    "./Cluster": {
+      "effect-statistics-source": "./src/Cluster.ts",
+      "types": "./dist/Cluster.d.ts",
+      "default": "./dist/Cluster.js"
+    },
     "./Distribution": {
       "effect-statistics-source": "./src/Distribution.ts",
       "types": "./dist/Distribution.d.ts",
@@ -102,6 +107,11 @@
       "effect-statistics-source": "./src/Multilevel.ts",
       "types": "./dist/Multilevel.d.ts",
       "default": "./dist/Multilevel.js"
+    },
+    "./Multivariate": {
+      "effect-statistics-source": "./src/Multivariate.ts",
+      "types": "./dist/Multivariate.d.ts",
+      "default": "./dist/Multivariate.js"
     },
     "./Optimise": {
       "effect-statistics-source": "./src/Optimise.ts",

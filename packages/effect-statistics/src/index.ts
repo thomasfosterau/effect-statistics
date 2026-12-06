@@ -15,6 +15,13 @@
 export * as Autodiff from "./Autodiff.ts";
 
 /**
+ * k-means, optimal one-dimensional k-means and Gaussian mixtures by EM.
+ *
+ * @since 0.3.0
+ */
+export * as Cluster from "./Cluster.ts";
+
+/**
  * Probability distributions to sample from, synchronously, in bulk or as an
  * `Effect`.
  *
@@ -107,6 +114,13 @@ export * as Mrp from "./Mrp.ts";
  * @since 0.2.0
  */
 export * as Multilevel from "./Multilevel.ts";
+
+/**
+ * Principal components and maximum-likelihood factor analysis with varimax.
+ *
+ * @since 0.3.0
+ */
+export * as Multivariate from "./Multivariate.ts";
 
 /**
  * Minimisation: Brent's method, Nelder–Mead, L-BFGS and damped Newton, with
