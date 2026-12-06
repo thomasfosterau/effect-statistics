@@ -1197,10 +1197,9 @@ const hypot = (a: number, b: number): number => {
  */
 // fallow-ignore-next-line complexity -- EISPACK's tred2, kept step for step
 const tridiagonalise = (
-  w: Float64Array,
+  { d, e, w }: SymmetricBlock,
   n: number,
-  d: Float64Array,
-  e: Float64Array,
+  reduction: Reduction,
   accumulate: Option.Option<(d: Float64Array) => void>,
 ): void => {
   for (let j = 0; j < n; j++) d[j] = w[j * n + n - 1]!;
@@ -1226,18 +1225,11 @@ const tridiagonalise = (
       e[i] = scale * g;
       h -= f * g;
       d[i - 1] = f - g;
-      for (let j = 0; j < i; j++) e[j] = 0;
       for (let j = 0; j < i; j++) {
-        const wj = j * n;
-        f = d[j]!;
-        w[i * n + j] = f;
-        g = e[j]! + w[wj + j]! * f;
-        for (let k = j + 1; k < i; k++) {
-          g += w[wj + k]! * d[k]!;
-          e[k]! += w[wj + k]! * f;
-        }
-        e[j] = g;
+        e[j] = 0;
+        w[i * n + j] = d[j]!;
       }
+      reduction.product(i);
       f = 0;
       for (let j = 0; j < i; j++) {
         e[j]! /= h;
@@ -1245,14 +1237,7 @@ const tridiagonalise = (
       }
       const hh = f / (h + h);
       for (let j = 0; j < i; j++) e[j]! -= hh * d[j]!;
-      for (let j = 0; j < i; j++) {
-        const wj = j * n;
-        f = d[j]!;
-        g = e[j]!;
-        for (let k = j; k < i; k++) w[wj + k]! -= f * e[k]! + g * d[k]!;
-        d[j] = w[wj + i - 1]!;
-        w[wj + i] = 0;
-      }
+      reduction.update(i);
     }
     d[i] = h;
   }
@@ -1262,6 +1247,116 @@ const tridiagonalise = (
     for (let j = 0; j < n; j++) d[j] = w[j * n + j]!;
   } else accumulate.value(d);
   e[0] = 0;
+};
+
+/**
+ * `tred2`'s two matrix steps for the leading `i × i` block: `e = A·d`, then
+ * `A −= d·eᵀ + e·dᵀ`, moving column `i − 1` into `d` and clearing column `i`.
+ */
+interface Reduction {
+  readonly product: (i: number) => void;
+  readonly update: (i: number) => void;
+}
+
+/** The JS steps, over `A`'s upper triangle. */
+const jsReduction = ({ d, e, w }: SymmetricBlock, n: number): Reduction => ({
+  product: (i) => symmetricProduct(w, n, i, d, e),
+  update: (i) => {
+    for (let j = 0; j < i; j++) {
+      const wj = j * n;
+      const f = d[j]!;
+      const g = e[j]!;
+      for (let k = j; k < i; k++) w[wj + k]! -= f * e[k]! + g * d[k]!;
+      d[j] = w[wj + i - 1]!;
+      w[wj + i] = 0;
+    }
+  },
+});
+
+/**
+ * The SIMD steps, with `w` at the start of the workspace and `d` and `e` at
+ * `at` and `at + n`. They keep the whole block symmetric, so each entry of
+ * the product is one row's dot product in order, the sum the JS steps form
+ * from the upper triangle.
+ */
+const simdReduction = (ws: Simd.SimdWorkspace, n: number, at: number): Reduction => ({
+  product: (i) => ws.symv(0, n, i, at, at + n),
+  update: (i) => {
+    ws.rank2(0, n, i, at, at + n);
+    const w = ws.data;
+    for (let j = 0; j < i; j++) {
+      w[at + j] = w[j * n + i - 1]!;
+      w[j * n + i] = 0;
+    }
+  },
+});
+
+/**
+ * `e[0..i) = A·d[0..i)` for the symmetric `A` whose upper triangle is in `w`,
+ * as `tred2` sums it: row `j`'s dot product starts from what earlier rows
+ * added to `e[j]`. Four rows run together so their dot products overlap; each
+ * sum keeps its order.
+ */
+const symmetricProduct = (
+  w: Float64Array,
+  n: number,
+  i: number,
+  d: Float64Array,
+  e: Float64Array,
+): void => {
+  let j = 0;
+  for (; j + 4 <= i; j += 4) {
+    const r0 = j * n;
+    const r1 = r0 + n;
+    const r2 = r1 + n;
+    const r3 = r2 + n;
+    const f0 = d[j]!;
+    const f1 = d[j + 1]!;
+    const f2 = d[j + 2]!;
+    const f3 = d[j + 3]!;
+    let g0 = e[j]! + w[r0 + j]! * f0;
+    g0 += w[r0 + j + 1]! * f1;
+    e[j + 1]! += w[r0 + j + 1]! * f0;
+    g0 += w[r0 + j + 2]! * f2;
+    e[j + 2]! += w[r0 + j + 2]! * f0;
+    g0 += w[r0 + j + 3]! * f3;
+    e[j + 3]! += w[r0 + j + 3]! * f0;
+    let g1 = e[j + 1]! + w[r1 + j + 1]! * f1;
+    g1 += w[r1 + j + 2]! * f2;
+    e[j + 2]! += w[r1 + j + 2]! * f1;
+    g1 += w[r1 + j + 3]! * f3;
+    e[j + 3]! += w[r1 + j + 3]! * f1;
+    let g2 = e[j + 2]! + w[r2 + j + 2]! * f2;
+    g2 += w[r2 + j + 3]! * f3;
+    e[j + 3]! += w[r2 + j + 3]! * f2;
+    let g3 = e[j + 3]! + w[r3 + j + 3]! * f3;
+    for (let k = j + 4; k < i; k++) {
+      const dk = d[k]!;
+      const a0 = w[r0 + k]!;
+      const a1 = w[r1 + k]!;
+      const a2 = w[r2 + k]!;
+      const a3 = w[r3 + k]!;
+      g0 += a0 * dk;
+      g1 += a1 * dk;
+      g2 += a2 * dk;
+      g3 += a3 * dk;
+      e[k] = e[k]! + a0 * f0 + a1 * f1 + a2 * f2 + a3 * f3;
+    }
+    e[j] = g0;
+    e[j + 1] = g1;
+    e[j + 2] = g2;
+    e[j + 3] = g3;
+  }
+  for (; j < i; j++) {
+    const wj = j * n;
+    const f = d[j]!;
+    let g = e[j]! + w[wj + j]! * f;
+    for (let k = j + 1; k < i; k++) {
+      g += w[wj + k]! * d[k]!;
+      e[k]! += w[wj + k]! * f;
+    }
+    e[j] = g;
+  }
 };
 
 /** Accumulates the reflections in `w` into the orthogonal `Q` (`tred2`'s second half). */
@@ -1490,49 +1585,81 @@ const tridiagonalQl = (
  * implicit QL. Reads `a`'s upper triangle. Falls back to Jacobi rotations in
  * the rare case QL fails to converge.
  */
-export const symmetricEigen = (a: Float64Array, n: number): Eigen => {
-  if (n === 0) return { values: new Float64Array(0), vectors: new Float64Array(0) };
-  const simd = n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(2 * n * n + 4 * n);
-  const w = Option.match(simd, {
-    onNone: () => symmetricCopy(a, n),
+export const symmetricEigen = (a: Float64Array, n: number): Eigen =>
+  Option.match(eigenWorkspace(n, 2 * n * n + 6 * n), {
+    onNone: () => {
+      const block = jsBlock(a, n);
+      const accumulateJs = (d: Float64Array) => accumulate(block.w, n, d);
+      tridiagonalise(block, n, jsReduction(block, n), Option.some(accumulateJs));
+      return finishEigen(a, block, n, jsRotations(block.w, n));
+    },
     onSome: (ws) => {
-      const view = ws.data.subarray(0, n * n);
-      view.set(symmetricCopy(a, n));
-      return view;
+      // `w`, then the rotations, `Qᵀ` and its scratch (`accumulateSimd`), then `d` and `e`.
+      const at = 2 * n * n + 4 * n;
+      const block = symmetricBlock(a, n, ws.data, at);
+      const accumulateWasm = (d: Float64Array) => accumulateSimd(ws, n, d);
+      tridiagonalise(block, n, simdReduction(ws, n, at), Option.some(accumulateWasm));
+      return finishEigen(a, block, n, simdRotations(ws, n));
     },
   });
-  const d = new Float64Array(n);
-  const e = new Float64Array(n);
-  tridiagonalise(
-    w,
-    n,
-    d,
-    e,
-    Option.some(
-      Option.match(simd, {
-        onNone: () => (d: Float64Array) => accumulate(w, n, d),
-        onSome: (ws) => (d: Float64Array) => accumulateSimd(ws, n, d),
-      }),
-    ),
-  );
-  const rotations = Option.match(simd, {
-    onNone: () => jsRotations(w, n),
-    onSome: (ws) => simdRotations(ws, n),
-  });
+
+/** A fresh block for the JS kernels. */
+const jsBlock = (a: Float64Array, n: number): SymmetricBlock =>
+  symmetricBlock(a, n, new Float64Array(n * n + 2 * n), n * n);
+
+/** SIMD scratch of `doubles` for an `n × n` eigenproblem, if it's large enough to gain. */
+const eigenWorkspace = (n: number, doubles: number): Option.Option<Simd.SimdWorkspace> =>
+  n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(doubles);
+
+/** A symmetric matrix and the diagonal and subdiagonal it reduces to. */
+interface SymmetricBlock {
+  readonly w: Float64Array;
+  readonly d: Float64Array;
+  readonly e: Float64Array;
+}
+
+/** `a`'s upper triangle reflected into the start of `data`, with `d` and `e` at `at` and `at + n`. */
+const symmetricBlock = (
+  a: Float64Array,
+  n: number,
+  data: Float64Array,
+  at: number,
+): SymmetricBlock => {
+  const w = data.subarray(0, n * n);
+  w.set(symmetricCopy(a, n));
+  return { d: data.subarray(at, at + n), e: data.subarray(at + n, at + 2 * n), w };
+};
+
+/** QL on the tridiagonal form, then the eigenpairs sorted; Jacobi if QL doesn't converge. */
+const finishEigen = (
+  a: Float64Array,
+  { d, e, w }: SymmetricBlock,
+  n: number,
+  rotations: Rotations,
+): Eigen => {
   if (!tridiagonalQl(n, d, e, rotations)) return jacobiEigen(a, n);
   // Row `j` of `w` is the eigenvector for `d[j]`.
   return sortEigen(d, (j, r) => w[j * n + r]!, n);
 };
 
 /** The eigenvalues of a symmetric matrix, ascending, without its eigenvectors. Reads `a`'s upper triangle. */
-export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array => {
-  const w = symmetricCopy(a, n);
-  const d = new Float64Array(n);
-  const e = new Float64Array(n);
-  tridiagonalise(w, n, d, e, Option.none());
-  if (n > 0 && !tridiagonalQl(n, d, e, noRotations(n))) return jacobiEigen(a, n).values;
-  return d.sort();
-};
+export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array =>
+  Option.match(eigenWorkspace(n, n * n + 2 * n), {
+    onNone: () => {
+      const block = jsBlock(a, n);
+      tridiagonalise(block, n, jsReduction(block, n), Option.none());
+      return finishEigenvalues(a, n, block);
+    },
+    onSome: (ws) => {
+      const block = symmetricBlock(a, n, ws.data, n * n);
+      tridiagonalise(block, n, simdReduction(ws, n, n * n), Option.none());
+      return finishEigenvalues(a, n, block);
+    },
+  });
+
+/** QL on the tridiagonal form, copied out and sorted; Jacobi if QL doesn't converge. */
+const finishEigenvalues = (a: Float64Array, n: number, { d, e }: SymmetricBlock): Float64Array =>
+  n > 0 && !tridiagonalQl(n, d, e, noRotations(n)) ? jacobiEigen(a, n).values : d.slice().sort();
 
 /** `a`'s upper triangle reflected into a full symmetric matrix. */
 const symmetricCopy = (a: Float64Array, n: number): Float64Array => {

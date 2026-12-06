@@ -28,7 +28,23 @@ interface Kernels {
   readonly reflect: Reflect;
   readonly sweep: Sweep;
   readonly project: Project;
+  readonly symv: Symv;
+  readonly rank2: Rank2;
 }
+
+/**
+ * `e[k] += Σₘ w[m, k]·d[m]` for `k, m < n`, adding in order of `m`: the product
+ * of the symmetric block at `w` (row stride `ld`) and `d`. Offsets and strides
+ * are in elements.
+ */
+export type Symv = (w: number, ld: number, n: number, d: number, e: number) => void;
+
+/**
+ * `w[j, k] −= d[j]·e[k] + e[j]·d[k]` for `j, k < n`: the symmetric rank-two
+ * update of the block at `w` (row stride `ld`). Offsets and strides are in
+ * elements.
+ */
+export type Rank2 = (w: number, ld: number, n: number, d: number, e: number) => void;
 
 /**
  * `w[k, j] −= g[j]·u[k]` over `rows` rows and `cols` columns of the block at
@@ -94,9 +110,11 @@ export interface SimdWorkspace extends Workspace {
   readonly reflect: Reflect;
   readonly sweep: Sweep;
   readonly project: Project;
+  readonly symv: Symv;
+  readonly rank2: Rank2;
 }
 
-const kernelNames = ["matmul", "subtract", "reflect", "sweep", "project"] as const;
+const kernelNames = ["matmul", "subtract", "reflect", "sweep", "project", "symv", "rank2"] as const;
 
 /** Whether `u` has the memory and every kernel `kernels.wat` exports. */
 const isKernels = (u: unknown): u is Kernels =>
@@ -154,4 +172,6 @@ export const workspace = (doubles: number): Option.Option<SimdWorkspace> =>
     reflect: (v, w, ld, rows, cols) => simd.reflect(8 * v, 8 * w, ld, rows, cols),
     sweep: (w, ld, cols, rows, rc, rs) => simd.sweep(8 * w, ld, cols, rows, 8 * rc, 8 * rs),
     project: (v, u, w, ld, rows, cols) => simd.project(8 * v, 8 * u, 8 * w, ld, rows, cols),
+    symv: (w, ld, n, d, e) => simd.symv(8 * w, ld, n, 8 * d, 8 * e),
+    rank2: (w, ld, n, d, e) => simd.rank2(8 * w, ld, n, 8 * d, 8 * e),
   }));
