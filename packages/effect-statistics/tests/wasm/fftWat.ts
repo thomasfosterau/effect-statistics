@@ -197,8 +197,8 @@ const pass = (p: number): string => {
   (func $pass${p} (export "pass${p}")
     (param $xr i32) (param $xi i32) (param $yr i32) (param $yi i32)
     (param $m i32) (param $s i32) (param $tw i32)
-    (local $q i32) (local $at i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32) (local $narrow i32)
-    (local $k i32) (local $span i32) (local $in i32) (local $out i32) (local $t i32)
+    (local $q i32) (local $at i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32)
+    (local $k i32) (local $in i32) (local $out i32) (local $t i32)
     ${vectors(p)
       .map((name) => `(local $${name} v128)`)
       .join(" ")}
@@ -206,46 +206,50 @@ ${indent(constants, 4)}
     (local.set $ms8 (i32.shl (i32.mul (local.get $m) (local.get $s)) (i32.const 3)))
     (local.set $s8 (i32.shl (local.get $s) (i32.const 3)))
     (local.set $m8 (i32.shl (local.get $m) (i32.const 3)))
-    (local.set $narrow (i32.eq (local.get $s) (i32.const 1)))
-    ;; Bytes of k per group, at least one vector: a narrow pass runs one pair per q.
-    (local.set $span (select (i32.const 16) (local.get $s8) (local.get $narrow)))
-    (block $done (loop $next
-      (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
-      ;; A narrow pass with odd m ends on q = m − 2, m − 1.
-      (local.set $at
-        (select
-          (i32.sub (local.get $m) (i32.const 2))
-          (local.get $q)
-          (i32.and (local.get $narrow) (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m)))))
-      (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $at) (i32.const 3))))
-      (if (local.get $narrow)
-        (then
-${indent(twiddles("v128.load"), 10)})
-        (else
-${indent(twiddles("v128.load64_splat"), 10)}))
-      (local.set $k (i32.const 0))
-      (block $kdone (loop $knext
-        (br_if $kdone (i32.ge_u (local.get $k) (local.get $span)))
-        ;; With odd s the last pair is k = s − 2, s − 1.
-        (local.set $in
-          (select
-            (i32.sub (local.get $span) (i32.const 16))
-            (local.get $k)
-            (i32.gt_u (i32.add (local.get $k) (i32.const 16)) (local.get $span))))
-        (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $at)) ${i32(p)}) (local.get $in)))
-        (local.set $in (i32.add (i32.mul (local.get $s8) (local.get $at)) (local.get $in)))
-${indent(loads, 8)}
-${indent(butterfly(p), 8)}
-${indent(rotate, 8)}
-        (if (local.get $narrow)
-          (then
-${indent(narrow, 12)})
-          (else
-${indent(wide, 12)}))
-        (local.set $k (i32.add (local.get $k) (i32.const 16)))
-        (br $knext)))
-      (local.set $q (i32.add (local.get $q) (select (i32.const 2) (i32.const 1) (local.get $narrow))))
-      (br $next))))`;
+    (if (i32.eq (local.get $s) (i32.const 1))
+      (then
+        ;; Lanes over q, q + 1; with odd m the last pair is m − 2, m − 1.
+        (block $done (loop $next
+          (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
+          (local.set $at
+            (select
+              (i32.sub (local.get $m) (i32.const 2))
+              (local.get $q)
+              (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m))))
+          (local.set $in (i32.shl (local.get $at) (i32.const 3)))
+          (local.set $out (i32.mul (local.get $in) ${i32(p)}))
+          (local.set $t (i32.add (local.get $tw) (local.get $in)))
+${indent(twiddles("v128.load"), 10)}
+${indent(loads, 10)}
+${indent(butterfly(p), 10)}
+${indent(rotate, 10)}
+${indent(narrow, 10)}
+          (local.set $q (i32.add (local.get $q) (i32.const 2)))
+          (br $next))))
+      (else
+        ;; Lanes over k, k + 1; with odd s the last pair is s − 2, s − 1.
+        (block $done (loop $next
+          (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
+          (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $q) (i32.const 3))))
+${indent(twiddles("v128.load64_splat"), 10)}
+          (local.set $k (i32.const 0))
+          (block $kdone (loop $knext
+            (br_if $kdone (i32.ge_u (local.get $k) (local.get $s8)))
+            (local.set $in
+              (select
+                (i32.sub (local.get $s8) (i32.const 16))
+                (local.get $k)
+                (i32.gt_u (i32.add (local.get $k) (i32.const 16)) (local.get $s8))))
+            (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $q)) ${i32(p)}) (local.get $in)))
+            (local.set $in (i32.add (i32.mul (local.get $s8) (local.get $q)) (local.get $in)))
+${indent(loads, 12)}
+${indent(butterfly(p), 12)}
+${indent(rotate, 12)}
+${indent(wide, 12)}
+            (local.set $k (i32.add (local.get $k) (i32.const 16)))
+            (br $knext)))
+          (local.set $q (i32.add (local.get $q) (i32.const 1)))
+          (br $next))))))`;
 };
 
 const lanes = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
