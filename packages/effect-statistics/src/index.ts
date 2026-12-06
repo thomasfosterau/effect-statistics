@@ -239,3 +239,10 @@ export * as Validation from "./Validation.ts";
  * @since 0.3.0
  */
 export * as Fit from "./Fit.ts";
+
+/**
+ * Design-based estimates with linearisation or replicate-weight variance, as R's `survey`.
+ *
+ * @since 0.3.0
+ */
+export * as SurveyDesign from "./SurveyDesign.ts";
