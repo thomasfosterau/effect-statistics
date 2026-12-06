@@ -42,13 +42,13 @@ describe("Special", () => {
 
   it("error functions and the normal quantile match reference values, tails included", () => {
     assertRows("erf", fixtures.erf, (r) => Special.erf(r.x), value, 1e-15);
-    assertRows("erfc", fixtures.erfc, (r) => Special.erfc(r.x), value, 1e-12);
+    assertRows("erfc", fixtures.erfc, (r) => Special.erfc(r.x), value, 1e-14);
     assertRows(
       "normalQuantile",
       fixtures.normalQuantile,
       (r) => Special.normalQuantile(r.p),
       value,
-      1e-12,
+      1e-14,
     );
     assertRows("erfInverse", fixtures.erfInverse, (r) => Special.erfInverse(r.x), value, 1e-14);
     assertRows("erfcInverse", fixtures.erfcInverse, (r) => Special.erfcInverse(r.x), value, 1e-14);
