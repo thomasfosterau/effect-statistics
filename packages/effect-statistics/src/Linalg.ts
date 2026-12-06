@@ -442,11 +442,10 @@ export const solveMatrix = (a: Matrix, b: Matrix): Result.Result<Matrix, Singula
  * @since 0.2.0
  */
 export const inverse = (a: Matrix): Result.Result<Matrix, SingularMatrixError> => {
-  requireSquare(a, "inverse");
-  return Result.mapError(
-    solveMatrix(a, identity(a.rows)),
-    () => new SingularMatrixError({ operation: "inverse" }),
-  );
+  const f = luOf(a, "inverse");
+  return f.singular
+    ? Result.fail(new SingularMatrixError({ operation: "inverse" }))
+    : Result.succeed(make(a.rows, a.rows, Kernel.luInverse(f)));
 };
 
 /**

@@ -207,12 +207,27 @@ export const transpose = (
 
 /** The largest absolute entry. */
 export const maxAbs = (a: ArrayLike<number>): number => {
-  let max = 0;
-  for (let i = 0; i < a.length; i++) {
-    const v = Math.abs(a[i]!);
-    if (v > max) max = v;
+  // Four running maxima, so the comparisons don't wait on each other; NaN is skipped either way.
+  let m0 = 0;
+  let m1 = 0;
+  let m2 = 0;
+  let m3 = 0;
+  let i = 0;
+  for (; i + 3 < a.length; i += 4) {
+    const v0 = Math.abs(a[i]!);
+    const v1 = Math.abs(a[i + 1]!);
+    const v2 = Math.abs(a[i + 2]!);
+    const v3 = Math.abs(a[i + 3]!);
+    if (v0 > m0) m0 = v0;
+    if (v1 > m1) m1 = v1;
+    if (v2 > m2) m2 = v2;
+    if (v3 > m3) m3 = v3;
   }
-  return max;
+  for (; i < a.length; i++) {
+    const v = Math.abs(a[i]!);
+    if (v > m0) m0 = v;
+  }
+  return Math.max(m0, m1, m2, m3);
 };
 
 /** An LU factorisation with partial pivoting: `P·A = L·U`, packed in one matrix. */
@@ -242,13 +257,11 @@ const pivotRow = (m: Float64Array, n: number, k: number): number => {
   return p;
 };
 
-/** Swaps rows `i` and `j` of an `n`-column matrix. */
-const swapRows = (m: Float64Array, n: number, i: number, j: number): void => {
-  for (let c = 0; c < n; c++) {
-    const t = m[i * n + c]!;
-    m[i * n + c] = m[j * n + c]!;
-    m[j * n + c] = t;
-  }
+/** Swaps rows `i` and `j` of an `n`-column matrix, through `row`. */
+const swapRows = (m: Float64Array, n: number, i: number, j: number, row: Float64Array): void => {
+  row.set(m.subarray(i * n, i * n + n));
+  m.copyWithin(i * n, j * n, j * n + n);
+  m.set(row, j * n);
 };
 
 /**
@@ -301,13 +314,14 @@ export const lu = (a: Float64Array, n: number): Lu => {
   m.set(a);
   const pivots = Int32Array.from({ length: n }, (_, i) => i);
   const tolerance = n * EPS * maxAbs(a);
+  const row = new Float64Array(n);
   let sign = 1;
   for (let k0 = 0; k0 < n; k0 += LU_BLOCK) {
     const end = Math.min(k0 + LU_BLOCK, n);
     for (let k = k0; k < end; k++) {
       const p = pivotRow(m, n, k);
       if (p !== k) {
-        swapRows(m, n, k, p);
+        swapRows(m, n, k, p, row);
         const t = pivots[k]!;
         pivots[k] = pivots[p]!;
         pivots[p] = t;
@@ -511,8 +525,34 @@ export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array)
     cols < SOLVE_SIMD_MIN_COLUMNS || n < SOLVE_SIMD_MIN
       ? Option.none()
       : Simd.workspace(n * n + n * cols),
-    { onNone: () => luSolveJs(f, out, cols), onSome: (w) => luSolveSimd(f, out, cols, w) },
+    { onNone: () => luSolveJs(f, out, cols), onSome: (w) => luSolveSimd(f, out, cols, w, false) },
   );
+};
+
+/**
+ * `A⁻¹` from its LU: the solve with `P` as the right-hand side. With SIMD it
+ * solves for the identity instead, whose forward pass leaves `L⁻¹`, lower
+ * triangular, so it skips the columns right of each block of rows (they stay
+ * `+0` in the full pass too), then permutes the columns. Each column's
+ * arithmetic is the full solve's, so the bits are the same.
+ */
+export const luInverse = (f: Lu): Float64Array => {
+  const { n, pivots } = f;
+  const out = new Float64Array(n * n);
+  return Option.match(n < SOLVE_SIMD_MIN ? Option.none() : Simd.workspace(2 * n * n), {
+    onNone: () => {
+      for (let i = 0; i < n; i++) out[i * n + pivots[i]!] = 1;
+      return luSolveJs(f, out, n);
+    },
+    onSome: (w) => {
+      for (let i = 0; i < n; i++) out[i * n + i] = 1;
+      const x = luSolveSimd(f, out, n, w, true);
+      const inverse = new Float64Array(n * n);
+      for (let r = 0; r < n * n; r += n)
+        for (let i = 0; i < n; i++) inverse[r + pivots[i]!] = x[r + i]!;
+      return inverse;
+    },
+  });
 };
 
 const SOLVE_SIMD_MIN = 8;
@@ -557,7 +597,14 @@ const divideRow = (out: Float64Array, cols: number, i: number, d: number): void 
 };
 
 /** `luSolveJs` with each block's outer terms on the workspace kernel. */
-const luSolveSimd = (f: Lu, out: Float64Array, cols: number, w: Simd.Workspace): Float64Array => {
+/** The blocked solve; `lower` when `out` is the identity, so the forward pass needs only columns left of each block's end. */
+const luSolveSimd = (
+  f: Lu,
+  out: Float64Array,
+  cols: number,
+  w: Simd.Workspace,
+  lower: boolean,
+): Float64Array => {
   const { lu: m, n } = f;
   const d = w.data;
   const x = n * n;
@@ -566,7 +613,8 @@ const luSolveSimd = (f: Lu, out: Float64Array, cols: number, w: Simd.Workspace):
   const rows = d.subarray(x, x + n * cols);
   for (let i0 = 0; i0 < n; i0 += 4) {
     const end = Math.min(i0 + 4, n);
-    update(w, i0 * n, n, x, cols, x + i0 * cols, cols, end - i0, i0, cols);
+    const width = lower ? end : cols;
+    update(w, i0 * n, n, x, cols, x + i0 * cols, cols, end - i0, i0, width);
     for (let i = i0 + 1; i < end; i++) subtractRows(m, n, rows, cols, i, i0, i);
   }
   for (let i0 = n - 1 - ((n - 1) % 4); i0 >= 0; i0 -= 4) {
