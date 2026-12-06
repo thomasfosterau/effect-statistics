@@ -39,6 +39,41 @@ describe("Distribution", () => {
     assert.strictEqual(Distribution.normal(5, 0).sample(seeded(3)), 5);
   });
 
+  it("normal: the ziggurat's frequencies match Φ in fine bins, wedges and tail included", () => {
+    const n = 2_000_000;
+    const draws = Distribution.normal().fill(seeded(4), new Float64Array(n));
+    // 400 bins of width 0.02 over [−4, 4], each spanning a few of the 256 layers' wedges.
+    const edges = Arr.makeBy(401, (i) => -4 + i * 0.02);
+    const counts = new Float64Array(402);
+    Arr.forEach(Array.from(draws), (x) => {
+      const bin = x < -4 ? 0 : x >= 4 ? 401 : 1 + Math.floor((x + 4) / 0.02);
+      counts[bin] = (counts[bin] ?? 0) + 1;
+    });
+    const cdf = Distribution.normal().cdf;
+    const expected = Arr.makeBy(402, (bin) =>
+      bin === 0 ? cdf(-4) : bin === 401 ? cdf(-4) : cdf(edges[bin] ?? 0) - cdf(edges[bin - 1] ?? 0),
+    );
+    const chi2 = Arr.reduce(
+      expected,
+      0,
+      (s, p, bin) => s + ((counts[bin] ?? 0) - n * p) ** 2 / (n * p),
+    );
+    assert.isAtMost(chi2, 401 + 5 * Math.sqrt(2 * 401), "χ² over 402 cells");
+    // Beyond the base layer's edge r ≈ 3.654 the tail algorithm takes over.
+    const r = 3.6541528853610088;
+    const tail = Arr.map(
+      Arr.filter(Array.from(draws), (x) => Math.abs(x) > r),
+      Math.abs,
+    );
+    const p = 2 * cdf(-r);
+    assert.isAtMost(Math.abs(tail.length - n * p), 5 * Math.sqrt(n * p), "tail count");
+    // The mean beyond r is the inverse Mills ratio λ = φ(r) / Q(r).
+    const lambda = Math.exp(Distribution.normal().logDensity(r)) / cdf(-r);
+    const sd = Math.sqrt(1 + r * lambda - lambda * lambda);
+    const mean = Arr.reduce(tail, 0, (s, x) => s + x) / tail.length;
+    assert.isAtMost(Math.abs(mean - lambda), (5 * sd) / Math.sqrt(tail.length), "tail mean");
+  });
+
   it("gamma: moments above and below shape 1", () => {
     Arr.forEach([0.3, 1, 2.5, 40], (shape, i) =>
       assertAll(assertMoments(Distribution.gamma(shape, 2), 10 + i), (x) => x >= 0),
