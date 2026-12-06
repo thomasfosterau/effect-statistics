@@ -1,0 +1,85 @@
+name: Benchmarks against Python, R and Julia
+
+# Times the same cases in effect-statistics, NumPy / SciPy / statsmodels, base
+# R and Julia, on one runner with one thread each, and writes the table to the
+# job summary. Weekly and on demand rather than per PR: the toolchains take
+# minutes to install and the comparison moves slowly. A PR that changes the
+# harnesses runs it too, to check they still agree.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Tuesday 05:00 in Melbourne (AEDT).
+    - cron: "0 18 * * 1"
+  pull_request:
+    paths:
+      - "packages/effect-statistics/tests/peers/**"
+      - ".github/workflows/bench-peers.yml"
+
+permissions: {}
+
+concurrency:
+  group: bench-peers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  peers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      pnpm_config_verify_deps_before_run: "false"
+      # One thread everywhere, so every library is timed on the same footing.
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      JULIA_NUM_THREADS: "1"
+    defaults:
+      run:
+        working-directory: packages/effect-statistics
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          version-file: pnpm-workspace.yaml
+          node-version: "24"
+          cache: false
+          run-install: |
+            - args: ["--frozen-lockfile", "--ignore-scripts"]
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: "1"
+      - name: Install the Python and Julia packages
+        run: |
+          python -m pip install --quiet --requirement tests/peers/requirements.txt
+          julia --project=tests/peers -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+      - run: mkdir -p results
+      - name: effect-statistics
+        run: node tests/peers/effect-statistics.ts > results/effect-statistics.json
+      - name: NumPy / SciPy / statsmodels
+        if: ${{ !cancelled() }}
+        run: python -I tests/peers/python.py > results/python.json
+      - name: R
+        if: ${{ !cancelled() }}
+        run: Rscript tests/peers/r.R > results/r.json
+      - name: Julia
+        if: ${{ !cancelled() }}
+        run: julia --project=tests/peers tests/peers/julia.jl > results/julia.json
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: |
+          find results -empty -delete
+          node tests/peers/report.ts results | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-peers
+          path: packages/effect-statistics/results/
+          retention-days: 90

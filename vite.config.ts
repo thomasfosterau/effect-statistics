@@ -31,16 +31,16 @@ export default defineConfig({
         // Benchmark scripts are entry points, so they run their own Effect;
         // their bodies are the hot loops they time, so a combinator's closure
         // would be measured with them.
-        files: ["packages/*/tests/bench/**"],
+        files: ["packages/*/tests/bench/**", "packages/*/tests/peers/**"],
         rules: {
           "effect/effect-run-in-body": "off",
           "effect/imperative-loops": "off",
         },
       },
       {
-        // The CI comparison script, run by plain Node: effect ships no Node
+        // The benchmark scripts run by plain Node: effect ships no Node
         // FileSystem, and @effect/platform-node isn't a dependency.
-        files: ["packages/*/tests/bench/compare.ts"],
+        files: ["packages/*/tests/bench/compare.ts", "packages/*/tests/peers/**"],
         rules: {
           "effect/avoid-node-imports": "off",
           "effect/avoid-sync-fs": "off",

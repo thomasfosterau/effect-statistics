@@ -1,6 +1,11 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-  "entry": ["packages/*/tests/**/*.test.ts", "packages/*/tests/bench/*.ts", "**/vite.config.ts"],
+  "entry": [
+    "packages/*/tests/**/*.test.ts",
+    "packages/*/tests/bench/*.ts",
+    "packages/*/tests/peers/*.ts",
+    "**/vite.config.ts"
+  ],
   // The Effect language service plugin named in tsconfig.json comes from @effect/tsgo.
   "ignoreDependencies": ["@effect/language-service"]
 }
