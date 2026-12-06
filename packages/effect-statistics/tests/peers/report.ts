@@ -14,21 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
-
-const Run = Schema.fromJsonString(
-  Schema.Struct({
-    library: Schema.String,
-    version: Schema.String,
-    results: Schema.Array(
-      Schema.Struct({
-        case: Schema.String,
-        ms: Schema.Finite,
-        value: Schema.OptionFromNullOr(Schema.Finite),
-      }),
-    ),
-  }),
-);
-type Run = typeof Run.Type;
+import { Run } from "./run.ts";
 
 const ours = "effect-statistics";
 // Iterative methods stop at their own tolerances; everything else should agree closely.

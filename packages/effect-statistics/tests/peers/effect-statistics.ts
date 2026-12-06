@@ -20,7 +20,9 @@ import * as Optimise from "../../src/Optimise.ts";
 import * as Special from "../../src/Special.ts";
 import * as Summary from "../../src/Summary.ts";
 import packageJson from "../../package.json" with { type: "json" };
+import { rosenbrock } from "../bench/objectives.ts";
 import { seeded } from "../helpers/source.ts";
+import { Run } from "./run.ts";
 
 // Batches of calls lasting at least `target` seconds; the median batch's time per call.
 const target = 0.1;
@@ -96,18 +98,6 @@ const design = Linalg.make(
 const eta = Linalg.multiplyVector(design, [0.3, -1, 0.5, 2, -0.25]);
 const binary = eta.map((e, i) => (hash(i + 50_001) + 0.5 < 1 / (1 + Math.exp(-e)) ? 1 : 0));
 const counts = eta.map((e, i) => Math.floor(Math.exp(0.5 * e) * (1 + hash(i + 60_001))));
-const rosenbrock: Optimise.Objective = (x, g) => {
-  g.fill(0);
-  let value = 0;
-  for (let i = 0; i < x.length - 1; i++) {
-    const a = x[i] ?? 0;
-    const b = x[i + 1] ?? 0;
-    value += 100 * (b - a * a) ** 2 + (1 - a) ** 2;
-    g[i] = (g[i] ?? 0) - 400 * a * (b - a * a) - 2 * (1 - a);
-    g[i + 1] = (g[i + 1] ?? 0) + 200 * (b - a * a);
-  }
-  return value;
-};
 
 const source = seeded(1);
 const draws = new Float64Array(10_000);
@@ -197,23 +187,9 @@ const cases: ReadonlyArray<readonly [string, Case]> = [
   ],
 ];
 
-const Output = Schema.fromJsonString(
-  Schema.Struct({
-    library: Schema.String,
-    version: Schema.String,
-    results: Schema.Array(
-      Schema.Struct({
-        case: Schema.String,
-        ms: Schema.Finite,
-        value: Schema.OptionFromNullOr(Schema.Finite),
-      }),
-    ),
-  }),
-);
-
 Effect.runSync(
   Console.log(
-    Schema.encodeSync(Output)({
+    Schema.encodeSync(Run)({
       library: "effect-statistics",
       version: `${packageJson.version} (Node ${version})`,
       results: Arr.map(cases, ([name, c]) => ({
