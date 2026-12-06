@@ -31,7 +31,22 @@ interface Kernels {
   readonly subtract: Subtract;
   readonly reflect: Reflect;
   readonly sweep: Sweep;
+  readonly project: Project;
 }
+
+/**
+ * `w[k, j] −= g[j]·u[k]` over `rows` rows and `cols` columns of the block at
+ * `w` (row stride `ld`), with `g[j] = Σₖ v[k]·w[k, j]` summed in order of `k`.
+ * Offsets and strides are in elements.
+ */
+export type Project = (
+  v: number,
+  u: number,
+  w: number,
+  ld: number,
+  rows: number,
+  cols: number,
+) => void;
 
 /**
  * One QL sweep: rotation `r`, from `rows − 2` down to `0`, mixes rows `r` and
@@ -82,6 +97,7 @@ export interface Workspace {
 export interface SimdWorkspace extends Workspace {
   readonly reflect: Reflect;
   readonly sweep: Sweep;
+  readonly project: Project;
 }
 
 /** A compiled `WebAssembly.Module`, opaque here. */
@@ -176,4 +192,5 @@ export const workspace = (doubles: number): Option.Option<SimdWorkspace> =>
       simd.subtract(8 * a, lda, 8 * b, ldb, 8 * c, ldc, mb, k, nb),
     reflect: (v, w, ld, rows, cols) => simd.reflect(8 * v, 8 * w, ld, rows, cols),
     sweep: (w, ld, cols, rows, rc, rs) => simd.sweep(8 * w, ld, cols, rows, 8 * rc, 8 * rs),
+    project: (v, u, w, ld, rows, cols) => simd.project(8 * v, 8 * u, 8 * w, ld, rows, cols),
   }));
