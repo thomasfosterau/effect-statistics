@@ -275,3 +275,45 @@ export * as Ordinal from "./Ordinal.ts";
  * @since 0.3.0
  */
 export * as QuantileRegression from "./QuantileRegression.ts";
+
+/**
+ * ARIMA and seasonal ARIMA with regressors, by exact maximum likelihood as R's `arima`.
+ *
+ * @since 0.3.0
+ */
+export * as Arima from "./Arima.ts";
+
+/**
+ * Exponential smoothing state-space models with additive errors.
+ *
+ * @since 0.3.0
+ */
+export * as Ets from "./Ets.ts";
+
+/**
+ * Finite discrete-time Markov chains.
+ *
+ * @since 0.3.0
+ */
+export * as MarkovChain from "./MarkovChain.ts";
+
+/**
+ * Structural time-series models (level, trend, seasonal) as R's `StructTS`.
+ *
+ * @since 0.3.0
+ */
+export * as Structural from "./Structural.ts";
+
+/**
+ * Differencing, autocorrelations and simulated correlated shocks.
+ *
+ * @since 0.3.0
+ */
+export * as TimeSeries from "./TimeSeries.ts";
+
+/**
+ * Vector autoregressions: estimation, lag selection, forecasts, impulse responses.
+ *
+ * @since 0.3.0
+ */
+export * as Var from "./Var.ts";
