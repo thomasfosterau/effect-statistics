@@ -125,9 +125,15 @@ export const realInverse = (
  */
 export const convolve = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
   const length = a.length + b.length - 1;
-  if (length <= 1)
+  if (length <= 1) {
     return Float64Array.of((a[0] ?? 0) * (b[0] ?? 0)).subarray(0, Math.max(length, 0));
-  const size = 2 ** Math.ceil(Math.log2(length));
+  }
+  // An even 2ᵃ3ᵇ5ᶜ: its real transform is a smooth complex one of half the length.
+  const size = 2 * Kernel.smooth(Math.ceil(length / 2));
+  // Measured costs in ns: about 1.9 per multiply-add, 3.5 · size · log₂ size for the three transforms.
+  if (1.9 * a.length * b.length < 3.5 * size * Math.log2(size) + 5000) {
+    return Kernel.convolveDirect(a, b);
+  }
   const fa = Kernel.realForwardEven(a, size);
   const fb = Kernel.realForwardEven(b, size);
   Kernel.multiply(fa, fb);
