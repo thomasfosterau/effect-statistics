@@ -33,6 +33,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./Autodiff": {
+      "effect-statistics-source": "./src/Autodiff.ts",
+      "types": "./dist/Autodiff.d.ts",
+      "default": "./dist/Autodiff.js"
+    },
     "./Distribution": {
       "effect-statistics-source": "./src/Distribution.ts",
       "types": "./dist/Distribution.d.ts",
