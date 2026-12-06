@@ -117,3 +117,24 @@ describe("Fft against the definition", () => {
       },
     ));
 });
+
+describe("Fft inputs", () => {
+  it("leaves typed-array inputs unchanged", () =>
+    Arr.forEach([8, 16, 30, 509], (n) => {
+      const re = Float64Array.from(signal(n));
+      const im = Float64Array.from(signal(n));
+      const before = [Array.from(re), Array.from(im)];
+      Fft.forward(re, im);
+      Fft.inverse(re, im);
+      assert.deepStrictEqual([Array.from(re), Array.from(im)], before);
+    }));
+
+  it("zero-pads or truncates the imaginary part to the real part's length", () => {
+    const re = signal(12);
+    const im = signal(20);
+    const full = Fft.forward(re, im.slice(0, 12));
+    assertNear(Fft.forward(re, im).re, Array.from(full.re), Math.sqrt(12), "truncated");
+    const padded = Fft.forward(re, [...im.slice(0, 5), ...Arr.makeBy(7, () => 0)]);
+    assertNear(Fft.forward(re, im.slice(0, 5)).im, Array.from(padded.im), Math.sqrt(12), "padded");
+  });
+});
