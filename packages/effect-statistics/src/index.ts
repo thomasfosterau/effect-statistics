@@ -69,8 +69,9 @@ export * as Interpolate from "./Interpolate.ts";
 export * as Linalg from "./Linalg.ts";
 
 /**
- * Markov chain Monte Carlo: adaptive Metropolis, slice sampling, and
- * Pólya-Gamma Gibbs for logistic models with random intercepts.
+ * Markov chain Monte Carlo: adaptive Metropolis, slice sampling, NUTS and
+ * HMC, blocked Gibbs, and Pólya-Gamma Gibbs for logistic models with random
+ * intercepts.
  *
  * @since 0.2.0
  */
