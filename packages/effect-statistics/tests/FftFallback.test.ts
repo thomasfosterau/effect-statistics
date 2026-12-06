@@ -26,6 +26,18 @@ describe("Fft without WebAssembly", () => {
       });
     }));
 
+  it("scales the inverse with the JS passes", () =>
+    Arr.forEach([60, 1000, 1009], (n) => {
+      const x = Arr.makeBy(n, (j) => Math.sin(0.3 * j));
+      const y = Arr.makeBy(n, (j) => Math.cos(0.2 * j));
+      const f = Fft.forward(x, y);
+      const back = Fft.inverse(f.re, f.im);
+      Arr.forEach(x, (v, j) => {
+        assert.isBelow(Math.abs((back.re[j] ?? Number.NaN) - v), 1e-12, `${n}[${j}]`);
+        assert.isBelow(Math.abs((back.im[j] ?? Number.NaN) - (y[j] ?? Number.NaN)), 1e-12);
+      });
+    }));
+
   it("round-trips real signals through the JS packing", () =>
     Arr.forEach([400, 1000, 1024], (n) => {
       const x = Arr.makeBy(n, (j) => Math.cos(0.7 * j) + j / n);

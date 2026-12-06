@@ -58,9 +58,7 @@ export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @since 0.3.0
  */
 export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = Kernel.transformed(re, im, Kernel.inverse);
-  Kernel.scaleSplit(out, 1 / out.re.length);
-  return out;
+  return Kernel.transformed(re, im, Kernel.inverse, 1 / re.length);
 };
 
 /**
