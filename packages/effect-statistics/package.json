@@ -163,6 +163,11 @@
       "types": "./dist/Survey.d.ts",
       "default": "./dist/Survey.js"
     },
+    "./Survival": {
+      "effect-statistics-source": "./src/Survival.ts",
+      "types": "./dist/Survival.d.ts",
+      "default": "./dist/Survival.js"
+    },
     "./Test": {
       "effect-statistics-source": "./src/Test.ts",
       "types": "./dist/Test.d.ts",
