@@ -202,11 +202,12 @@ const problemOf = (
     x: design.data,
     n,
     p: design.cols,
+    // Without trials there is nothing to scale by.
     y:
-      family === "binomial"
-        ? Float64Array.from(y, (v, i) => v / (trials[i] ?? 1))
-        : Float64Array.from(y),
-    weights: Float64Array.from(weights, (w, i) => w * (trials[i] ?? 1)),
+      options.trials === undefined
+        ? Float64Array.from(y)
+        : Float64Array.from(y, (v, i) => v / (trials[i] ?? 1)),
+    weights: options.trials === undefined ? weights : weights.map((w, i) => w * (trials[i] ?? 1)),
     offset: column(n, 0, "offset", options.offset),
     family: Kernel.families[family],
     link: Kernel.links[options.link ?? canonical[family]],
@@ -224,10 +225,16 @@ const nullDeviance = (
   tolerance: number,
   maxIterations: number,
 ): number => {
-  const ones = { ...problem, x: new Float64Array(problem.n).fill(1), p: 1 };
-  const mu = Float64Array.from(problem.offset, problem.link.inverse);
-  const state = intercept ? Kernel.irls(ones, tolerance, maxIterations) : undefined;
-  const means = state?.mu ?? mu;
+  const means = !intercept
+    ? Float64Array.from(problem.offset, problem.link.inverse)
+    : problem.offset.every((o) => o === 0)
+      ? // With no offset the intercept-only fit is the weighted mean, as R's `glm.fit` takes it.
+        new Float64Array(problem.n).fill(Kernel.weightedMean(problem.y, problem.weights))
+      : Kernel.irls(
+          { ...problem, x: new Float64Array(problem.n).fill(1), p: 1 },
+          tolerance,
+          maxIterations,
+        ).mu;
   return Arr.reduce(
     Arr.range(0, problem.n - 1),
     0,
@@ -338,6 +345,7 @@ export const fit = (
   const trials = column(n, 1, "trials", options.trials);
   const ll = Kernel.logLikelihood(family, problem, state.mu, state.deviance, priorWeights, trials);
   const parameters = p + (problem.family.estimatesDispersion ? 1 : 0);
+  const intercept = hasIntercept(design);
   return Result.succeed({
     family,
     link,
@@ -345,10 +353,10 @@ export const fit = (
     standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i * p + i] ?? 0)),
     covariance: rows(covariance, p),
     deviance: state.deviance,
-    nullDeviance: nullDeviance(problem, hasIntercept(design), tolerance, maxIterations),
+    nullDeviance: nullDeviance(problem, intercept, tolerance, maxIterations),
     dispersion,
     residualDf,
-    nullDf: observed - (hasIntercept(design) ? 1 : 0),
+    nullDf: observed - (intercept ? 1 : 0),
     logLikelihood: ll,
     aic: -2 * ll + 2 * parameters,
     iterations: state.iterations,

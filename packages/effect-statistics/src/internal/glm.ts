@@ -164,14 +164,29 @@ export const rankDeficient = (r: Float64Array, n: number, p: number): boolean =>
   return false;
 };
 
+/** `Σ wᵢ yᵢ / Σ wᵢ`. */
+export const weightedMean = (y: Float64Array, weights: Float64Array): number => {
+  let sum = 0;
+  let total = 0;
+  for (let i = 0; i < y.length; i++) {
+    sum += weights[i]! * y[i]!;
+    total += weights[i]!;
+  }
+  return sum / total;
+};
+
 /** One weighted least-squares step: the coefficients for the working response at `η`, `μ`. */
 const step = (problem: Problem, eta: Float64Array, mu: Float64Array) => {
-  const { n, p } = problem;
-  const { sqrtW, sx } = whitened(problem, eta, mu);
+  const { n, p, x } = problem;
+  // `√W·X` and the whitened working response `√W·z` in one pass, with one `dμ/dη` per row.
+  const sx = new Float64Array(n * p);
   const z = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const d = problem.link.derivative(eta[i]!);
-    z[i] = (eta[i]! - problem.offset[i]! + (problem.y[i]! - mu[i]!) / d) * sqrtW[i]!;
+    const w = Math.sqrt((problem.weights[i]! * d * d) / problem.family.variance(mu[i]!));
+    const sqrtW = Number.isFinite(w) ? w : 0;
+    for (let j = 0; j < p; j++) sx[i * p + j] = x[i * p + j]! * sqrtW;
+    z[i] = (eta[i]! - problem.offset[i]! + (problem.y[i]! - mu[i]!) / d) * sqrtW;
   }
   const { r, solution } = Linalg.qrSolve(sx, n, p, z);
   return rankDeficient(r, n, p) ? undefined : solution;
@@ -319,7 +334,7 @@ export const leverages = (
 
 /** `ln P(k successes of n)` at probability `p`, exact at `p` of 0 or 1. */
 const binomialLogMass = (k: number, n: number, p: number): number =>
-  Special.logChoose(n, k) +
+  (n === 1 ? 0 : Special.logChoose(n, k)) +
   (k === 0 ? 0 : k * Math.log(p)) +
   (n - k === 0 ? 0 : (n - k) * Math.log1p(-p));
 
