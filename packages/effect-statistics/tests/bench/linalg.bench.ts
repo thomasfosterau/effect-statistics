@@ -39,6 +39,9 @@ it("Linalg", async ({ bench }) => {
     bench("solve (100)", () => {
       sink += Number(Linalg.solve(a100, rhs)._tag === "Success");
     }),
+    bench("inverse (100)", () => {
+      sink += Number(Linalg.inverse(a100)._tag === "Success");
+    }),
     bench("cholesky (100)", () => {
       sink += Number(Linalg.cholesky(s100)._tag === "Success");
     }),
