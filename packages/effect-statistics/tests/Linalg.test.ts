@@ -4,7 +4,12 @@ import * as Result from "effect/Result";
 import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/linalg.json" with { type: "json" };
 import { assertSuccess } from "./helpers/result.ts";
-import { assertExactCholesky, assertExactLu, assertExactQr } from "./helpers/exact.ts";
+import {
+  assertExactCholesky,
+  assertExactEigen,
+  assertExactLu,
+  assertExactQr,
+} from "./helpers/exact.ts";
 import { seeded } from "./helpers/source.ts";
 
 const EPS = 2.220446049250313e-16;
@@ -101,6 +106,9 @@ describe("Linalg", () => {
   it("factors Cholesky to the same bits as the unblocked algorithm", () => assertExactCholesky());
 
   it("factors QR to the same bits as the JS reflections", () => assertExactQr());
+
+  it("finds symmetric eigenpairs to the same bits as row-by-row rotations", () =>
+    assertExactEigen());
 
   it("decompositions reconstruct their input", () =>
     Arr.forEach([2, 5, 17, 40], (n, i) => {
