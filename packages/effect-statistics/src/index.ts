@@ -109,6 +109,14 @@ export * as Multilevel from "./Multilevel.ts";
 export * as Optimise from "./Optimise.ts";
 
 /**
+ * Resampling: bootstrap intervals (percentile, basic, BCa), the jackknife,
+ * permutation tests and Monte Carlo tests.
+ *
+ * @since 0.3.0
+ */
+export * as Resample from "./Resample.ts";
+
+/**
  * Root finding: bisection, Brent's method and fixed-point iteration.
  *
  * @since 0.2.0

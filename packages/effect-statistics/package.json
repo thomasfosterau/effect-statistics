@@ -98,6 +98,11 @@
       "types": "./dist/Optimise.d.ts",
       "default": "./dist/Optimise.js"
     },
+    "./Resample": {
+      "effect-statistics-source": "./src/Resample.ts",
+      "types": "./dist/Resample.d.ts",
+      "default": "./dist/Resample.js"
+    },
     "./Roots": {
       "effect-statistics-source": "./src/Roots.ts",
       "types": "./dist/Roots.d.ts",
