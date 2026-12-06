@@ -801,28 +801,62 @@ export interface Qr {
 }
 
 /**
- * Householder reflections of an `m × n` matrix, `m ≥ n`, column-major so each
- * reflection reads contiguous memory: `R` on and above `w`'s diagonal, and
- * column `k` of `v` the unit reflector `H_k = I − 2·v·vᵀ`, zero above row `k`.
+ * Householder QR of an `m × n` matrix, `m ≥ n`: `R` (row-major `n × n`) and
+ * the unit reflectors, column `k` of the column-major `v` holding `v_k`
+ * (zero above row `k`), with `H_k = I − 2·v_k·v_kᵀ`. `qtb` is
+ * `Hₙ₋₁·…·H₀·b` for the `b` given, if any, and `q` the thin `Q` (row-major
+ * `m × n`) if asked for.
  */
 interface Householder {
-  readonly m: number;
-  readonly n: number;
-  readonly w: Float64Array;
+  readonly r: Float64Array;
   readonly v: Float64Array;
+  readonly qtb: Option.Option<Float64Array>;
+  readonly q: Option.Option<Float64Array>;
+}
+
+/** What to compute beside `R`. */
+interface HouseholderOptions {
+  readonly b?: ArrayLike<number>;
+  readonly q?: boolean;
 }
 
 /** The Euclidean norm of `x[from, to)`, rescaled only when squaring would overflow or underflow. */
-const norm2 = (x: Float64Array, from: number, to: number): number => {
+const norm2 = (x: Float64Array, from: number, to: number): number => norm2By(x, from, to - from, 1);
+
+/** `norm2` of `count` entries `stride` apart from `from`. */
+const norm2By = (x: Float64Array, from: number, count: number, stride: number): number => {
+  const end = from + count * stride;
   let s = 0;
-  for (let i = from; i < to; i++) s += x[i]! * x[i]!;
+  for (let i = from; i < end; i += stride) s += x[i]! * x[i]!;
   if (s > 1e-280 && s < 1e280) return Math.sqrt(s);
   let scale = 0;
-  for (let i = from; i < to; i++) scale = Math.max(scale, Math.abs(x[i]!));
+  for (let i = from; i < end; i += stride) scale = Math.max(scale, Math.abs(x[i]!));
   if (scale === 0 || !Number.isFinite(scale)) return scale;
   s = 0;
-  for (let i = from; i < to; i++) s += (x[i]! / scale) ** 2;
+  for (let i = from; i < end; i += stride) s += (x[i]! / scale) ** 2;
   return scale * Math.sqrt(s);
+};
+
+/**
+ * Builds the unit reflector for the `count` entries of `x` from `from`,
+ * `stride` apart, into `v[at, at + count)`. False when they're all zero.
+ */
+const reflector = (
+  x: Float64Array,
+  from: number,
+  count: number,
+  stride: number,
+  v: Float64Array,
+  at: number,
+): boolean => {
+  const norm = norm2By(x, from, count, stride);
+  if (norm === 0) return false;
+  const top = x[from]!;
+  v[at] = top - (top > 0 ? -norm : norm);
+  for (let i = 1; i < count; i++) v[at + i] = x[from + i * stride]!;
+  const scale = norm2(v, at, at + count);
+  for (let i = 0; i < count; i++) v[at + i]! /= scale;
+  return true;
 };
 
 /** Applies the reflector in `v[vk + k, vk + m)` to `x[xj + k, xj + m)`. */
@@ -836,7 +870,6 @@ const reflect = (
 ): void => {
   let dot = 0;
   for (let i = k; i < m; i++) dot += v[vk + i]! * x[xj + i]!;
-  if (dot === 0) return;
   const d = 2 * dot;
   for (let i = k; i < m; i++) x[xj + i]! -= d * v[vk + i]!;
 };
@@ -886,42 +919,173 @@ const reflectColumns = (
   for (; j < to; j++) reflect(v, vk, x, j * m, k, m);
 };
 
-const householder = (a: Float64Array, m: number, n: number): Householder => {
-  const w = new Float64Array(m * n);
-  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) w[j * m + i] = a[i * n + j]!;
+/**
+ * Below this many entries, or this many columns, the JS reflections win:
+ * copying into WebAssembly costs more than the narrow SIMD passes save.
+ */
+const QR_SIMD_MIN = 2048;
+const QR_SIMD_MIN_COLUMNS = 8;
+
+/**
+ * Householder QR of `a`, with `b` carried along as an extra column: in
+ * WebAssembly SIMD where it's available and the matrix is big enough, else
+ * in JS. Both give every column the same arithmetic, so the same bits.
+ */
+const householder = (
+  a: Float64Array,
+  m: number,
+  n: number,
+  options: HouseholderOptions = {},
+): Householder =>
+  m * n < QR_SIMD_MIN || n < QR_SIMD_MIN_COLUMNS
+    ? householderJs(a, m, n, options)
+    : Option.match(Simd.workspace(m * (n + 1) + 2 * m * n), {
+        onNone: () => householderJs(a, m, n, options),
+        onSome: (s) => householderSimd(a, m, n, options, s),
+      });
+
+/** Column-major, four columns to a pass over each reflector. */
+const householderJs = (
+  a: Float64Array,
+  m: number,
+  n: number,
+  { b, q }: HouseholderOptions,
+): Householder => {
+  const w = columnMajor(a, m, n, b);
+  const width = w.length / m;
   const v = new Float64Array(m * n);
   for (let k = 0; k < n; k++) {
     const col = k * m;
-    const norm = norm2(w, col + k, col + m);
-    if (norm === 0) continue;
-    const alpha = w[col + k]! > 0 ? -norm : norm;
-    v[col + k] = w[col + k]! - alpha;
-    for (let i = k + 1; i < m; i++) v[col + i] = w[col + i]!;
-    const scale = norm2(v, col + k, col + m);
-    for (let i = k; i < m; i++) v[col + i]! /= scale;
-    reflectColumns(v, col, w, k, n, k, m);
+    if (reflector(w, col + k, m - k, 1, v, col + k)) reflectColumns(v, col, w, k, width, k, m);
   }
-  return { m, n, w, v };
-};
-
-/** `R` from the reflected matrix, row-major `n × n`. */
-const upperOf = ({ m, n, w }: Householder): Float64Array => {
   const r = new Float64Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i <= j; i++) r[i * n + j] = w[j * m + i]!;
-  return r;
+  return {
+    r,
+    v,
+    qtb: Option.map(Option.fromUndefinedOr(b), () => w.slice(n * m, (n + 1) * m)),
+    q: q === true ? Option.some(thinQ(v, m, n)) : Option.none(),
+  };
+};
+
+/** `a` column-major, with `b`, if given, as column `n`. */
+const columnMajor = (
+  a: Float64Array,
+  m: number,
+  n: number,
+  b?: ArrayLike<number>,
+): Float64Array => {
+  const w = new Float64Array(m * (b === undefined ? n : n + 1));
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) w[j * m + i] = a[i * n + j]!;
+  if (b !== undefined) for (let i = 0; i < m; i++) w[n * m + i] = b[i]!;
+  return w;
+};
+
+/**
+ * Q = H₀·H₁·…·Hₙ₋₁ applied to the first n columns of the identity, row-major.
+ * Column `j < k` is still `e_j` when `H_k` is applied, which leaves it alone.
+ */
+const thinQ = (v: Float64Array, m: number, n: number): Float64Array => {
+  const qt = new Float64Array(m * n);
+  for (let j = 0; j < n; j++) qt[j * m + j] = 1;
+  for (let k = n - 1; k >= 0; k--) reflectColumns(v, k * m, qt, k, n, k, m);
+  const q = new Float64Array(m * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < m; i++) q[i * n + j] = qt[j * m + i]!;
+  return q;
+};
+
+/**
+ * Applies `v`'s reflector to columns `k..ld-1` of the row-major block at
+ * `w` (row stride `ld`), rows `k..m-1`, in pairs on the SIMD kernel. An odd
+ * count borrows column `k − 1`, which must not be read again below row `k`;
+ * at `k = 0` the first column goes in JS.
+ */
+const reflectBlock = (
+  s: Simd.SimdWorkspace,
+  v: number,
+  w: number,
+  ld: number,
+  k: number,
+  m: number,
+): void => {
+  const cols = ld - k;
+  const at = w + k * ld + k;
+  if (cols % 2 === 0) s.reflect(v, at, ld, m - k, cols);
+  else if (k > 0) s.reflect(v, at - 1, ld, m - k, cols + 1);
+  else {
+    if (cols > 1) s.reflect(v, at + 1, ld, m, cols - 1);
+    reflectStrided(s.data, v, at, ld, m);
+  }
+};
+
+/** Row-major in WebAssembly memory, the reflections applied by the SIMD kernel. */
+const householderSimd = (
+  a: Float64Array,
+  m: number,
+  n: number,
+  { b, q }: HouseholderOptions,
+  s: Simd.SimdWorkspace,
+): Householder => {
+  const d = s.data;
+  const ld = rowMajor(d, a, m, n, b);
+  const v = m * ld;
+  d.fill(0, v, v + m * n);
+  for (let k = 0; k < n; k++) {
+    const vk = v + k * m + k;
+    if (reflector(d, k * ld + k, m - k, ld, d, vk)) reflectBlock(s, vk, 0, ld, k, m);
+  }
+  const r = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) r.set(d.subarray(i * ld + i, i * ld + n), i * n + i);
+  return {
+    r,
+    v: d.slice(v, v + m * n),
+    qtb: Option.map(Option.fromUndefinedOr(b), () =>
+      Float64Array.from({ length: m }, (_, i) => d[i * ld + n]!),
+    ),
+    q: q === true ? Option.some(simdQ(s, v, m, n)) : Option.none(),
+  };
+};
+
+/** `a` row-major into `d` from 0, with `b`, if given, as column `n`; the row stride. */
+const rowMajor = (
+  d: Float64Array,
+  a: Float64Array,
+  m: number,
+  n: number,
+  b?: ArrayLike<number>,
+): number => {
+  const ld = b === undefined ? n : n + 1;
+  for (let i = 0; i < m; i++) d.set(a.subarray(i * n, (i + 1) * n), i * ld);
+  if (b !== undefined) for (let i = 0; i < m; i++) d[i * ld + n] = b[i]!;
+  return ld;
+};
+
+/**
+ * The thin `Q` from the reflectors at `v`, formed after them in the
+ * workspace. Q's columns `j ≥ k` take `H_k`: the borrowed column `k − 1` is
+ * `e_{k−1}`, zero from row `k` on, which the reflection leaves alone.
+ */
+const simdQ = (s: Simd.SimdWorkspace, v: number, m: number, n: number): Float64Array => {
+  const d = s.data;
+  const qm = v + m * n;
+  d.fill(0, qm, qm + m * n);
+  for (let j = 0; j < n; j++) d[qm + j * n + j] = 1;
+  for (let k = n - 1; k >= 0; k--) reflectBlock(s, v + k * m + k, qm, n, k, m);
+  return d.slice(qm, qm + m * n);
+};
+
+/** `reflect` on the `rows` entries of `d` from `x`, `ld` apart. */
+const reflectStrided = (d: Float64Array, v: number, x: number, ld: number, rows: number): void => {
+  let dot = 0;
+  for (let i = 0; i < rows; i++) dot += d[v + i]! * d[x + i * ld]!;
+  const twice = 2 * dot;
+  for (let i = 0; i < rows; i++) d[x + i * ld]! -= twice * d[v + i]!;
 };
 
 /** Householder QR of `a` (`m × n`, `m ≥ n`). */
 export const qr = (a: Float64Array, m: number, n: number): Qr => {
-  const h = householder(a, m, n);
-  // Q = H₀·H₁·…·Hₙ₋₁ applied to the first n columns of the identity. Column
-  // `j < k` is still `e_j` when `H_k` is applied, which leaves it alone.
-  const qt = new Float64Array(m * n);
-  for (let j = 0; j < n; j++) qt[j * m + j] = 1;
-  for (let k = n - 1; k >= 0; k--) reflectColumns(h.v, k * m, qt, k, n, k, m);
-  const q = new Float64Array(m * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < m; i++) q[i * n + j] = qt[j * m + i]!;
-  return { q, r: upperOf(h) };
+  const h = householder(a, m, n, { q: true });
+  return { q: Option.getOrElse(h.q, () => thinQ(h.v, m, n)), r: h.r };
 };
 
 /** `R` of a QR factorisation and the least-squares solution it gives. */
@@ -932,7 +1096,7 @@ export interface QrSolution {
 
 /** `R` of `a`'s QR (`m × n`, `m ≥ n`), without forming `Q`. */
 export const qrUpper = (a: Float64Array, m: number, n: number): Float64Array =>
-  upperOf(householder(a, m, n));
+  householder(a, m, n).r;
 
 /**
  * `R` of `a`'s QR and `x = R⁻¹·Qᵀ·b`, the least-squares solution of
@@ -944,11 +1108,9 @@ export const qrSolve = (
   n: number,
   b: ArrayLike<number>,
 ): QrSolution => {
-  const h = householder(a, m, n);
-  const qtb = Float64Array.from(b);
-  for (let k = 0; k < n; k++) reflect(h.v, k * m, qtb, 0, k, m);
-  const r = upperOf(h);
-  return { r, solution: upperSolve(r, n, qtb.slice(0, n)) };
+  const { r, qtb } = householder(a, m, n, { b });
+  const y = Option.getOrElse(qtb, () => Float64Array.from(b));
+  return { r, solution: upperSolve(r, n, y.slice(0, n)) };
 };
 
 /** Solves `R·x = y` for upper-triangular `R` (`n × n`), in place. */
