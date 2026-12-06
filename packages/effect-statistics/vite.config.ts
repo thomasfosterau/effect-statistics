@@ -32,6 +32,7 @@ export default defineConfig({
       StateSpace: "src/StateSpace.ts",
       Summary: "src/Summary.ts",
       Survey: "src/Survey.ts",
+      SurveyDesign: "src/SurveyDesign.ts",
       Survival: "src/Survival.ts",
       Test: "src/Test.ts",
       Validation: "src/Validation.ts",
