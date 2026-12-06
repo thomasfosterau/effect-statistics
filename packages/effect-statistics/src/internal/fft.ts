@@ -13,7 +13,25 @@ import * as Wasm from "./fftWasm.ts";
  * An unscaled forward transform of one length from (xr, xi) into (yr, yi),
  * which may be the same arrays. The input is left as it was unless it is the output.
  */
-type Transform = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
+/** An unscaled transform from (xr, xi) into (yr, yi), which may be the same arrays. */
+type Unscaled = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
+
+/** A transform whose result is multiplied by `by`. */
+type Transform = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array,
+  yi: Float64Array,
+  by: number,
+) => void;
+
+/** `t`, then a pass multiplying its result by `by` unless that is 1. */
+const scaling =
+  (t: Unscaled): Transform =>
+  (xr, xi, yr, yi, by) => {
+    t(xr, xi, yr, yi);
+    if (by !== 1) scaleSplit({ im: yi, re: yr }, by);
+  };
 
 /** One Stockham pass from (xr, xi) into (yr, yi). */
 type Pass = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
@@ -124,11 +142,11 @@ const makePlan = (n: number): Transform => {
 
 /** The SIMD transform where it can run, else the JS passes. */
 const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
-  const js = makeJsStockham(n, radices);
+  const js = scaling(makeJsStockham(n, radices));
   return Option.getOrElse(Wasm.plan(n, js), () => js);
 };
 
-const makeJsStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
+const makeJsStockham = (n: number, radices: ReadonlyArray<number>): Unscaled => {
   const twiddles = new Float64Array(
     2 * radices.reduce((sum, p, i) => sum + (p - 1) * stride(n, radices, i + 1), 0),
   );
@@ -224,59 +242,65 @@ const makeBluestein = (n: number, m: number): Transform => {
     bi[k] = bi[m - k] = -wi[k]! / m;
   }
   const inner = makeStockham(m, factor(m));
-  inner(br, bi, br, bi);
+  inner(br, bi, br, bi, 1);
   const ar = new Float64Array(m);
   const ai = new Float64Array(m);
-  return (xr, xi, yr, yi) => {
+  return scaling((xr, xi, yr, yi) => {
     product(xr, xi, wr, wi, ar, ai, n);
     ar.fill(0, n);
     ai.fill(0, n);
-    inner(ar, ai, ar, ai);
+    inner(ar, ai, ar, ai, 1);
     // Multiply by the chirp's transform, then invert by the swap trick.
     product(ar, ai, br, bi, ar, ai, m);
-    inner(ai, ar, ai, ar);
+    inner(ai, ar, ai, ar, 1);
     product(ar, ai, wr, wi, yr, yi, n);
-  };
+  });
 };
 
-/** The forward DFT of any length, unscaled, from (xr, xi) into (yr, yi), which may be the same arrays. */
+/**
+ * The forward DFT of any length, times `by`, from (xr, xi) into (yr, yi),
+ * which may be the same arrays.
+ */
 export const forward = (
   xr: Float64Array,
   xi: Float64Array,
   yr: Float64Array = xr,
   yi: Float64Array = xi,
+  by = 1,
 ): void => {
   const n = xr.length;
   if (n === 1) {
-    yr[0] = xr[0]!;
-    yi[0] = xi[0]!;
-  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi);
+    yr[0] = xr[0]! * by;
+    yi[0] = xi[0]! * by;
+  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi, by);
 };
 
-/** The inverse DFT, unscaled, as `forward`. */
+/** The inverse DFT, times `by`, as `forward`. */
 export const inverse = (
   xr: Float64Array,
   xi: Float64Array,
   yr: Float64Array = xr,
   yi: Float64Array = xi,
-): void => forward(xi, xr, yi, yr);
+  by = 1,
+): void => forward(xi, xr, yi, yr, by);
 
 /** Fresh arrays holding the transform of `re` and `im` (zero-padded or truncated to `re`'s length). */
 export const transformed = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
   direction: typeof forward,
+  by = 1,
 ): Split => {
   const n = re.length;
   const out = split(n);
   if (re instanceof Float64Array && im instanceof Float64Array && im.length === n) {
-    direction(re, im, out.re, out.im);
+    direction(re, im, out.re, out.im, by);
     return out;
   }
   out.re.set(re);
   if (im.length <= n) out.im.set(im);
   else for (let i = 0; i < n; i++) out.im[i] = im[i]!;
-  direction(out.re, out.im);
+  direction(out.re, out.im, out.re, out.im, by);
   return out;
 };
 
@@ -432,7 +456,7 @@ const realInverseJs = (
   return out;
 };
 
-export const scaleSplit = (x: Split, by: number): void => {
+const scaleSplit = (x: Split, by: number): void => {
   const { im, re } = x;
   for (let i = 0; i < re.length; i++) {
     re[i] = re[i]! * by;

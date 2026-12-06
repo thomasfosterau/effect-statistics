@@ -2186,6 +2186,21 @@
       (local.set $o (i32.add (local.get $o) (i32.const 16)))
       (br $next))))
 
+  ;; x (n doubles) times by, in place.
+  (func $scale (export "scale") (param $x i32) (param $n i32) (param $by f64)
+    (local $o i32) (local $end i32) (local $scale v128)
+    (local.set $scale (f64x2.splat (local.get $by)))
+    (local.set $end (i32.shl (i32.and (local.get $n) (i32.const -2)) (i32.const 3)))
+    (block $done (loop $next
+      (br_if $done (i32.ge_u (local.get $o) (local.get $end)))
+      (v128.store (i32.add (local.get $x) (local.get $o)) (f64x2.mul (v128.load (i32.add (local.get $x) (local.get $o))) (local.get $scale)))
+      (local.set $o (i32.add (local.get $o) (i32.const 16)))
+      (br $next)))
+    (if (i32.and (local.get $n) (i32.const 1))
+      (then
+        (f64.store (i32.add (local.get $x) (local.get $end))
+          (f64.mul (f64.load (i32.add (local.get $x) (local.get $end))) (local.get $by))))))
+
   ;; re, im (h each) → out (interleaved, 2h), times by.
   (func $interleave (export "interleave")
     (param $re i32) (param $im i32) (param $out i32) (param $h i32) (param $by f64)

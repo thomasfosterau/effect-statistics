@@ -49,6 +49,7 @@ interface Packing {
     h: number,
   ) => void;
   readonly interleave: (re: number, im: number, out: number, h: number, by: number) => void;
+  readonly scale: (x: number, n: number, by: number) => void;
 }
 
 /** The exports of `fft.wat`, with its passes indexed by radix. */
@@ -63,7 +64,13 @@ interface Module {
 }
 
 /** An unscaled forward transform from (xr, xi) into (yr, yi), which may be the same arrays. */
-type Transform = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
+type Transform = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array,
+  yi: Float64Array,
+  by: number,
+) => void;
 
 /** Two arrays of length n in one allocation. */
 interface Halves {
@@ -91,6 +98,7 @@ const exportsOf = (module: Module): Option.Option<Exports> =>
       passes: Option.all(radices.map((p) => exported<Pass>(module, `pass${p}`))),
       realPost: exported<Packing["realPost"]>(module, "realPost"),
       realPre: exported<Packing["realPre"]>(module, "realPre"),
+      scale: exported<Packing["scale"]>(module, "scale"),
     }),
     ({ passes, ...packing }) => {
       // Indexed by radix.
@@ -224,15 +232,26 @@ export const plan = (n: number, fallback: Transform): Option.Option<Transform> =
         Option.map(factor(n), (ps) => {
           const made = makePlan(exports, n, ps, 0);
           const stride = align(8 * n);
-          return (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => {
-            if (!locate(exports, made)) return fallback(xr, xi, yr, yi);
+          return (
+            xr: Float64Array,
+            xi: Float64Array,
+            yr: Float64Array,
+            yi: Float64Array,
+            by: number,
+          ) => {
+            if (!locate(exports, made)) return fallback(xr, xi, yr, yi, by);
             const data = align(state.top);
-            if (!Load.reserve(exports.memory, data + 4 * stride)) return fallback(xr, xi, yr, yi);
+            if (!Load.reserve(exports.memory, data + 4 * stride))
+              return fallback(xr, xi, yr, yi, by);
             const f64 = new Float64Array(exports.memory.buffer);
             f64.set(xr, data / 8);
             f64.set(xi, (data + stride) / 8);
             const inX = run(made, data, data + stride, data + 2 * stride, data + 3 * stride);
             const out = inX ? data : data + 2 * stride;
+            if (by !== 1) {
+              exports.scale(out, n, by);
+              exports.scale(out + stride, n, by);
+            }
             yr.set(f64.subarray(out / 8, out / 8 + n));
             yi.set(f64.subarray((out + stride) / 8, (out + stride) / 8 + n));
           };
