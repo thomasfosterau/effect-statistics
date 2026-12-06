@@ -1,30 +1,18 @@
 /**
- * FFT kernels. Every transform runs the forward kernel: the unscaled inverse
- * of (re, im) is the forward transform of (im, re). Plans (bit-reversal
- * pairs, twiddles, Bluestein chirps) are cached per length.
+ * FFT kernels: mixed-radix Stockham passes, or Bluestein's chirp-z when n
+ * has a large prime factor. Every transform runs the forward kernel: the
+ * unscaled inverse of (re, im) is the forward transform of (im, re). Plans
+ * are cached per length.
  */
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Passes from "./fftPasses.ts";
 
-interface Pow2Plan {
-  /** Index pairs (i, j), i < j, swapped by the bit-reversal permutation. */
-  readonly swaps: Uint32Array;
-  /** Per radix-4 stage, for each k < q: w¹ᵏ, w²ᵏ, w³ᵏ as (re, im) pairs. */
-  readonly twiddles: Float64Array;
-  readonly odd: boolean;
-}
+/** An in-place, unscaled forward transform of one length. */
+type Transform = (re: Float64Array, im: Float64Array) => void;
 
-interface BluesteinPlan {
-  readonly m: number;
-  /** The chirp e^(−iπk²/n). */
-  readonly wr: Float64Array;
-  readonly wi: Float64Array;
-  /** The transform of the conjugate chirp, scaled by 1/m. */
-  readonly br: Float64Array;
-  readonly bi: Float64Array;
-  readonly ar: Float64Array;
-  readonly ai: Float64Array;
-}
+/** One Stockham pass from (xr, xi) into (yr, yi). */
+type Pass = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
 
 /** Complex values as parallel real and imaginary arrays. */
 export interface Split {
@@ -32,12 +20,10 @@ export interface Split {
   readonly im: Float64Array;
 }
 
-/** Indexed by log₂ n. */
-const pow2Plans: Array<Pow2Plan> = [];
-const bluesteinPlans = MutableHashMap.empty<number, BluesteinPlan>();
-const realTwiddles = MutableHashMap.empty<number, Float64Array>();
-// Arbitrary lengths are unbounded, so their caches are cleared once they grow past this.
-const maxCached = 32;
+const plans = MutableHashMap.empty<number, Transform>();
+const realPlans = MutableHashMap.empty<number, RealPlan>();
+// Lengths are unbounded, so the caches are cleared once they grow past this.
+const maxCached = 64;
 
 const cached = <A>(
   cache: MutableHashMap.MutableHashMap<number, A>,
@@ -51,156 +37,137 @@ const cached = <A>(
     return plan;
   });
 
-const pow2Plan = (n: number): Pow2Plan => {
-  const bits = 31 - Math.clz32(n);
-  return (pow2Plans[bits] ??= makePow2Plan(n, bits));
+/** The unrolled passes, by radix. */
+const unrolled: Array<typeof Passes.radix2> = [];
+unrolled[2] = Passes.radix2;
+unrolled[3] = Passes.radix3;
+unrolled[4] = Passes.radix4;
+unrolled[5] = Passes.radix5;
+unrolled[7] = Passes.radix7;
+unrolled[8] = Passes.radix8;
+unrolled[11] = Passes.radix11;
+unrolled[13] = Passes.radix13;
+
+/**
+ * The radices of n, in pass order. Powers of two go mostly by radix 4: one
+ * radix-8 pass replaces a radix-2 one, and two more help while the data stay
+ * in cache (measured; beyond that, radix 8's strided streams thrash it).
+ */
+const factor = (n: number): Array<number> => {
+  let rest = n;
+  let twos = 0;
+  for (; rest % 2 === 0; rest /= 2) twos++;
+  const radices = powerOfTwo(twos, n <= 4096);
+  for (let p = 3; p * p <= rest; p += 2) {
+    for (; rest % p === 0; rest /= p) radices.push(p);
+  }
+  if (rest > 1) radices.push(rest);
+  return radices;
 };
 
-const makePow2Plan = (n: number, bits: number): Pow2Plan => {
-  const swaps: Array<number> = [];
-  for (let i = 1; i < n; i++) {
-    const j = reverse(i, bits);
-    if (i < j) swaps.push(i, j);
-  }
-  const odd = (bits & 1) === 1;
-  // The stages after the first: q = 2, 8, 32, … when log₂ n is odd, else 4, 16, ….
-  let size = 0;
-  for (let q = odd ? 2 : 4; 4 * q <= n; q *= 4) size += 6 * q;
-  const twiddles = new Float64Array(size);
-  let at = 0;
-  for (let q = odd ? 2 : 4; 4 * q <= n; q *= 4) {
-    const step = (-2 * Math.PI) / (4 * q);
-    for (let k = 0; k < q; k++) {
-      twiddles[at++] = Math.cos(step * k);
-      twiddles[at++] = Math.sin(step * k);
-      twiddles[at++] = Math.cos(step * 2 * k);
-      twiddles[at++] = Math.sin(step * 2 * k);
-      twiddles[at++] = Math.cos(step * 3 * k);
-      twiddles[at++] = Math.sin(step * 3 * k);
-    }
-  }
-  return { swaps: Uint32Array.from(swaps), twiddles, odd };
+/** The radices of 2^twos. */
+const powerOfTwo = (twos: number, inCache: boolean): Array<number> => {
+  const odd = twos % 2 === 1 && twos >= 3 ? 1 : 0;
+  const eights = odd + (inCache && twos - 3 * odd >= 6 ? 2 : 0);
+  const rest = twos - 3 * eights;
+  return [
+    ...Array.from({ length: eights }, () => 8),
+    ...Array.from({ length: rest >> 1 }, () => 4),
+    ...(rest % 2 === 1 ? [2] : []),
+  ];
 };
 
-const reverse = (i: number, bits: number): number => {
-  let r = 0;
-  for (let b = 0; b < bits; b++) {
-    r = (r << 1) | (i & 1);
-    i >>= 1;
+/** Relative cost per point of one pass: unrolled radices scale as log p, the generic one as p. */
+const passCost = (p: number): number => (p in unrolled ? Math.log2(p) : 0.9 * p);
+
+/** The smallest 2ᵃ3ᵇ5ᶜ at least n. */
+const smooth = (n: number): number => {
+  let best = 2 ** Math.ceil(Math.log2(n));
+  for (let f5 = 1; f5 < best; f5 *= 5) {
+    for (let f35 = f5; f35 < best; f35 *= 3) {
+      let size = f35;
+      while (size < n) size *= 2;
+      best = Math.min(best, size);
+    }
   }
-  return r;
+  return best;
 };
 
-/** In-place forward FFT of a power-of-two length: radix-4 decimation in time, after one radix-2 stage when log₂ n is odd. */
-const pow2 = (re: Float64Array, im: Float64Array, n: number): void => {
-  const { odd, swaps, twiddles } = pow2Plan(n);
-  for (let s = 0; s < swaps.length; s += 2) {
-    const i = swaps[s]!;
-    const j = swaps[s + 1]!;
-    const tr = re[i]!;
-    re[i] = re[j]!;
-    re[j] = tr;
-    const ti = im[i]!;
-    im[i] = im[j]!;
-    im[j] = ti;
-  }
-  let q: number;
-  if (odd) {
-    for (let i = 0; i < n; i += 2) {
-      const ar = re[i]!;
-      const ai = im[i]!;
-      const br = re[i + 1]!;
-      const bi = im[i + 1]!;
-      re[i] = ar + br;
-      im[i] = ai + bi;
-      re[i + 1] = ar - br;
-      im[i + 1] = ai - bi;
-    }
-    q = 2;
-  } else {
-    // Sub-blocks in bit-reversed order hold x[4m], x[4m+2], x[4m+1], x[4m+3].
-    for (let i = 0; i < n; i += 4) {
-      const ar = re[i]!;
-      const ai = im[i]!;
-      const br = re[i + 1]!;
-      const bi = im[i + 1]!;
-      const cr = re[i + 2]!;
-      const ci = im[i + 2]!;
-      const dr = re[i + 3]!;
-      const di = im[i + 3]!;
-      const sr = ar + br;
-      const si = ai + bi;
-      const tr = ar - br;
-      const ti = ai - bi;
-      const ur = cr + dr;
-      const ui = ci + di;
-      const vr = cr - dr;
-      const vi = ci - di;
-      re[i] = sr + ur;
-      im[i] = si + ui;
-      re[i + 1] = tr + vi;
-      im[i + 1] = ti - vr;
-      re[i + 2] = sr - ur;
-      im[i + 2] = si - ui;
-      re[i + 3] = tr - vi;
-      im[i + 3] = ti + vr;
-    }
-    q = 4;
-  }
+const makePlan = (n: number): Transform => {
+  const radices = factor(n);
+  const stockham = n * radices.reduce((sum, p) => sum + passCost(p), 0);
+  const m = smooth(2 * n - 1);
+  const bluestein = 2 * m * factor(m).reduce((sum, p) => sum + passCost(p), 0) + 6 * n + 2 * m;
+  return bluestein < stockham ? makeBluestein(n, m) : makeStockham(n, radices);
+};
+
+const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
+  const twiddles = new Float64Array(
+    2 * radices.reduce((sum, p, i) => sum + (p - 1) * stride(n, radices, i + 1), 0),
+  );
+  const passes: Array<Pass> = [];
   let offset = 0;
-  for (; 4 * q <= n; q *= 4) {
-    const length = 4 * q;
-    for (let start = 0; start < n; start += length) {
-      for (let k = 0, t = offset; k < q; k++, t += 6) {
-        const i0 = start + k;
-        const i1 = i0 + q;
-        const i2 = i1 + q;
-        const i3 = i2 + q;
-        const w1r = twiddles[t]!;
-        const w1i = twiddles[t + 1]!;
-        const w2r = twiddles[t + 2]!;
-        const w2i = twiddles[t + 3]!;
-        const w3r = twiddles[t + 4]!;
-        const w3i = twiddles[t + 5]!;
-        const ar = re[i0]!;
-        const ai = im[i0]!;
-        const xr = re[i1]!;
-        const xi = im[i1]!;
-        const br = xr * w2r - xi * w2i;
-        const bi = xr * w2i + xi * w2r;
-        const yr = re[i2]!;
-        const yi = im[i2]!;
-        const cr = yr * w1r - yi * w1i;
-        const ci = yr * w1i + yi * w1r;
-        const zr = re[i3]!;
-        const zi = im[i3]!;
-        const dr = zr * w3r - zi * w3i;
-        const di = zr * w3i + zi * w3r;
-        const sr = ar + br;
-        const si = ai + bi;
-        const tr = ar - br;
-        const ti = ai - bi;
-        const ur = cr + dr;
-        const ui = ci + di;
-        const vr = cr - dr;
-        const vi = ci - di;
-        re[i0] = sr + ur;
-        im[i0] = si + ui;
-        re[i1] = tr + vi;
-        im[i1] = ti - vr;
-        re[i2] = sr - ur;
-        im[i2] = si - ui;
-        re[i3] = tr - vi;
-        im[i3] = ti + vr;
+  let s = 1;
+  for (const p of radices) {
+    // Runs of length s, m apart; this pass's twiddles W^(qr), q < m, 0 < r < p, start at offset.
+    const m = n / (s * p);
+    let at = offset;
+    for (let q = 0; q < m; q++) {
+      for (let r = 1; r < p; r++) {
+        // qr mod pm keeps the angle exact.
+        const angle = (-2 * Math.PI * ((q * r) % (p * m))) / (p * m);
+        twiddles[at++] = Math.cos(angle);
+        twiddles[at++] = Math.sin(angle);
       }
     }
-    offset += 6 * q;
+    passes.push(pass(p, m, s, twiddles, offset));
+    offset = at;
+    s *= p;
   }
+  const yr0 = new Float64Array(n);
+  const yi0 = new Float64Array(n);
+  return (re, im) => {
+    let xr: Float64Array = re;
+    let xi: Float64Array = im;
+    let yr: Float64Array = yr0;
+    let yi: Float64Array = yi0;
+    for (const run of passes) {
+      run(xr, xi, yr, yi);
+      const tr = xr;
+      const ti = xi;
+      xr = yr;
+      xi = yi;
+      yr = tr;
+      yi = ti;
+    }
+    if (xr !== re) {
+      re.set(xr);
+      im.set(xi);
+    }
+  };
 };
 
-const makeBluesteinPlan = (n: number): BluesteinPlan => {
-  let m = 1;
-  while (m < 2 * n - 1) m <<= 1;
+/** The data length m·s left after the first `from` radices. */
+const stride = (n: number, radices: ReadonlyArray<number>, from: number): number =>
+  radices.slice(0, from).reduce((rest, p) => rest / p, n);
+
+const pass = (p: number, m: number, s: number, twiddles: Float64Array, offset: number): Pass => {
+  const unrolledPass = unrolled[p];
+  if (unrolledPass !== undefined) {
+    return (xr, xi, yr, yi) => unrolledPass(xr, xi, yr, yi, m, s, twiddles, offset);
+  }
+  const roots = new Float64Array(2 * p);
+  for (let j = 0; j < p; j++) {
+    roots[2 * j] = Math.cos((2 * Math.PI * j) / p);
+    roots[2 * j + 1] = Math.sin((2 * Math.PI * j) / p);
+  }
+  const scratch = new Float64Array(4 * p);
+  return (xr, xi, yr, yi) =>
+    Passes.radixN(xr, xi, yr, yi, m, s, twiddles, offset, p, roots, scratch);
+};
+
+/** Bluestein's chirp-z: the length-n DFT as a convolution of smooth length m. */
+const makeBluestein = (n: number, m: number): Transform => {
   const wr = new Float64Array(n);
   const wi = new Float64Array(n);
   for (let k = 0; k < n; k++) {
@@ -209,6 +176,7 @@ const makeBluesteinPlan = (n: number): BluesteinPlan => {
     wr[k] = Math.cos(angle);
     wi[k] = Math.sin(angle);
   }
+  // The transform of the conjugate chirp, scaled by 1/m.
   const br = new Float64Array(m);
   const bi = new Float64Array(m);
   br[0] = wr[0]! / m;
@@ -217,58 +185,54 @@ const makeBluesteinPlan = (n: number): BluesteinPlan => {
     br[k] = br[m - k] = wr[k]! / m;
     bi[k] = bi[m - k] = -wi[k]! / m;
   }
-  pow2(br, bi, m);
-  return { m, wr, wi, br, bi, ar: new Float64Array(m), ai: new Float64Array(m) };
-};
-
-/** Bluestein's chirp-z: the length-n DFT as a convolution of power-of-two length. */
-const bluestein = (re: Float64Array, im: Float64Array, n: number): void => {
-  const { ai, ar, bi, br, m, wi, wr } = cached(bluesteinPlans, n, makeBluesteinPlan);
-  for (let k = 0; k < n; k++) {
-    const xr = re[k]!;
-    const xi = im[k]!;
-    ar[k] = xr * wr[k]! - xi * wi[k]!;
-    ai[k] = xr * wi[k]! + xi * wr[k]!;
-  }
-  ar.fill(0, n);
-  ai.fill(0, n);
-  pow2(ar, ai, m);
-  // Multiply by the chirp's transform, then invert by the swap trick.
-  for (let k = 0; k < m; k++) {
-    const xr = ar[k]!;
-    const xi = ai[k]!;
-    ar[k] = xr * br[k]! - xi * bi[k]!;
-    ai[k] = xr * bi[k]! + xi * br[k]!;
-  }
-  pow2(ai, ar, m);
-  for (let k = 0; k < n; k++) {
-    const xr = ar[k]!;
-    const xi = ai[k]!;
-    re[k] = xr * wr[k]! - xi * wi[k]!;
-    im[k] = xr * wi[k]! + xi * wr[k]!;
-  }
+  const inner = makeStockham(m, factor(m));
+  inner(br, bi);
+  const ar = new Float64Array(m);
+  const ai = new Float64Array(m);
+  return (re, im) => {
+    product(re, im, wr, wi, ar, ai, n);
+    ar.fill(0, n);
+    ai.fill(0, n);
+    inner(ar, ai);
+    // Multiply by the chirp's transform, then invert by the swap trick.
+    product(ar, ai, br, bi, ar, ai, m);
+    inner(ai, ar);
+    product(ar, ai, wr, wi, re, im, n);
+  };
 };
 
 /** In-place forward DFT of any length, unscaled. */
 export const forward = (re: Float64Array, im: Float64Array): void => {
   const n = re.length;
   if (n <= 1) return;
-  if ((n & (n - 1)) === 0) pow2(re, im, n);
-  else bluestein(re, im, n);
+  cached(plans, n, makePlan)(re, im);
 };
 
 /** In-place inverse DFT of any length, unscaled. */
 export const inverse = (re: Float64Array, im: Float64Array): void => forward(im, re);
 
-/** e^(−2πik/n) for k ≤ n/2, interleaved (re, im). */
-const makeRealPlan = (n: number): Float64Array => {
+interface RealPlan {
+  /** e^(−2πik/n) for k ≤ n/2, interleaved (re, im). */
+  readonly w: Float64Array;
+  /** Scratch for the half-length transform of `realInverseEven`. */
+  readonly zr: Float64Array;
+  readonly zi: Float64Array;
+}
+
+const makeRealPlan = (n: number): RealPlan => {
   const half = n >> 1;
   const w = new Float64Array(2 * (half + 1));
   for (let k = 0; k <= half; k++) {
     w[2 * k] = Math.cos((2 * Math.PI * k) / n);
     w[2 * k + 1] = -Math.sin((2 * Math.PI * k) / n);
   }
-  return w;
+  return { w, zr: new Float64Array(half), zi: new Float64Array(half) };
+};
+
+/** Two arrays of length n in one allocation, which is what costs. */
+const split = (n: number): Split => {
+  const both = new Float64Array(2 * n);
+  return { re: both.subarray(0, n), im: both.subarray(n) };
 };
 
 /**
@@ -277,8 +241,7 @@ const makeRealPlan = (n: number): Float64Array => {
  */
 export const realForwardEven = (x: ArrayLike<number>, n: number): Split => {
   const half = n >> 1;
-  const zr = new Float64Array(half + 1);
-  const zi = new Float64Array(half + 1);
+  const { im: zi, re: zr } = split(half + 1);
   for (let j = 0; j < half; j++) {
     zr[j] = x[2 * j] ?? 0;
     zi[j] = x[2 * j + 1] ?? 0;
@@ -286,7 +249,7 @@ export const realForwardEven = (x: ArrayLike<number>, n: number): Split => {
   forward(zr.subarray(0, half), zi.subarray(0, half));
   zr[half] = zr[0]!;
   zi[half] = zi[0]!;
-  const w = cached(realTwiddles, n, makeRealPlan);
+  const { w } = cached(realPlans, n, makeRealPlan);
   // Pair k with half − k so both are read before either is written.
   for (let k = 0; 2 * k <= half; k++) {
     const j = half - k;
@@ -325,9 +288,7 @@ export const realInverseEven = (
   n: number,
 ): Float64Array => {
   const half = n >> 1;
-  const zr = new Float64Array(half);
-  const zi = new Float64Array(half);
-  const w = cached(realTwiddles, n, makeRealPlan);
+  const { w, zi, zr } = cached(realPlans, n, makeRealPlan);
   const spectrum = (k: number, part: ArrayLike<number>) => (k < re.length ? (part[k] ?? 0) : 0);
   for (let k = 0; 2 * k <= half; k++) {
     const j = half - k;
@@ -366,10 +327,10 @@ export const realInverseEven = (
 /** Fresh arrays holding `re` and `im`, the latter truncated or zero-padded to `re`'s length. */
 export const copy = (re: ArrayLike<number>, im: ArrayLike<number>): Split => {
   const n = re.length;
-  const out = { re: new Float64Array(n), im: new Float64Array(n) };
+  const out = split(n);
   out.re.set(re);
-  const m = Math.min(n, im.length);
-  for (let i = 0; i < m; i++) out.im[i] = im[i]!;
+  if (im.length <= n) out.im.set(im);
+  else for (let i = 0; i < n; i++) out.im[i] = im[i]!;
   return out;
 };
 
@@ -379,14 +340,24 @@ export const scale = (x: Float64Array, by: number): Float64Array => {
 };
 
 /** a ← a · b, elementwise over a's length. */
-export const multiply = (a: Split, b: Split): void => {
-  const { im: ai, re: ar } = a;
-  const { im: bi, re: br } = b;
-  for (let k = 0; k < ar.length; k++) {
+export const multiply = (a: Split, b: Split): void =>
+  product(a.re, a.im, b.re, b.im, a.re, a.im, a.re.length);
+
+/** (or, oi) ← (ar, ai) · (br, bi) for the first n; the output may be either input. */
+const product = (
+  ar: Float64Array,
+  ai: Float64Array,
+  br: Float64Array,
+  bi: Float64Array,
+  or: Float64Array,
+  oi: Float64Array,
+  n: number,
+): void => {
+  for (let k = 0; k < n; k++) {
     const xr = ar[k]!;
     const xi = ai[k]!;
-    ar[k] = xr * br[k]! - xi * bi[k]!;
-    ai[k] = xr * bi[k]! + xi * br[k]!;
+    or[k] = xr * br[k]! - xi * bi[k]!;
+    oi[k] = xr * bi[k]! + xi * br[k]!;
   }
 };
 

@@ -33,9 +33,13 @@ const assertNear = (
   );
 };
 
-// Every radix-4 path (log₂ n odd and even), Bluestein lengths, and the real
-// transforms' even lengths whose halves are powers of two or not.
-const sizes = [2, 3, 4, 5, 6, 8, 9, 14, 16, 30, 32, 64, 100, 128, 254, 256, 1024] as const;
+// Every unrolled radix (2, 3, 4, 5, 7, 8, 11, 13), the generic one (17), radix-8
+// passes for odd and even powers of two, Bluestein (prime 509, and 1018 for a
+// real transform over it), and real transforms whose half is or isn't smooth.
+const sizes = [
+  2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 16, 17, 22, 26, 30, 32, 49, 64, 77, 100, 121, 128, 169, 254,
+  256, 289, 509, 512, 1018, 1024, 1088,
+] as const;
 
 describe("Fft against the definition", () => {
   it("forward and inverse", () =>
