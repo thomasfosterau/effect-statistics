@@ -44,7 +44,7 @@ export default defineConfig({
         files: [
           "packages/*/tests/bench/compare.ts",
           "packages/*/tests/peers/**",
-          "packages/*/tests/wasm/assemble.ts",
+          "packages/*/tests/wasm/*.ts",
         ],
         rules: {
           "effect/avoid-node-imports": "off",
@@ -53,6 +53,12 @@ export default defineConfig({
           "effect/use-path-service": "off",
           "effect/use-temp-file-scoped": "off",
         },
+      },
+      {
+        // The wasm generator and assembler build text and bytes by index, once,
+        // at development time.
+        files: ["packages/*/tests/wasm/*.ts"],
+        rules: { "effect/imperative-loops": "off" },
       },
       {
         // The sampling kernels: rejection loops and per-element fills that run
