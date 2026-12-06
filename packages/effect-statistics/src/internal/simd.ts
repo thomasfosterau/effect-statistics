@@ -30,7 +30,22 @@ interface Kernels {
   ) => void;
   readonly subtract: Subtract;
   readonly reflect: Reflect;
+  readonly sweep: Sweep;
 }
+
+/**
+ * One QL sweep: rotation `r`, from `rows − 2` down to `0`, mixes rows `r` and
+ * `r + 1` of the `cols`-wide block at `w` (row stride `ld`) by `rc[r]` and
+ * `rs[r]`. Offsets and strides are in elements.
+ */
+export type Sweep = (
+  w: number,
+  ld: number,
+  cols: number,
+  rows: number,
+  rc: number,
+  rs: number,
+) => void;
 
 /**
  * Applies the Householder reflector `I − 2·v·vᵀ` to `cols` columns (an even
@@ -66,6 +81,7 @@ export interface Workspace {
 /** A WebAssembly workspace, which also applies reflectors. */
 export interface SimdWorkspace extends Workspace {
   readonly reflect: Reflect;
+  readonly sweep: Sweep;
 }
 
 /** A compiled `WebAssembly.Module`, opaque here. */
@@ -159,4 +175,5 @@ export const workspace = (doubles: number): Option.Option<SimdWorkspace> =>
     subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) =>
       simd.subtract(8 * a, lda, 8 * b, ldb, 8 * c, ldc, mb, k, nb),
     reflect: (v, w, ld, rows, cols) => simd.reflect(8 * v, 8 * w, ld, rows, cols),
+    sweep: (w, ld, cols, rows, rc, rs) => simd.sweep(8 * w, ld, cols, rows, 8 * rc, 8 * rs),
   }));

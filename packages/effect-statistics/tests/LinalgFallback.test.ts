@@ -1,7 +1,12 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
-import { assertExactCholesky, assertExactLu, assertExactQr } from "./helpers/exact.ts";
+import {
+  assertExactCholesky,
+  assertExactEigen,
+  assertExactLu,
+  assertExactQr,
+} from "./helpers/exact.ts";
 
 describe("Linalg without WebAssembly", () => {
   // As on Cloudflare Workers, where WebAssembly can't compile at runtime. The
@@ -42,4 +47,7 @@ describe("Linalg without WebAssembly", () => {
   it("factors Cholesky to the same bits as the unblocked algorithm", () => assertExactCholesky());
 
   it("factors QR to the same bits as the JS reflections", () => assertExactQr());
+
+  it("finds symmetric eigenpairs to the same bits as row-by-row rotations", () =>
+    assertExactEigen());
 });

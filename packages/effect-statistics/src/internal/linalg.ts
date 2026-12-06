@@ -1243,20 +1243,108 @@ const tridiagonalise = (
 };
 
 /**
+ * Applies one QL sweep's rotations to the rows of `w`: rotation `i` (from
+ * `m − 1` down to `l`) mixes rows `i` and `i + 1` by `rc[i]`, `rs[i]`. Each
+ * column runs the whole chain, carrying row `i + 1` in a register, so every
+ * entry sees the same operations, in the same order, as one row pass per
+ * rotation.
+ */
+const sweepRows = (
+  w: Float64Array,
+  n: number,
+  l: number,
+  m: number,
+  rc: Float64Array,
+  rs: Float64Array,
+): void => {
+  let k = 0;
+  for (; k + 3 < n; k += 4) {
+    let b0 = w[m * n + k]!;
+    let b1 = w[m * n + k + 1]!;
+    let b2 = w[m * n + k + 2]!;
+    let b3 = w[m * n + k + 3]!;
+    for (let i = m - 1; i >= l; i--) {
+      const r = i * n + k;
+      const a0 = w[r]!;
+      const a1 = w[r + 1]!;
+      const a2 = w[r + 2]!;
+      const a3 = w[r + 3]!;
+      const c = rc[i]!;
+      const s = rs[i]!;
+      w[r + n] = s * a0 + c * b0;
+      w[r + n + 1] = s * a1 + c * b1;
+      w[r + n + 2] = s * a2 + c * b2;
+      w[r + n + 3] = s * a3 + c * b3;
+      b0 = c * a0 - s * b0;
+      b1 = c * a1 - s * b1;
+      b2 = c * a2 - s * b2;
+      b3 = c * a3 - s * b3;
+    }
+    w[l * n + k] = b0;
+    w[l * n + k + 1] = b1;
+    w[l * n + k + 2] = b2;
+    w[l * n + k + 3] = b3;
+  }
+  for (; k < n; k++) {
+    let b = w[m * n + k]!;
+    for (let i = m - 1; i >= l; i--) {
+      const a = w[i * n + k]!;
+      const c = rc[i]!;
+      const s = rs[i]!;
+      w[(i + 1) * n + k] = s * a + c * b;
+      b = c * a - s * b;
+    }
+    w[l * n + k] = b;
+  }
+};
+
+/** Each QL sweep's cosines and sines, by row, and how to apply them to the eigenvectors. */
+interface Rotations {
+  readonly rc: Float64Array;
+  readonly rs: Float64Array;
+  readonly apply: (l: number, m: number) => void;
+}
+
+/** Below this order copying into WebAssembly memory costs more than SIMD saves. */
+const EIGEN_SIMD_MIN = 16;
+
+const noRotations = (n: number): Rotations => ({
+  rc: new Float64Array(n),
+  rs: new Float64Array(n),
+  apply: () => {},
+});
+
+const jsRotations = (w: Float64Array, n: number): Rotations => {
+  const rc = new Float64Array(n);
+  const rs = new Float64Array(n);
+  return { rc, rs, apply: (l, m) => sweepRows(w, n, l, m, rc, rs) };
+};
+
+/** Rotations kept in the workspace after `w`, for the SIMD sweep. */
+const simdRotations = (ws: Simd.SimdWorkspace, n: number): Rotations => {
+  const c = n * n;
+  return {
+    rc: ws.data.subarray(c, c + n),
+    rs: ws.data.subarray(c + n, c + 2 * n),
+    apply: (l, m) => ws.sweep(l * n, n, n, m - l + 1, c + l, c + n + l),
+  };
+};
+
+/**
  * The implicit QL algorithm on the tridiagonal `d`, `e` (EISPACK's `tql2`,
- * after JAMA), rotating the rows of `w` (columns of `V`) along. Returns
- * whether every eigenvalue converged.
+ * after JAMA). Each sweep's rotations go to `rotations.apply`, which puts
+ * them to the eigenvectors. Returns whether every eigenvalue converged.
  */
 // fallow-ignore-next-line complexity -- EISPACK's tql2, kept step for step
 const tridiagonalQl = (
-  w: Float64Array,
   n: number,
   d: Float64Array,
   e: Float64Array,
-  vectors: boolean,
+  rotations: Rotations,
 ): boolean => {
   for (let i = 1; i < n; i++) e[i - 1] = e[i]!;
   e[n - 1] = 0;
+  const { rc, rs } = rotations;
   let f = 0;
   let tst1 = 0;
   for (let l = 0; l < n; l++) {
@@ -1296,15 +1384,10 @@ const tridiagonalQl = (
           c = p / r;
           p = c * d[i]! - s * g;
           d[i + 1] = h + s * (c * g + s * d[i]!);
-          if (!vectors) continue;
-          const wi = i * n;
-          const wn = wi + n;
-          for (let k = 0; k < n; k++) {
-            const x = w[wn + k]!;
-            w[wn + k] = s * w[wi + k]! + c * x;
-            w[wi + k] = c * w[wi + k]! - s * x;
-          }
+          rc[i] = c;
+          rs[i] = s;
         }
+        rotations.apply(l, m);
         p = (-s * s2 * c3 * el1 * e[l]!) / dl1;
         e[l] = s * p;
         d[l] = c * p;
@@ -1323,11 +1406,23 @@ const tridiagonalQl = (
  */
 export const symmetricEigen = (a: Float64Array, n: number): Eigen => {
   if (n === 0) return { values: new Float64Array(0), vectors: new Float64Array(0) };
-  const w = symmetricCopy(a, n);
+  const simd = n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(n * n + 2 * n);
+  const w = Option.match(simd, {
+    onNone: () => symmetricCopy(a, n),
+    onSome: (ws) => {
+      const view = ws.data.subarray(0, n * n);
+      view.set(symmetricCopy(a, n));
+      return view;
+    },
+  });
   const d = new Float64Array(n);
   const e = new Float64Array(n);
   tridiagonalise(w, n, d, e, true);
-  if (!tridiagonalQl(w, n, d, e, true)) return jacobiEigen(a, n);
+  const rotations = Option.match(simd, {
+    onNone: () => jsRotations(w, n),
+    onSome: (ws) => simdRotations(ws, n),
+  });
+  if (!tridiagonalQl(n, d, e, rotations)) return jacobiEigen(a, n);
   // Row `j` of `w` is the eigenvector for `d[j]`.
   return sortEigen(d, (j, r) => w[j * n + r]!, n);
 };
@@ -1338,7 +1433,7 @@ export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array =
   const d = new Float64Array(n);
   const e = new Float64Array(n);
   tridiagonalise(w, n, d, e, false);
-  if (n > 0 && !tridiagonalQl(w, n, d, e, false)) return jacobiEigen(a, n).values;
+  if (n > 0 && !tridiagonalQl(n, d, e, noRotations(n))) return jacobiEigen(a, n).values;
   return d.sort();
 };
 

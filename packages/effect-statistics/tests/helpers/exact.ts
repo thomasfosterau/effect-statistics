@@ -74,3 +74,25 @@ export const assertExactQr = (): void => {
     [0.9779548905260804, 91.98749894068787, 0.10705980554372578, -32.68418001792897],
   );
 };
+
+/**
+ * A 37 × 37 symmetric eigendecomposition (large enough for the SIMD sweeps),
+ * against the bits the row-by-row JS rotations give.
+ */
+export const assertExactEigen = (): void => {
+  const n = 37;
+  const h = hashed(n).data;
+  const a = Linalg.make(
+    n,
+    n,
+    Float64Array.from(
+      { length: n * n },
+      (_, k) => (h[k] ?? 0) + (h[(k % n) * n + Math.floor(k / n)] ?? 0),
+    ),
+  );
+  const e = Linalg.eigenSymmetric(a);
+  assert.deepStrictEqual(
+    [sum(e.values), sum(e.vectors.data), sum(e.vectors.data.map(Math.abs))],
+    [1.344573370508268, 2.408625484648364, 181.13281836932094],
+  );
+};
