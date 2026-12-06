@@ -159,6 +159,7 @@
     "access": "public"
   },
   "scripts": {
+    "bench": "vp test bench --experimental.viteModuleRunner=false",
     "build": "vp pack",
     "test": "vp test"
   },
