@@ -251,13 +251,36 @@ const swapRows = (m: Float64Array, n: number, i: number, j: number): void => {
   }
 };
 
-/** Eliminates column `k` below the pivot, storing the multipliers in place. */
+/**
+ * Eliminates column `k` below the pivot, storing the multipliers in place.
+ * Rows go in fours so each pass reads the pivot row once; every entry gets
+ * the same single update as one row at a time.
+ */
 const eliminate = (m: Float64Array, n: number, k: number): void => {
-  const pivot = m[k * n + k]!;
-  for (let i = k + 1; i < n; i++) {
-    const factor = (m[i * n + k]! /= pivot);
-    if (factor === 0) continue;
-    for (let j = k + 1; j < n; j++) m[i * n + j]! -= factor * m[k * n + j]!;
+  const pivotRow = k * n;
+  const pivot = m[pivotRow + k]!;
+  let i = k + 1;
+  for (; i + 3 < n; i += 4) {
+    const r0 = i * n;
+    const r1 = r0 + n;
+    const r2 = r1 + n;
+    const r3 = r2 + n;
+    const f0 = (m[r0 + k]! /= pivot);
+    const f1 = (m[r1 + k]! /= pivot);
+    const f2 = (m[r2 + k]! /= pivot);
+    const f3 = (m[r3 + k]! /= pivot);
+    for (let j = k + 1; j < n; j++) {
+      const p = m[pivotRow + j]!;
+      m[r0 + j]! -= f0 * p;
+      m[r1 + j]! -= f1 * p;
+      m[r2 + j]! -= f2 * p;
+      m[r3 + j]! -= f3 * p;
+    }
+  }
+  for (; i < n; i++) {
+    const r = i * n;
+    const factor = (m[r + k]! /= pivot);
+    for (let j = k + 1; j < n; j++) m[r + j]! -= factor * m[pivotRow + j]!;
   }
 };
 
@@ -283,9 +306,45 @@ export const lu = (a: Float64Array, n: number): Lu => {
   return { n, lu: m, pivots, sign, singular };
 };
 
-/** `out[i, c] -= scale · out[k, c]` for every column `c`. */
-const subtractRow = (out: Float64Array, cols: number, i: number, k: number, scale: number) => {
-  for (let c = 0; c < cols; c++) out[i * cols + c]! -= scale * out[k * cols + c]!;
+/**
+ * `out[i, c] -= Σₖ m[i, k] · out[k, c]` for `k` in `[from, to)`, subtracting
+ * the terms one at a time in order of `k`, four rows of `out` per pass.
+ */
+const subtractRows = (
+  m: Float64Array,
+  n: number,
+  out: Float64Array,
+  cols: number,
+  i: number,
+  from: number,
+  to: number,
+): void => {
+  const target = i * cols;
+  const lrow = i * n;
+  let k = from;
+  for (; k + 3 < to; k += 4) {
+    const l0 = m[lrow + k]!;
+    const l1 = m[lrow + k + 1]!;
+    const l2 = m[lrow + k + 2]!;
+    const l3 = m[lrow + k + 3]!;
+    const o0 = k * cols;
+    const o1 = o0 + cols;
+    const o2 = o1 + cols;
+    const o3 = o2 + cols;
+    for (let c = 0; c < cols; c++) {
+      let x = out[target + c]!;
+      x -= l0 * out[o0 + c]!;
+      x -= l1 * out[o1 + c]!;
+      x -= l2 * out[o2 + c]!;
+      x -= l3 * out[o3 + c]!;
+      out[target + c] = x;
+    }
+  }
+  for (; k < to; k++) {
+    const l = m[lrow + k]!;
+    const o = k * cols;
+    for (let c = 0; c < cols; c++) out[target + c]! -= l * out[o + c]!;
+  }
 };
 
 /** Solves `A·X = B` for `B` of `n × cols`, given `A`'s LU. */
@@ -294,13 +353,12 @@ export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array)
   for (let i = 0; i < n; i++)
     out.set(b.subarray(pivots[i]! * cols, (pivots[i]! + 1) * cols), i * cols);
   // Forward: L·Y = P·B, with L's unit diagonal.
-  for (let i = 0; i < n; i++)
-    for (let k = 0; k < i; k++) subtractRow(out, cols, i, k, m[i * n + k]!);
+  for (let i = 1; i < n; i++) subtractRows(m, n, out, cols, i, 0, i);
   // Back: U·X = Y.
   for (let i = n - 1; i >= 0; i--) {
-    for (let k = i + 1; k < n; k++) subtractRow(out, cols, i, k, m[i * n + k]!);
+    subtractRows(m, n, out, cols, i, i + 1, n);
     const d = m[i * n + i]!;
-    for (let c = 0; c < cols; c++) out[i * cols + c]! /= d;
+    for (let c = 0, r = i * cols; c < cols; c++) out[r + c]! /= d;
   }
   return out;
 };
@@ -312,6 +370,42 @@ export const luDeterminant = (f: Lu): number => {
   return det;
 };
 
+/** Column `j` of the Cholesky factor below the diagonal, once `l[j, j]` is set. */
+const choleskyColumn = (a: Float64Array, l: Float64Array, n: number, j: number): void => {
+  const rj = j * n;
+  const ljj = l[rj + j]!;
+  // Four rows at a time, so the four dot products' additions overlap; each
+  // still subtracts its terms in order of `k`.
+  let i = j + 1;
+  for (; i + 3 < n; i += 4) {
+    const r0 = i * n;
+    const r1 = r0 + n;
+    const r2 = r1 + n;
+    const r3 = r2 + n;
+    let s0 = a[r0 + j]!;
+    let s1 = a[r1 + j]!;
+    let s2 = a[r2 + j]!;
+    let s3 = a[r3 + j]!;
+    for (let k = 0; k < j; k++) {
+      const ljk = l[rj + k]!;
+      s0 -= l[r0 + k]! * ljk;
+      s1 -= l[r1 + k]! * ljk;
+      s2 -= l[r2 + k]! * ljk;
+      s3 -= l[r3 + k]! * ljk;
+    }
+    l[r0 + j] = s0 / ljj;
+    l[r1 + j] = s1 / ljj;
+    l[r2 + j] = s2 / ljj;
+    l[r3 + j] = s3 / ljj;
+  }
+  for (; i < n; i++) {
+    const r = i * n;
+    let s = a[r + j]!;
+    for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+    l[r + j] = s / ljj;
+  }
+};
+
 /**
  * The lower Cholesky factor `L` with `A = L·Lᵀ`, or `None` when `A` is not
  * (numerically) positive definite. Reads only `A`'s lower triangle.
@@ -319,16 +413,12 @@ export const luDeterminant = (f: Lu): number => {
 export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> => {
   const l = new Float64Array(n * n);
   for (let j = 0; j < n; j++) {
-    let d = a[j * n + j]!;
-    for (let k = 0; k < j; k++) d -= l[j * n + k]! * l[j * n + k]!;
+    const rj = j * n;
+    let d = a[rj + j]!;
+    for (let k = 0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
     if (!(d > 0) || !Number.isFinite(d)) return Option.none();
-    const ljj = Math.sqrt(d);
-    l[j * n + j] = ljj;
-    for (let i = j + 1; i < n; i++) {
-      let s = a[i * n + j]!;
-      for (let k = 0; k < j; k++) s -= l[i * n + k]! * l[j * n + k]!;
-      l[i * n + j] = s / ljj;
-    }
+    l[rj + j] = Math.sqrt(d);
+    choleskyColumn(a, l, n, j);
   }
   return Option.some(l);
 };
