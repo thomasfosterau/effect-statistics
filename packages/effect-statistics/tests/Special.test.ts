@@ -54,6 +54,20 @@ describe("Special", () => {
     assertRows("erfcInverse", fixtures.erfcInverse, (r) => Special.erfcInverse(r.x), value, 1e-14);
   });
 
+  it("interleaving shapes gives the same incomplete gamma and beta values", () => {
+    const xs = [0.05, 0.3, 0.7, 0.95];
+    const beta = Arr.map(xs, (x) => Special.betaI(2, 3, x));
+    const gamma = Arr.map(xs, (x) => Special.gammaP(5, 10 * x));
+    // Each call switches shape, so a remembered ln B or ln Γ must never leak between them.
+    Arr.forEach(xs, (x, i) => {
+      assert.closeTo(Special.betaI(3, 2, x), 1 - Special.betaI(2, 3, 1 - x, x), 1e-15);
+      assert.strictEqual(Special.betaI(2, 3, x), beta[i]);
+      assert.isAbove(Special.betaI(2, 4, x), Special.betaI(2, 3, x));
+      assert.isAbove(Special.gammaP(0.5, x), 0);
+      assert.strictEqual(Special.gammaP(5, 10 * x), gamma[i]);
+    });
+  });
+
   it("incomplete gamma and beta functions and their inverses match reference values", () => {
     assertRows(
       "gammaP",
