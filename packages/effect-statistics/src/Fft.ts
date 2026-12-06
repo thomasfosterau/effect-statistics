@@ -104,7 +104,7 @@ export const realInverse = (
   im: ArrayLike<number>,
   n = 2 * (re.length - 1),
 ): Float64Array => {
-  if (n >= 2 && n % 2 === 0) return Kernel.scale(Kernel.realInverseEven(re, im, n), 1 / n);
+  if (n >= 2 && n % 2 === 0) return Kernel.realInverseEven(re, im, n, 1 / n);
   const full = Kernel.hermitian(re, im, n);
   return inverse(full.re, full.im).re;
 };
@@ -137,5 +137,5 @@ export const convolve = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Arr
   const fa = Kernel.realForwardEven(a, size);
   const fb = Kernel.realForwardEven(b, size);
   Kernel.multiply(fa, fb);
-  return Kernel.scale(Kernel.realInverseEven(fa.re, fa.im, size), 1 / size).slice(0, length);
+  return Kernel.realInverseEven(fa.re, fa.im, size, 1 / size, length);
 };
