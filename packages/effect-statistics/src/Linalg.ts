@@ -7,6 +7,10 @@
  * not positive definite) return a `Result`; a shape mismatch is a defect and
  * throws a `DimensionError`.
  *
+ * Products run in WebAssembly SIMD where the runtime can compile it at
+ * runtime, and in plain JS where it can't (Cloudflare Workers): both sum in
+ * the same order, so results are identical everywhere.
+ *
  * @example
  * ```ts
  * import { Result } from "effect"

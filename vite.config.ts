@@ -38,9 +38,14 @@ export default defineConfig({
         },
       },
       {
-        // The benchmark scripts run by plain Node: effect ships no Node
-        // FileSystem, and @effect/platform-node isn't a dependency.
-        files: ["packages/*/tests/bench/compare.ts", "packages/*/tests/peers/**"],
+        // Scripts run by plain Node (benchmarks, peers, the wasm assembler):
+        // effect ships no Node FileSystem, and @effect/platform-node isn't a
+        // dependency.
+        files: [
+          "packages/*/tests/bench/compare.ts",
+          "packages/*/tests/peers/**",
+          "packages/*/tests/wasm/assemble.ts",
+        ],
         rules: {
           "effect/avoid-node-imports": "off",
           "effect/avoid-sync-fs": "off",

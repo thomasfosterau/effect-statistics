@@ -1,0 +1,87 @@
+(module
+  ;; SIMD kernels for Linalg (src/internal/simd.ts). Matrices are row-major
+  ;; f64 in linear memory, addressed in bytes. Each output entry sums its
+  ;; products in order from 0, exactly as the JS kernels in linalg.ts do, so
+  ;; the two give identical results. After editing, run `vp run wasm` in
+  ;; packages/effect-statistics to regenerate kernels.ts.
+  (memory (export "memory") 1)
+
+  ;; out[i, j] = Σₚ a[i, p] · b[p, j] for i < $mb and j < $nbl, both multiples
+  ;; of four: 4 × 4 blocks, each row in two f64x2 accumulators. $k and $n are
+  ;; a's columns and b's (and out's) columns.
+  (func (export "matmul")
+    (param $a i32) (param $b i32) (param $out i32)
+    (param $mb i32) (param $k i32) (param $n i32) (param $nbl i32)
+    (local $kb i32) (local $nb i32) (local $i i32) (local $j i32) (local $p i32)
+    (local $a0 i32) (local $a1 i32) (local $a2 i32) (local $a3 i32)
+    (local $bp i32) (local $o i32)
+    (local $b0 v128) (local $b1 v128) (local $x v128)
+    (local $c00 v128) (local $c01 v128) (local $c10 v128) (local $c11 v128)
+    (local $c20 v128) (local $c21 v128) (local $c30 v128) (local $c31 v128)
+    (local.set $kb (i32.shl (local.get $k) (i32.const 3)))
+    (local.set $nb (i32.shl (local.get $n) (i32.const 3)))
+    (local.set $i (i32.const 0))
+    (block $rows_done
+      (loop $rows
+        (br_if $rows_done (i32.ge_u (local.get $i) (local.get $mb)))
+        (local.set $j (i32.const 0))
+        (block $cols_done
+          (loop $cols
+            (br_if $cols_done (i32.ge_u (local.get $j) (local.get $nbl)))
+            (local.set $c00 (v128.const i64x2 0 0))
+            (local.set $c01 (v128.const i64x2 0 0))
+            (local.set $c10 (v128.const i64x2 0 0))
+            (local.set $c11 (v128.const i64x2 0 0))
+            (local.set $c20 (v128.const i64x2 0 0))
+            (local.set $c21 (v128.const i64x2 0 0))
+            (local.set $c30 (v128.const i64x2 0 0))
+            (local.set $c31 (v128.const i64x2 0 0))
+            (local.set $a0 (i32.add (local.get $a) (i32.mul (local.get $i) (local.get $kb))))
+            (local.set $a1 (i32.add (local.get $a0) (local.get $kb)))
+            (local.set $a2 (i32.add (local.get $a1) (local.get $kb)))
+            (local.set $a3 (i32.add (local.get $a2) (local.get $kb)))
+            (local.set $bp (i32.add (local.get $b) (i32.shl (local.get $j) (i32.const 3))))
+            (local.set $p (local.get $k))
+            (block $inner_done
+              (br_if $inner_done (i32.eqz (local.get $p)))
+              (loop $inner
+                (local.set $b0 (v128.load (local.get $bp)))
+                (local.set $b1 (v128.load offset=16 (local.get $bp)))
+                (local.set $x (f64x2.splat (f64.load (local.get $a0))))
+                (local.set $c00 (f64x2.add (local.get $c00) (f64x2.mul (local.get $x) (local.get $b0))))
+                (local.set $c01 (f64x2.add (local.get $c01) (f64x2.mul (local.get $x) (local.get $b1))))
+                (local.set $a0 (i32.add (local.get $a0) (i32.const 8)))
+                (local.set $x (f64x2.splat (f64.load (local.get $a1))))
+                (local.set $c10 (f64x2.add (local.get $c10) (f64x2.mul (local.get $x) (local.get $b0))))
+                (local.set $c11 (f64x2.add (local.get $c11) (f64x2.mul (local.get $x) (local.get $b1))))
+                (local.set $a1 (i32.add (local.get $a1) (i32.const 8)))
+                (local.set $x (f64x2.splat (f64.load (local.get $a2))))
+                (local.set $c20 (f64x2.add (local.get $c20) (f64x2.mul (local.get $x) (local.get $b0))))
+                (local.set $c21 (f64x2.add (local.get $c21) (f64x2.mul (local.get $x) (local.get $b1))))
+                (local.set $a2 (i32.add (local.get $a2) (i32.const 8)))
+                (local.set $x (f64x2.splat (f64.load (local.get $a3))))
+                (local.set $c30 (f64x2.add (local.get $c30) (f64x2.mul (local.get $x) (local.get $b0))))
+                (local.set $c31 (f64x2.add (local.get $c31) (f64x2.mul (local.get $x) (local.get $b1))))
+                (local.set $a3 (i32.add (local.get $a3) (i32.const 8)))
+                (local.set $bp (i32.add (local.get $bp) (local.get $nb)))
+                (local.set $p (i32.sub (local.get $p) (i32.const 1)))
+                (br_if $inner (local.get $p))))
+            (local.set $o (i32.add (local.get $out)
+              (i32.shl (i32.add (i32.mul (local.get $i) (local.get $n)) (local.get $j)) (i32.const 3))))
+            (v128.store (local.get $o) (local.get $c00))
+            (v128.store offset=16 (local.get $o) (local.get $c01))
+            (local.set $o (i32.add (local.get $o) (local.get $nb)))
+            (v128.store (local.get $o) (local.get $c10))
+            (v128.store offset=16 (local.get $o) (local.get $c11))
+            (local.set $o (i32.add (local.get $o) (local.get $nb)))
+            (v128.store (local.get $o) (local.get $c20))
+            (v128.store offset=16 (local.get $o) (local.get $c21))
+            (local.set $o (i32.add (local.get $o) (local.get $nb)))
+            (v128.store (local.get $o) (local.get $c30))
+            (v128.store offset=16 (local.get $o) (local.get $c31))
+            (local.set $o (i32.add (local.get $o) (local.get $nb)))
+            (local.set $j (i32.add (local.get $j) (i32.const 4)))
+            (br $cols)))
+        (local.set $i (i32.add (local.get $i) (i32.const 4)))
+        (br $rows))))
+)
