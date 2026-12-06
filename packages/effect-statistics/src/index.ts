@@ -202,3 +202,11 @@ export * as Variational from "./Variational.ts";
  * @since 0.3.0
  */
 export * as Validation from "./Validation.ts";
+
+/**
+ * Fitting distributions to data: maximum likelihood and the method of
+ * moments, returning the fitted distribution and its log-likelihood.
+ *
+ * @since 0.3.0
+ */
+export * as Fit from "./Fit.ts";

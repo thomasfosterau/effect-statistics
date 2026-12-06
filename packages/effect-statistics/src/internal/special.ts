@@ -638,3 +638,110 @@ export const brent = (
   }
   return { root: b, iterations: maxIterations, converged: false };
 };
+
+/**
+ * `ln Φ(z)`, accurate far into the lower tail where `Φ` underflows: the
+ * asymptotic series of Mills' ratio below −20.
+ */
+export const logNormalCdf = (z: number): number => {
+  if (z >= -20) return Math.log(normalCdf(z));
+  const r = 1 / (z * z);
+  let term = 1;
+  let sum = 1;
+  for (let k = 1; k < 12; k++) {
+    term *= -(2 * k - 1) * r;
+    sum += term;
+  }
+  return -0.5 * z * z - LN_SQRT_2PI - Math.log(-z) + Math.log(sum);
+};
+
+/** `e⁻ˣ·I_ν(x)` for `ν` = 0 or 1 and `x ≥ 0`: the power series below 30, Hankel's expansion above. */
+const besselIScaled = (nu: 0 | 1, x: number): number => {
+  if (x < 30) {
+    const q = (x * x) / 4;
+    let term = nu === 0 ? 1 : x / 2;
+    let sum = term;
+    for (let k = 1; k < 500; k++) {
+      term *= q / (k * (k + nu));
+      sum += term;
+      if (term < sum * EPS) break;
+    }
+    return sum * Math.exp(-x);
+  }
+  const mu = 4 * nu * nu;
+  let term = 1;
+  let sum = 1;
+  for (let k = 1; k < 200; k++) {
+    const next = (term * -(mu - (2 * k - 1) ** 2)) / (8 * k * x);
+    if (Math.abs(next) >= Math.abs(term)) break;
+    term = next;
+    sum += term;
+    if (Math.abs(term) < sum * EPS) break;
+  }
+  return sum / Math.sqrt(2 * Math.PI * x);
+};
+
+/** `e^{−|x|}·I₀(x)`, the scaled modified Bessel function of order zero. */
+export const besselI0e = (x: number): number =>
+  Number.isNaN(x)
+    ? Number.NaN
+    : x === Infinity || x === -Infinity
+      ? 0
+      : besselIScaled(0, Math.abs(x));
+
+/** `e^{−|x|}·I₁(x)`, the scaled modified Bessel function of order one. */
+export const besselI1e = (x: number): number =>
+  Number.isNaN(x)
+    ? Number.NaN
+    : x === Infinity || x === -Infinity
+      ? 0
+      : Math.sign(x) * besselIScaled(1, Math.abs(x));
+
+/** `T(h, a)` for `0 ≤ a ≤ 1` by tanh–sinh quadrature, the peak `e^{−h²/2}` factored out. */
+const owensTUnit = (h: number, a: number): number => {
+  const h2 = (h * h) / 2;
+  let sum = 0;
+  const step = 1 / 32;
+  for (let i = -160; i <= 160; i++) {
+    const t = i * step;
+    const s = (Math.PI / 2) * Math.sinh(t);
+    const e = Math.exp(-2 * Math.abs(s));
+    const small = e / (1 + e);
+    if (small === 0) continue;
+    const u = s < 0 ? small : 1 - small;
+    const cosh = Math.cosh(s);
+    const weight = (step * (Math.PI / 4) * Math.cosh(t)) / (cosh * cosh);
+    const x2 = a * a * u * u;
+    sum += (weight * Math.exp(-h2 * x2)) / (1 + x2);
+  }
+  return ((a * Math.exp(-h2)) / (2 * Math.PI)) * sum;
+};
+
+/**
+ * Owen's T function `T(h, a) = (1/2π) ∫₀ᵃ e^{−h²(1+x²)/2} / (1 + x²) dx`, the
+ * bivariate normal and skew-normal CDF kernel. For `|a| > 1` it uses
+ * `T(h, a) = ½Φ(h) + ½Φ(ah) − Φ(h)Φ(ah) − T(ah, 1/a)` (for `h ≥ 0`).
+ */
+export const owensT = (hIn: number, aIn: number): number => {
+  if (Number.isNaN(hIn) || Number.isNaN(aIn)) return Number.NaN;
+  const h = Math.abs(hIn);
+  const a = Math.abs(aIn);
+  const sign = Math.sign(aIn);
+  if (a === 0) return 0;
+  if (a === Infinity) return sign * (h === 0 ? 0.25 : 0.5 * normalCdf(-h));
+  if (a <= 1) return sign * owensTUnit(h, a);
+  const ah = a * h;
+  // Upper tails, so the two Φ products don't cancel to rounding error.
+  const qh = normalCdf(-h);
+  const qah = normalCdf(-ah);
+  const value =
+    h === 0 ? 0.25 - owensTUnit(0, 1 / a) : 0.5 * (qh + qah) - qh * qah - owensTUnit(ah, 1 / a);
+  return sign * value;
+};
+
+/** The multivariate log-gamma `ln Γ_p(a) = p(p − 1)/4 · ln π + Σⱼ ln Γ(a + (1 − j)/2)`. */
+export const logMultivariateGamma = (p: number, a: number): number => {
+  let sum = (p * (p - 1) * Math.log(Math.PI)) / 4;
+  for (let j = 1; j <= p; j++) sum += logGamma(a + (1 - j) / 2);
+  return sum;
+};

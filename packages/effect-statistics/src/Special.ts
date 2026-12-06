@@ -377,3 +377,84 @@ export const expit: (x: number) => number = Internal.expit;
  * @since 0.2.0
  */
 export const logit: (p: number) => number = Internal.logit;
+
+/**
+ * `ln Φ(z)`, the log of the standard normal CDF, accurate far into the lower
+ * tail where `Φ` itself underflows.
+ *
+ * @example
+ * ```ts
+ * import * as Special from "@thomasfosterau/effect-statistics/Special"
+ *
+ * Special.logNormalCdf(-40) // −804.608…
+ * ```
+ *
+ * @category normal
+ * @since 0.3.0
+ */
+export const logNormalCdf: (z: number) => number = Internal.logNormalCdf;
+
+/**
+ * Owen's T function `T(h, a) = (1/2π) ∫₀ᵃ e^{−h²(1+x²)/2} / (1 + x²) dx`:
+ * the kernel of the bivariate normal and skew-normal CDFs. By tanh–sinh
+ * quadrature, to full relative accuracy.
+ *
+ * @example
+ * ```ts
+ * import * as Special from "@thomasfosterau/effect-statistics/Special"
+ *
+ * Special.owensT(0.5, 0.3) // 0.0407867…
+ * ```
+ *
+ * @category normal
+ * @since 0.3.0
+ */
+export const owensT: (h: number, a: number) => number = Internal.owensT;
+
+/**
+ * The exponentially scaled modified Bessel function of the first kind of
+ * order zero, `e^{−|x|} I₀(x)`, which does not overflow.
+ *
+ * @example
+ * ```ts
+ * import * as Special from "@thomasfosterau/effect-statistics/Special"
+ *
+ * Special.besselI0e(1) // 0.465759…
+ * ```
+ *
+ * @category bessel
+ * @since 0.3.0
+ */
+export const besselI0e: (x: number) => number = Internal.besselI0e;
+
+/**
+ * The exponentially scaled modified Bessel function of the first kind of
+ * order one, `e^{−|x|} I₁(x)`.
+ *
+ * @example
+ * ```ts
+ * import * as Special from "@thomasfosterau/effect-statistics/Special"
+ *
+ * Special.besselI1e(1) // 0.207910…
+ * ```
+ *
+ * @category bessel
+ * @since 0.3.0
+ */
+export const besselI1e: (x: number) => number = Internal.besselI1e;
+
+/**
+ * The multivariate log-gamma function `ln Γ_p(a)`, the normaliser of the
+ * Wishart family.
+ *
+ * @example
+ * ```ts
+ * import * as Special from "@thomasfosterau/effect-statistics/Special"
+ *
+ * Special.logMultivariateGamma(1, 3) // ln Γ(3) = ln 2
+ * ```
+ *
+ * @category gamma
+ * @since 0.3.0
+ */
+export const logMultivariateGamma: (p: number, a: number) => number = Internal.logMultivariateGamma;
