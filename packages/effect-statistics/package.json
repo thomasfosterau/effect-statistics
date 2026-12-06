@@ -33,6 +33,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./Arima": {
+      "effect-statistics-source": "./src/Arima.ts",
+      "types": "./dist/Arima.d.ts",
+      "default": "./dist/Arima.js"
+    },
     "./Autodiff": {
       "effect-statistics-source": "./src/Autodiff.ts",
       "types": "./dist/Autodiff.d.ts",
@@ -52,6 +57,11 @@
       "effect-statistics-source": "./src/Draws.ts",
       "types": "./dist/Draws.d.ts",
       "default": "./dist/Draws.js"
+    },
+    "./Ets": {
+      "effect-statistics-source": "./src/Ets.ts",
+      "types": "./dist/Ets.d.ts",
+      "default": "./dist/Ets.js"
     },
     "./Fft": {
       "effect-statistics-source": "./src/Fft.ts",
@@ -92,6 +102,11 @@
       "effect-statistics-source": "./src/Linalg.ts",
       "types": "./dist/Linalg.d.ts",
       "default": "./dist/Linalg.js"
+    },
+    "./MarkovChain": {
+      "effect-statistics-source": "./src/MarkovChain.ts",
+      "types": "./dist/MarkovChain.d.ts",
+      "default": "./dist/MarkovChain.js"
     },
     "./Mcmc": {
       "effect-statistics-source": "./src/Mcmc.ts",
@@ -173,6 +188,11 @@
       "types": "./dist/StateSpace.d.ts",
       "default": "./dist/StateSpace.js"
     },
+    "./Structural": {
+      "effect-statistics-source": "./src/Structural.ts",
+      "types": "./dist/Structural.d.ts",
+      "default": "./dist/Structural.js"
+    },
     "./Summary": {
       "effect-statistics-source": "./src/Summary.ts",
       "types": "./dist/Summary.d.ts",
@@ -198,10 +218,20 @@
       "types": "./dist/Test.d.ts",
       "default": "./dist/Test.js"
     },
+    "./TimeSeries": {
+      "effect-statistics-source": "./src/TimeSeries.ts",
+      "types": "./dist/TimeSeries.d.ts",
+      "default": "./dist/TimeSeries.js"
+    },
     "./Validation": {
       "effect-statistics-source": "./src/Validation.ts",
       "types": "./dist/Validation.d.ts",
       "default": "./dist/Validation.js"
+    },
+    "./Var": {
+      "effect-statistics-source": "./src/Var.ts",
+      "types": "./dist/Var.d.ts",
+      "default": "./dist/Var.js"
     },
     "./Variational": {
       "effect-statistics-source": "./src/Variational.ts",
