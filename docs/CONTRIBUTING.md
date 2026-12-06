@@ -26,6 +26,8 @@ Read the [README](../README.md) first. Agents should also read [AGENTS.md](../AG
 
 Benchmarks are Vitest benchmark files, `tests/bench/*.bench.ts`, run natively rather than through Vite's module runner so its export getters aren't timed. Give each benchmark its own loop rather than a shared helper, so its call sites stay monomorphic, and consume each result. The [Benchmarks workflow](../.github/workflows/bench.yml) runs the PR's benchmark files on the PR and on `trunk` in alternating rounds on one runner, and posts one comment comparing them; a change is flagged only beyond 15% (editing one module can shift an unchanged function's compiled code by around 10%) and the spread between rounds (the middle round against the fastest).
 
+[`tests/peers`](../packages/effect-statistics/tests/peers/README.md) times the same cases in effect-statistics, NumPy / SciPy / statsmodels, R and Julia, weekly and on demand ([workflow](../.github/workflows/bench-peers.yml)).
+
 The pre-commit hook ([.vite-hooks/pre-commit](../.vite-hooks/pre-commit)) runs `vp staged` and then `vp run fallow:audit`, which fails only on findings the change introduces against `origin/trunk`. Fallow's findings are guidance; trace "unused" code before deleting it (`vp exec fallow dead-code --trace <file>:<export>`).
 
 ### Dependencies

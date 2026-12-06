@@ -4,6 +4,7 @@ import * as Linalg from "../../src/Linalg.ts";
 import * as Mcmc from "../../src/Mcmc.ts";
 import * as Optimise from "../../src/Optimise.ts";
 import { seeded } from "../helpers/source.ts";
+import { rosenbrock } from "./objectives.ts";
 
 const source = seeded(3);
 const rows = 2000;
@@ -19,20 +20,6 @@ const beta = [0.3, -1, 0.5, 2, -0.25];
 const eta = Linalg.multiplyVector(design, beta);
 const binary = eta.map((e) => (source.nextDouble() < 1 / (1 + Math.exp(-e)) ? 1 : 0));
 const counts = eta.map((e) => Math.round(Math.exp(0.5 * e) * (0.5 + source.nextDouble())));
-
-// The 10-dimensional Rosenbrock function, with its gradient.
-const rosenbrock: Optimise.Objective = (x, g) => {
-  g.fill(0);
-  let value = 0;
-  for (let i = 0; i < x.length - 1; i++) {
-    const a = x[i] ?? 0;
-    const b = x[i + 1] ?? 0;
-    value += 100 * (b - a * a) ** 2 + (1 - a) ** 2;
-    g[i] = (g[i] ?? 0) - 400 * a * (b - a * a) - 2 * (1 - a);
-    g[i + 1] = (g[i + 1] ?? 0) + 200 * (b - a * a);
-  }
-  return value;
-};
 
 // A 5-dimensional normal with unequal scales, for the samplers.
 const scales = [1, 2, 0.5, 4, 0.25];
