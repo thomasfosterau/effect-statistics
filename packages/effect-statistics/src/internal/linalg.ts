@@ -681,8 +681,7 @@ const choleskyPrepare = (
 ): void => {
   for (let p = 0; p < j0; p++)
     for (let c = 0; c < 4; c++) l[panel + 4 * p + c] = l[(j0 + c) * n + p]!;
-  for (let i = j0 + 4; i < n; i++)
-    for (let c = 0; c < 4; c++) l[i * n + j0 + c] = a[i * n + j0 + c]!;
+  for (let i = j0; i < n; i++) for (let c = 0; c < 4; c++) l[i * n + j0 + c] = a[i * n + j0 + c]!;
 };
 
 const choleskySimd = (
@@ -695,22 +694,47 @@ const choleskySimd = (
   const panel = n * n;
   for (let j0 = 0; j0 < n; j0 += 4) {
     const width = Math.min(4, n - j0);
-    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
-    const below = j0 + width;
     if (width < 4) {
-      for (let i = below; i < n; i++) choleskyRow(a, l, n, j0, width, i);
+      if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
       continue;
     }
-    // Rows below the block, columns j0..j0+3: start from `a`, subtract the
-    // terms for k < j0 as one block update against the block's rows of L
+    // Rows from the block down, columns j0..j0+3: start from `a`, subtract
+    // the terms for k < j0 as one block update against the block's rows of L
     // (packed transposed, so `L·Lᵀ` reads as a plain product), then finish
-    // the terms inside the block in order.
+    // the terms inside the block in order, the diagonal block first.
     choleskyPrepare(a, l, n, j0, panel);
-    update(w, below * n, n, panel, 4, below * n + j0, n, n - below, j0, 4);
+    update(w, j0 * n, n, panel, 4, j0 * n + j0, n, n - j0, j0, 4);
+    if (!choleskyDiagonalFinish(l, n, j0)) return Option.none();
+    const below = j0 + width;
     for (let r = below * n; r < n * n; r += n)
       choleskyFinish(l, n, j0, r, l[r + j0]!, l[r + j0 + 1]!, l[r + j0 + 2]!, l[r + j0 + 3]!);
   }
   return Option.some(l.slice(0, n * n));
+};
+
+/**
+ * The 4 × 4 diagonal block at `j0` from its partial sums over `k < j0` in
+ * `l`: the terms inside the block in order, as `choleskyDiagonalBlock` would
+ * subtract them, then the block's upper triangle cleared. False if a pivot
+ * isn't positive.
+ */
+const choleskyDiagonalFinish = (l: Float64Array, n: number, j0: number): boolean => {
+  for (let j = j0; j < j0 + 4; j++) {
+    const rj = j * n;
+    let d = l[rj + j]!;
+    for (let k = j0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
+    if (!(d > 0) || !Number.isFinite(d)) return false;
+    const ljj = Math.sqrt(d);
+    l[rj + j] = ljj;
+    for (let i = j + 1; i < j0 + 4; i++) {
+      const r = i * n;
+      let s = l[r + j]!;
+      for (let k = j0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+      l[r + j] = s / ljj;
+      l[rj + i] = 0;
+    }
+  }
+  return true;
 };
 
 /** The `width × width` diagonal block at `j0`, entry by entry; false if a pivot isn't positive. */
