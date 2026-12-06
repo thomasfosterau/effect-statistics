@@ -28,6 +28,30 @@ interface Kernels {
     n: number,
     nbl: number,
   ) => void;
+  readonly subtract: Subtract;
+}
+
+/**
+ * `c[i, j] -= Σₚ a[i, p] · b[p, j]` for `i < mb`, `j < nb` (multiples of
+ * four), `p < k`, subtracting in order of `p`. `a`, `b` and `c` are offsets
+ * into the workspace and `lda`, `ldb`, `ldc` their row strides, in elements.
+ */
+export type Subtract = (
+  a: number,
+  lda: number,
+  b: number,
+  ldb: number,
+  c: number,
+  ldc: number,
+  mb: number,
+  k: number,
+  nb: number,
+) => void;
+
+/** Scratch memory for an in-place factorisation, and the block update over it. */
+export interface Workspace {
+  readonly data: Float64Array;
+  readonly subtract: Subtract;
 }
 
 /** A compiled `WebAssembly.Module`, opaque here. */
@@ -113,3 +137,11 @@ export const matmulBlocks = (
   out.set(f64.subarray(sizeA + sizeB, sizeA + sizeB + sizeOut));
   return true;
 };
+
+/** `doubles` of WebAssembly memory and its SIMD block update, or `None`. */
+export const workspace = (doubles: number): Option.Option<Workspace> =>
+  Option.map(reserve(doubles), ([simd, data]) => ({
+    data,
+    subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) =>
+      simd.subtract(8 * a, lda, 8 * b, ldb, 8 * c, ldc, mb, k, nb),
+  }));

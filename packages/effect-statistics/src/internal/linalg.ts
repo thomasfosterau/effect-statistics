@@ -252,11 +252,11 @@ const swapRows = (m: Float64Array, n: number, i: number, j: number): void => {
 };
 
 /**
- * Eliminates column `k` below the pivot, storing the multipliers in place.
- * Rows go in fours so each pass reads the pivot row once; every entry gets
+ * Eliminates column `k` below the pivot in columns before `end`, storing the
+ * multipliers in place. Rows go in fours so each pass reads the pivot row once; every entry gets
  * the same single update as one row at a time.
  */
-const eliminate = (m: Float64Array, n: number, k: number): void => {
+const eliminate = (m: Float64Array, n: number, k: number, end: number): void => {
   const pivotRow = k * n;
   const pivot = m[pivotRow + k]!;
   let i = k + 1;
@@ -269,7 +269,7 @@ const eliminate = (m: Float64Array, n: number, k: number): void => {
     const f1 = (m[r1 + k]! /= pivot);
     const f2 = (m[r2 + k]! /= pivot);
     const f3 = (m[r3 + k]! /= pivot);
-    for (let j = k + 1; j < n; j++) {
+    for (let j = k + 1; j < end; j++) {
       const p = m[pivotRow + j]!;
       m[r0 + j]! -= f0 * p;
       m[r1 + j]! -= f1 * p;
@@ -280,30 +280,181 @@ const eliminate = (m: Float64Array, n: number, k: number): void => {
   for (; i < n; i++) {
     const r = i * n;
     const factor = (m[r + k]! /= pivot);
-    for (let j = k + 1; j < n; j++) m[r + j]! -= factor * m[pivotRow + j]!;
+    for (let j = k + 1; j < end; j++) m[r + j]! -= factor * m[pivotRow + j]!;
   }
 };
 
-/** Doolittle LU with partial pivoting, in place on a copy of `a`. */
+/** Columns per panel of the blocked LU. */
+const LU_BLOCK = 4;
+
+/**
+ * Doolittle LU with partial pivoting, blocked right-looking as LAPACK's
+ * `dgetrf`: each panel of columns is eliminated on its own, then the rows of
+ * `U` right of it, then the trailing matrix in one block update. Every entry
+ * still gets the unblocked algorithm's updates, one at a time in the same
+ * order. Stops at the first negligible pivot: a singular factor's `lu` and
+ * `pivots` mean nothing.
+ */
 export const lu = (a: Float64Array, n: number): Lu => {
-  const m = Float64Array.from(a);
+  const w = workspace(n * n);
+  const m = w.data;
+  m.set(a);
   const pivots = Int32Array.from({ length: n }, (_, i) => i);
   const tolerance = n * EPS * maxAbs(a);
   let sign = 1;
-  let singular = false;
-  for (let k = 0; k < n; k++) {
-    const p = pivotRow(m, n, k);
-    if (p !== k) {
-      swapRows(m, n, k, p);
-      const t = pivots[k]!;
-      pivots[k] = pivots[p]!;
-      pivots[p] = t;
-      sign = -sign;
+  for (let k0 = 0; k0 < n; k0 += LU_BLOCK) {
+    const end = Math.min(k0 + LU_BLOCK, n);
+    for (let k = k0; k < end; k++) {
+      const p = pivotRow(m, n, k);
+      if (p !== k) {
+        swapRows(m, n, k, p);
+        const t = pivots[k]!;
+        pivots[k] = pivots[p]!;
+        pivots[p] = t;
+        sign = -sign;
+      }
+      if (!(Math.abs(m[k * n + k]!) > tolerance))
+        return { n, lu: m.slice(0, n * n), pivots, sign, singular: true };
+      eliminate(m, n, k, end);
     }
-    if (Math.abs(m[k * n + k]!) > tolerance) eliminate(m, n, k);
-    else singular = true;
+    if (end < n) {
+      for (let k = k0; k < end; k++) eliminateRight(m, n, k, end);
+      update(w, end * n + k0, n, k0 * n + end, n, end * n + end, n, n - end, end - k0, n - end);
+    }
   }
-  return { n, lu: m, pivots, sign, singular };
+  return { n, lu: m.slice(0, n * n), pivots, sign, singular: false };
+};
+
+/** The panel's rows of `U` right of it: eliminates column `k` from rows `k+1..end-1`, columns `end..n-1`. */
+const eliminateRight = (m: Float64Array, n: number, k: number, end: number): void => {
+  const rk = k * n;
+  for (let i = k + 1; i < end; i++) {
+    const r = i * n;
+    const f = m[r + k]!;
+    for (let j = end; j < n; j++) m[r + j]! -= f * m[rk + j]!;
+  }
+};
+
+/** A WebAssembly workspace where it's available, else a plain one with the JS block update. */
+const workspace = (doubles: number): Simd.Workspace =>
+  Option.getOrElse(Simd.workspace(doubles), () => {
+    const data = new Float64Array(doubles);
+    return {
+      data,
+      subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) => {
+        for (let i = 0; i < mb; i += 4)
+          for (let j = 0; j < nb; j += 4)
+            subtractBlock(data, a + i * lda, lda, b + j, ldb, c + i * ldc + j, ldc, k);
+      },
+    };
+  });
+
+/**
+ * `c -= a · b` over an `m × n` block with inner dimension `k`, every entry's
+ * terms subtracted in order: the workspace's kernel for the multiple-of-four
+ * part, scalar loops for the edges.
+ */
+const update = (
+  w: Simd.Workspace,
+  a: number,
+  lda: number,
+  b: number,
+  ldb: number,
+  c: number,
+  ldc: number,
+  m: number,
+  k: number,
+  n: number,
+): void => {
+  const m4 = m - (m % 4);
+  const n4 = n - (n % 4);
+  if (m4 > 0 && n4 > 0) w.subtract(a, lda, b, ldb, c, ldc, m4, k, n4);
+  const d = w.data;
+  for (let i = 0; i < m; i++) {
+    for (let j = i < m4 ? n4 : 0; j < n; j++) {
+      let x = d[c + i * ldc + j]!;
+      for (let p = 0; p < k; p++) x -= d[a + i * lda + p]! * d[b + p * ldb + j]!;
+      d[c + i * ldc + j] = x;
+    }
+  }
+};
+
+/** One 4 × 4 block of the JS block update, in sixteen accumulators. */
+// fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
+const subtractBlock = (
+  d: Float64Array,
+  a: number,
+  lda: number,
+  b: number,
+  ldb: number,
+  c: number,
+  ldc: number,
+  k: number,
+): void => {
+  const a1 = a + lda;
+  const a2 = a1 + lda;
+  const a3 = a2 + lda;
+  const c1 = c + ldc;
+  const c2 = c1 + ldc;
+  const c3 = c2 + ldc;
+  let s00 = d[c]!;
+  let s01 = d[c + 1]!;
+  let s02 = d[c + 2]!;
+  let s03 = d[c + 3]!;
+  let s10 = d[c1]!;
+  let s11 = d[c1 + 1]!;
+  let s12 = d[c1 + 2]!;
+  let s13 = d[c1 + 3]!;
+  let s20 = d[c2]!;
+  let s21 = d[c2 + 1]!;
+  let s22 = d[c2 + 2]!;
+  let s23 = d[c2 + 3]!;
+  let s30 = d[c3]!;
+  let s31 = d[c3 + 1]!;
+  let s32 = d[c3 + 2]!;
+  let s33 = d[c3 + 3]!;
+  for (let p = 0, q = b; p < k; p++, q += ldb) {
+    const x0 = d[a + p]!;
+    const x1 = d[a1 + p]!;
+    const x2 = d[a2 + p]!;
+    const x3 = d[a3 + p]!;
+    const y0 = d[q]!;
+    const y1 = d[q + 1]!;
+    const y2 = d[q + 2]!;
+    const y3 = d[q + 3]!;
+    s00 -= x0 * y0;
+    s01 -= x0 * y1;
+    s02 -= x0 * y2;
+    s03 -= x0 * y3;
+    s10 -= x1 * y0;
+    s11 -= x1 * y1;
+    s12 -= x1 * y2;
+    s13 -= x1 * y3;
+    s20 -= x2 * y0;
+    s21 -= x2 * y1;
+    s22 -= x2 * y2;
+    s23 -= x2 * y3;
+    s30 -= x3 * y0;
+    s31 -= x3 * y1;
+    s32 -= x3 * y2;
+    s33 -= x3 * y3;
+  }
+  d[c] = s00;
+  d[c + 1] = s01;
+  d[c + 2] = s02;
+  d[c + 3] = s03;
+  d[c1] = s10;
+  d[c1 + 1] = s11;
+  d[c1 + 2] = s12;
+  d[c1 + 3] = s13;
+  d[c2] = s20;
+  d[c2 + 1] = s21;
+  d[c2 + 2] = s22;
+  d[c2 + 3] = s23;
+  d[c3] = s30;
+  d[c3 + 1] = s31;
+  d[c3 + 2] = s32;
+  d[c3 + 3] = s33;
 };
 
 /**

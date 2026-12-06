@@ -1,6 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
+import { assertExactLu } from "./helpers/exact.ts";
 
 describe("Linalg without WebAssembly", () => {
   // As on Cloudflare Workers, where WebAssembly can't compile at runtime. The
@@ -35,4 +36,6 @@ describe("Linalg without WebAssembly", () => {
         assert.deepStrictEqual(Linalg.multiply(a, b).data, expected, `${m} × ${k} by ${k} × ${n}`);
       },
     ));
+
+  it("factors LU to the same bits as the unblocked algorithm", () => assertExactLu());
 });
