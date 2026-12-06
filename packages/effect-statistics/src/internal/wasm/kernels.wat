@@ -456,4 +456,111 @@
             (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
             (local.set $i (i32.sub (local.get $i) (i32.const 1)))
             (br_if $update1 (local.get $i)))))))
+
+  ;; e[k] += Σₘ w[m, k]·d[m] for k < $n, m < $n, adding in order of m: the
+  ;; product of a symmetric matrix and d, column by column, 8 columns as four
+  ;; f64x2 chains, then pairs, then one.
+  (func (export "symv")
+    (param $w i32) (param $ld i32) (param $n i32) (param $d i32) (param $e i32)
+    (local $ls i32) (local $k i32) (local $m i32) (local $wp i32) (local $dp i32) (local $ep i32)
+    (local $x v128) (local $a0 v128) (local $a1 v128) (local $a2 v128) (local $a3 v128) (local $s f64)
+    (local.set $ls (i32.shl (local.get $ld) (i32.const 3)))
+    (local.set $k (i32.const 0))
+    (block $eights_done
+      (loop $eights
+        (br_if $eights_done (i32.gt_u (i32.add (local.get $k) (i32.const 8)) (local.get $n)))
+        (local.set $ep (i32.add (local.get $e) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $a0 (v128.load (local.get $ep)))
+        (local.set $a1 (v128.load offset=16 (local.get $ep)))
+        (local.set $a2 (v128.load offset=32 (local.get $ep)))
+        (local.set $a3 (v128.load offset=48 (local.get $ep)))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $dp (local.get $d))
+        (local.set $m (local.get $n))
+        (loop $rows8
+          (local.set $x (f64x2.splat (f64.load (local.get $dp))))
+          (local.set $a0 (f64x2.add (local.get $a0) (f64x2.mul (v128.load (local.get $wp)) (local.get $x))))
+          (local.set $a1 (f64x2.add (local.get $a1) (f64x2.mul (v128.load offset=16 (local.get $wp)) (local.get $x))))
+          (local.set $a2 (f64x2.add (local.get $a2) (f64x2.mul (v128.load offset=32 (local.get $wp)) (local.get $x))))
+          (local.set $a3 (f64x2.add (local.get $a3) (f64x2.mul (v128.load offset=48 (local.get $wp)) (local.get $x))))
+          (local.set $dp (i32.add (local.get $dp) (i32.const 8)))
+          (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+          (local.set $m (i32.sub (local.get $m) (i32.const 1)))
+          (br_if $rows8 (local.get $m)))
+        (v128.store (local.get $ep) (local.get $a0))
+        (v128.store offset=16 (local.get $ep) (local.get $a1))
+        (v128.store offset=32 (local.get $ep) (local.get $a2))
+        (v128.store offset=48 (local.get $ep) (local.get $a3))
+        (local.set $k (i32.add (local.get $k) (i32.const 8)))
+        (br $eights)))
+    (block $pairs_done
+      (loop $pairs
+        (br_if $pairs_done (i32.gt_u (i32.add (local.get $k) (i32.const 2)) (local.get $n)))
+        (local.set $ep (i32.add (local.get $e) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $a0 (v128.load (local.get $ep)))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $dp (local.get $d))
+        (local.set $m (local.get $n))
+        (loop $rows2
+          (local.set $a0 (f64x2.add (local.get $a0)
+            (f64x2.mul (v128.load (local.get $wp)) (f64x2.splat (f64.load (local.get $dp))))))
+          (local.set $dp (i32.add (local.get $dp) (i32.const 8)))
+          (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+          (local.set $m (i32.sub (local.get $m) (i32.const 1)))
+          (br_if $rows2 (local.get $m)))
+        (v128.store (local.get $ep) (local.get $a0))
+        (local.set $k (i32.add (local.get $k) (i32.const 2)))
+        (br $pairs)))
+    (if (i32.lt_u (local.get $k) (local.get $n))
+      (then
+        (local.set $ep (i32.add (local.get $e) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $s (f64.load (local.get $ep)))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $k) (i32.const 3))))
+        (local.set $dp (local.get $d))
+        (local.set $m (local.get $n))
+        (loop $rows1
+          (local.set $s (f64.add (local.get $s) (f64.mul (f64.load (local.get $wp)) (f64.load (local.get $dp)))))
+          (local.set $dp (i32.add (local.get $dp) (i32.const 8)))
+          (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+          (local.set $m (i32.sub (local.get $m) (i32.const 1)))
+          (br_if $rows1 (local.get $m)))
+        (f64.store (local.get $ep) (local.get $s)))))
+
+  ;; w[j, k] −= d[j]·e[k] + e[j]·d[k] for j, k < $n: tred2's rank-two update,
+  ;; over whole rows so the matrix stays symmetric.
+  (func (export "rank2")
+    (param $w i32) (param $ld i32) (param $n i32) (param $d i32) (param $e i32)
+    (local $ls i32) (local $j i32) (local $k i32) (local $wp i32) (local $row i32)
+    (local $f v128) (local $g v128)
+    (local.set $ls (i32.shl (local.get $ld) (i32.const 3)))
+    (local.set $row (local.get $w))
+    (local.set $j (i32.const 0))
+    (block $rows_done
+      (loop $rows
+        (br_if $rows_done (i32.ge_u (local.get $j) (local.get $n)))
+        (local.set $f (f64x2.splat (f64.load (i32.add (local.get $d) (i32.shl (local.get $j) (i32.const 3))))))
+        (local.set $g (f64x2.splat (f64.load (i32.add (local.get $e) (i32.shl (local.get $j) (i32.const 3))))))
+        (local.set $k (i32.const 0))
+        (block $cols_done
+          (loop $cols
+            (br_if $cols_done (i32.gt_u (i32.add (local.get $k) (i32.const 2)) (local.get $n)))
+            (local.set $wp (i32.add (local.get $row) (i32.shl (local.get $k) (i32.const 3))))
+            (v128.store (local.get $wp)
+              (f64x2.sub (v128.load (local.get $wp))
+                (f64x2.add
+                  (f64x2.mul (local.get $f) (v128.load (i32.add (local.get $e) (i32.shl (local.get $k) (i32.const 3)))))
+                  (f64x2.mul (local.get $g) (v128.load (i32.add (local.get $d) (i32.shl (local.get $k) (i32.const 3))))))))
+            (local.set $k (i32.add (local.get $k) (i32.const 2)))
+            (br $cols)))
+        (if (i32.lt_u (local.get $k) (local.get $n))
+          (then
+            (local.set $wp (i32.add (local.get $row) (i32.shl (local.get $k) (i32.const 3))))
+            (f64.store (local.get $wp)
+              (f64.sub (f64.load (local.get $wp))
+                (f64.add
+                  (f64.mul (f64x2.extract_lane 0 (local.get $f)) (f64.load (i32.add (local.get $e) (i32.shl (local.get $k) (i32.const 3)))))
+                  (f64.mul (f64x2.extract_lane 0 (local.get $g)) (f64.load (i32.add (local.get $d) (i32.shl (local.get $k) (i32.const 3))))))))))
+        (local.set $row (i32.add (local.get $row) (local.get $ls)))
+        (local.set $j (i32.add (local.get $j) (i32.const 1)))
+        (br $rows))))
 )

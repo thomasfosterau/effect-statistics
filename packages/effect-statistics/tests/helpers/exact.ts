@@ -111,4 +111,6 @@ export const assertExactEigen = (): void => {
     [sum(e.values), sum(e.vectors.data), sum(e.vectors.data.map(Math.abs))],
     [1.344573370508268, 2.408625484648364, 181.13281836932094],
   );
+  // The same QL on the same tridiagonal form, without the rotations.
+  assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(a), e.values);
 };
