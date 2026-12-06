@@ -43,6 +43,8 @@ jobs:
           version-file: head/pnpm-workspace.yaml
           node-version: "24"
           cache: false
+          # Two checkouts, so each installs itself below.
+          run-install: false
       - name: Install
         run: |
           (cd head && vp install --frozen-lockfile --ignore-scripts)
