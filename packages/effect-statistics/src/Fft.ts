@@ -40,9 +40,7 @@ export interface Complex {
  * @since 0.3.0
  */
 export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = Kernel.copy(re, im);
-  Kernel.forward(out.re, out.im);
-  return out;
+  return Kernel.transformed(re, im, Kernel.forward);
 };
 
 /**
@@ -60,10 +58,8 @@ export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @since 0.3.0
  */
 export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = Kernel.copy(re, im);
-  Kernel.inverse(out.re, out.im);
-  Kernel.scale(out.re, 1 / out.re.length);
-  Kernel.scale(out.im, 1 / out.im.length);
+  const out = Kernel.transformed(re, im, Kernel.inverse);
+  Kernel.scaleSplit(out, 1 / out.re.length);
   return out;
 };
 
@@ -84,8 +80,7 @@ export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
 export const realForward = (x: ArrayLike<number>): Complex => {
   const n = x.length;
   if (n >= 2 && n % 2 === 0) return Kernel.realForwardEven(x, n);
-  const full = Kernel.copy(x, []);
-  Kernel.forward(full.re, full.im);
+  const full = Kernel.transformed(x, [], Kernel.forward);
   const half = Math.floor(n / 2) + 1;
   return { re: full.re.slice(0, half), im: full.im.slice(0, half) };
 };

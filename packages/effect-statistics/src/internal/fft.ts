@@ -8,8 +8,11 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Passes from "./fftPasses.ts";
 
-/** An in-place, unscaled forward transform of one length. */
-type Transform = (re: Float64Array, im: Float64Array) => void;
+/**
+ * An unscaled forward transform of one length from (xr, xi) into (yr, yi),
+ * which may be the same arrays. The input is left as it was unless it is the output.
+ */
+type Transform = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
 
 /** One Stockham pass from (xr, xi) into (yr, yi). */
 type Pass = (xr: Float64Array, xi: Float64Array, yr: Float64Array, yi: Float64Array) => void;
@@ -124,25 +127,27 @@ const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
     offset = at;
     s *= p;
   }
-  const yr0 = new Float64Array(n);
-  const yi0 = new Float64Array(n);
-  return (re, im) => {
-    let xr: Float64Array = re;
-    let xi: Float64Array = im;
-    let yr: Float64Array = yr0;
-    let yi: Float64Array = yi0;
-    for (const run of passes) {
-      run(xr, xi, yr, yi);
-      const tr = xr;
-      const ti = xi;
-      xr = yr;
-      xi = yi;
-      yr = tr;
-      yi = ti;
+  const br = new Float64Array(n);
+  const bi = new Float64Array(n);
+  // Ping-pong between the output and scratch so that the last pass lands in the output.
+  const odd = passes.length % 2 === 1;
+  return (xr, xi, yr, yi) => {
+    let fromR = xr;
+    let fromI = xi;
+    if (odd && xr === yr) {
+      br.set(xr);
+      bi.set(xi);
+      fromR = br;
+      fromI = bi;
     }
-    if (xr !== re) {
-      re.set(xr);
-      im.set(xi);
+    let toR = odd ? yr : br;
+    let toI = odd ? yi : bi;
+    for (const run of passes) {
+      run(fromR, fromI, toR, toI);
+      fromR = toR;
+      fromI = toI;
+      toR = toR === yr ? br : yr;
+      toI = toI === yi ? bi : yi;
     }
   };
 };
@@ -190,30 +195,61 @@ const makeBluestein = (n: number, m: number): Transform => {
     bi[k] = bi[m - k] = -wi[k]! / m;
   }
   const inner = makeStockham(m, factor(m));
-  inner(br, bi);
+  inner(br, bi, br, bi);
   const ar = new Float64Array(m);
   const ai = new Float64Array(m);
-  return (re, im) => {
-    product(re, im, wr, wi, ar, ai, n);
+  return (xr, xi, yr, yi) => {
+    product(xr, xi, wr, wi, ar, ai, n);
     ar.fill(0, n);
     ai.fill(0, n);
-    inner(ar, ai);
+    inner(ar, ai, ar, ai);
     // Multiply by the chirp's transform, then invert by the swap trick.
     product(ar, ai, br, bi, ar, ai, m);
-    inner(ai, ar);
-    product(ar, ai, wr, wi, re, im, n);
+    inner(ai, ar, ai, ar);
+    product(ar, ai, wr, wi, yr, yi, n);
   };
 };
 
-/** In-place forward DFT of any length, unscaled. */
-export const forward = (re: Float64Array, im: Float64Array): void => {
-  const n = re.length;
-  if (n <= 1) return;
-  cached(plans, n, makePlan)(re, im);
+/** The forward DFT of any length, unscaled, from (xr, xi) into (yr, yi), which may be the same arrays. */
+export const forward = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array = xr,
+  yi: Float64Array = xi,
+): void => {
+  const n = xr.length;
+  if (n === 1) {
+    yr[0] = xr[0]!;
+    yi[0] = xi[0]!;
+  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi);
 };
 
-/** In-place inverse DFT of any length, unscaled. */
-export const inverse = (re: Float64Array, im: Float64Array): void => forward(im, re);
+/** The inverse DFT, unscaled, as `forward`. */
+export const inverse = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array = xr,
+  yi: Float64Array = xi,
+): void => forward(xi, xr, yi, yr);
+
+/** Fresh arrays holding the transform of `re` and `im` (zero-padded or truncated to `re`'s length). */
+export const transformed = (
+  re: ArrayLike<number>,
+  im: ArrayLike<number>,
+  direction: typeof forward,
+): Split => {
+  const n = re.length;
+  const out = split(n);
+  if (re instanceof Float64Array && im instanceof Float64Array && im.length === n) {
+    direction(re, im, out.re, out.im);
+    return out;
+  }
+  out.re.set(re);
+  if (im.length <= n) out.im.set(im);
+  else for (let i = 0; i < n; i++) out.im[i] = im[i]!;
+  direction(out.re, out.im);
+  return out;
+};
 
 interface RealPlan {
   /** e^(−2πik/n) for k ≤ n/2, interleaved (re, im). */
@@ -328,14 +364,12 @@ export const realInverseEven = (
   return out;
 };
 
-/** Fresh arrays holding `re` and `im`, the latter truncated or zero-padded to `re`'s length. */
-export const copy = (re: ArrayLike<number>, im: ArrayLike<number>): Split => {
-  const n = re.length;
-  const out = split(n);
-  out.re.set(re);
-  if (im.length <= n) out.im.set(im);
-  else for (let i = 0; i < n; i++) out.im[i] = im[i]!;
-  return out;
+export const scaleSplit = (x: Split, by: number): void => {
+  const { im, re } = x;
+  for (let i = 0; i < re.length; i++) {
+    re[i] = re[i]! * by;
+    im[i] = im[i]! * by;
+  }
 };
 
 export const scale = (x: Float64Array, by: number): Float64Array => {
