@@ -118,7 +118,10 @@ const summarise = (dir: string): R.ReadonlyRecord<string, Summary> => {
   });
 };
 
-const threshold = Number(env["BENCH_THRESHOLD"] ?? "0.1");
+// Editing a module can move V8's inlining and code layout, shifting an
+// unchanged function by around 10% in every round alike, which the spread
+// between rounds can't see; below 15% a change is within that.
+const threshold = Number(env["BENCH_THRESHOLD"] ?? "0.15");
 
 const significant = (row: Row) =>
   Option.match(Option.all([row.change, row.base, row.head]), {
