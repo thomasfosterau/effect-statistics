@@ -24,7 +24,7 @@ Read the [README](../README.md) first. Agents should also read [AGENTS.md](../AG
 | `vp run bench`     | Benchmarks (`tests/bench/*.bench.ts`); on a pull request, CI compares them with `trunk`  |
 | `vp run fallow`    | [Fallow](https://docs.fallow.tools): dead code, dependencies, duplication and complexity |
 
-Benchmarks are Vitest benchmark files, `tests/bench/*.bench.ts`, run natively rather than through Vite's module runner so its export getters aren't timed. Give each benchmark its own loop rather than a shared helper, so its call sites stay monomorphic, and consume each result. The [Benchmarks workflow](../.github/workflows/bench.yml) runs the PR's benchmark files on the PR and on `trunk` in alternating rounds on one runner, and posts one comment comparing them; a change is flagged only beyond 10% and the spread between rounds.
+Benchmarks are Vitest benchmark files, `tests/bench/*.bench.ts`, run natively rather than through Vite's module runner so its export getters aren't timed. Give each benchmark its own loop rather than a shared helper, so its call sites stay monomorphic, and consume each result. The [Benchmarks workflow](../.github/workflows/bench.yml) runs the PR's benchmark files on the PR and on `trunk` in alternating rounds on one runner, and posts one comment comparing them; a change is flagged only beyond 10% and the spread between rounds (the middle round against the fastest).
 
 The pre-commit hook ([.vite-hooks/pre-commit](../.vite-hooks/pre-commit)) runs `vp staged` and then `vp run fallow:audit`, which fails only on findings the change introduces against `origin/trunk`. Fallow's findings are guidance; trace "unused" code before deleting it (`vp exec fallow dead-code --trace <file>:<export>`).
 

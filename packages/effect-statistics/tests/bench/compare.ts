@@ -59,8 +59,9 @@ interface Summary {
   /** The fastest round's median time per call, in milliseconds. */
   readonly median: number;
   /**
-   * How far the rounds' medians spread (slowest / fastest − 1), or a single
-   * round's margin of error if larger: what an unchanged benchmark moves by.
+   * How far the rounds spread (the middle round / fastest − 1, so one cold or
+   * interrupted round doesn't count), or a single round's margin of error if
+   * larger: what an unchanged benchmark moves by.
    */
   readonly noise: number;
 }
@@ -101,14 +102,18 @@ const summarise = (dir: string): R.ReadonlyRecord<string, Summary> => {
     keyOf,
   );
   return R.map(rounds, (timings) => {
-    const medians = Arr.map(timings, (t) => t.median);
-    const fastest = Arr.min(medians, Order.Number);
+    const medians = Arr.sort(
+      Arr.map(timings, (t) => t.median),
+      Order.Number,
+    );
+    const fastest = Arr.headNonEmpty(medians);
+    const middle = medians[Math.floor(medians.length / 2)] ?? fastest;
     const first = Arr.headNonEmpty(timings);
     return {
       group: first.group,
       name: first.name,
       median: fastest,
-      noise: Math.max(Arr.max(medians, Order.Number) / fastest - 1, first.rme / 100),
+      noise: Math.max(middle / fastest - 1, first.rme / 100),
     };
   });
 };
