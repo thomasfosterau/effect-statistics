@@ -79,6 +79,37 @@ describe("Distribution", () => {
     assert.strictEqual(Distribution.binomial(7, 1).sample(seeded(1)), 7);
   });
 
+  it("binomial: BTPE's frequencies match the mass function, through every region of its hat", () => {
+    // The hat's triangle, parallelograms and tails all propose here, and the
+    // squeezes and the exact test both decide; p > ½ is drawn by symmetry.
+    Arr.forEach(
+      [
+        [1_000, 0.3],
+        [61, 0.5],
+        [400, 0.85],
+        [100_000, 0.5],
+      ] as const,
+      ([n, p], i) => {
+        const d = Distribution.binomial(n, p);
+        const draws = d.fill(seeded(60 + i), new Int32Array(400_000));
+        const counts = new Float64Array(n + 1);
+        Arr.forEach(Array.from(draws), (k) => (counts[k] = (counts[k] ?? 0) + 1));
+        // Pearson's χ² over the cells expected to hold at least 30 draws.
+        const cells = Arr.filter(
+          Arr.makeBy(n + 1, (k) => [k, draws.length * Math.exp(d.logDensity(k))] as const),
+          ([, e]) => e >= 30,
+        );
+        const chi2 = Arr.reduce(cells, 0, (s, [k, e]) => s + ((counts[k] ?? 0) - e) ** 2 / e);
+        // χ² with ν degrees of freedom has mean ν and sd √(2ν): allow 5 sd.
+        assert.isAtMost(
+          chi2,
+          cells.length + 5 * Math.sqrt(2 * cells.length),
+          `binomial(${n}, ${p})`,
+        );
+      },
+    );
+  });
+
   it("poisson: moments on both sides of the method switch", () => {
     Arr.forEach([0.5, 4, 9.9, 10, 75, 1e6], (lambda, i) =>
       assertAll(
