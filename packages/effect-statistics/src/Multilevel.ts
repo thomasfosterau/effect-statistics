@@ -410,8 +410,7 @@ export const fit = (
 ): Result.Result<Fit, NotConvergedError | Linalg.SingularMatrixError> => {
   const model = buildModel(design, y, random, options);
   const { p } = model.problem;
-  const { qr } = { qr: LinalgKernel.qr(design.data, design.rows, p) };
-  if (Glm.rankDeficient(qr.r, design.rows, p)) {
+  if (Glm.rankDeficient(LinalgKernel.qrUpper(design.data, design.rows, p), design.rows, p)) {
     return Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fit" }));
   }
   const nt = model.thetaLength;
@@ -638,7 +637,7 @@ export const fitLinear = (
   );
   const singular = () =>
     Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fitLinear" }));
-  if (Glm.rankDeficient(LinalgKernel.qr(design.data, n, p).r, n, p)) return singular();
+  if (Glm.rankDeficient(LinalgKernel.qrUpper(design.data, n, p), n, p)) return singular();
   const deviance = (theta: Float64Array): number =>
     Option.match(Lmm.solve(data, theta, reml), {
       onNone: () => Number.POSITIVE_INFINITY,
