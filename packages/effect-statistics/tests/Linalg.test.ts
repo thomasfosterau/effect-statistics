@@ -141,7 +141,45 @@ describe("Linalg", () => {
       assert.isTrue(
         Arr.every(Array.from(e.values), (x, k) => k === 0 || x >= (e.values[k - 1] ?? -Infinity)),
       );
+      assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(spd), e.values, `eigenvalues ${n}`);
     }));
+
+  it("decomposes already-tridiagonal, diagonal and repeated-eigenvalue matrices", () =>
+    Arr.forEach(
+      [
+        Linalg.fromRows([[5]]),
+        Linalg.make(3, 3),
+        Linalg.diagonal([3, -1, 2, 2]),
+        Linalg.fromRows([
+          [2, 1, 0, 0],
+          [1, 2, 1, 0],
+          [0, 1, 2, 1],
+          [0, 0, 1, 2],
+        ]),
+        Linalg.fromRows([
+          [1, 1, 1],
+          [1, 1, 1],
+          [1, 1, 1],
+        ]),
+      ],
+      (a) => {
+        const e = Linalg.eigenSymmetric(a);
+        const v = e.vectors;
+        assertNear(
+          Linalg.multiply(Linalg.multiply(v, Linalg.diagonal(e.values)), Linalg.transpose(v)).data,
+          a.data,
+          1e-14,
+          `${a.rows} × ${a.rows}`,
+        );
+        assertNear(
+          Linalg.multiply(Linalg.transpose(v), v).data,
+          Linalg.identity(a.rows).data,
+          1e-14,
+          `VᵀV ${a.rows}`,
+        );
+        assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(a), e.values);
+      },
+    ));
 
   it("symmetric factorisations match NumPy", () =>
     Arr.forEach(fixtures.spd, (fixture) => {
@@ -154,6 +192,12 @@ describe("Linalg", () => {
         fixture.values,
         1e-13 * Math.max(...fixture.values),
         `${fixture.name} eigenvalues`,
+      );
+      assertNear(
+        Linalg.eigenvaluesSymmetric(a),
+        fixture.values,
+        1e-13 * Math.max(...fixture.values),
+        `${fixture.name} eigenvalues only`,
       );
     }));
 

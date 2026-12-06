@@ -653,9 +653,10 @@ export interface Eigen {
 
 /**
  * The eigenvalues (ascending) and eigenvectors of a symmetric matrix, by
- * cyclic Jacobi rotations (only its upper triangle is read). Accurate to
- * working precision relative to the largest eigenvalue; `O(n³)` per sweep,
- * so best below a few hundred.
+ * Householder tridiagonalisation and implicit QL, as LAPACK's `dsyev` (only
+ * its upper triangle is read). Accurate to working precision relative to the
+ * largest eigenvalue. Use `eigenvaluesSymmetric` when the vectors aren't
+ * needed: it is about three times faster.
  *
  * Throws a `DimensionError` unless `a` is square.
  *
@@ -671,6 +672,28 @@ export interface Eigen {
  */
 export const eigenSymmetric = (a: Matrix): Eigen => {
   requireSquare(a, "eigenSymmetric");
-  const e = Kernel.jacobiEigen(a.data, a.rows);
+  const e = Kernel.symmetricEigen(a.data, a.rows);
   return { values: e.values, vectors: make(a.rows, a.rows, e.vectors) };
+};
+
+/**
+ * The eigenvalues of a symmetric matrix, ascending, without its eigenvectors
+ * (only its upper triangle is read): the same values `eigenSymmetric` gives,
+ * at about a third of the cost.
+ *
+ * Throws a `DimensionError` unless `a` is square.
+ *
+ * @example
+ * ```ts
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ *
+ * Linalg.eigenvaluesSymmetric(Linalg.fromRows([[2, 1], [1, 2]])) // Float64Array [1, 3]
+ * ```
+ *
+ * @category decompositions
+ * @since 0.3.0
+ */
+export const eigenvaluesSymmetric = (a: Matrix): Float64Array => {
+  requireSquare(a, "eigenvaluesSymmetric");
+  return Kernel.symmetricEigenvalues(a.data, a.rows);
 };

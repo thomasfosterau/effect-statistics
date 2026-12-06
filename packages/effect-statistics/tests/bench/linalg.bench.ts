@@ -51,6 +51,9 @@ it("Linalg", async ({ bench }) => {
     bench("eigenSymmetric (50)", () => {
       sink += Linalg.eigenSymmetric(s50).values[0] ?? 0;
     }),
+    bench("eigenvaluesSymmetric (50)", () => {
+      sink += Linalg.eigenvaluesSymmetric(s50)[0] ?? 0;
+    }),
   );
   return sink;
 });

@@ -21,7 +21,7 @@ export const loadingsAt = (s: Float64Array, p: number, q: number, psi: Float64Ar
   const scaled = new Float64Array(p * p);
   for (let a = 0; a < p; a++)
     for (let b = 0; b < p; b++) scaled[a * p + b] = s[a * p + b]! / Math.sqrt(psi[a]! * psi[b]!);
-  const e = Linalg.jacobiEigen(scaled, p);
+  const e = Linalg.symmetricEigen(scaled, p);
   const values = Float64Array.from(e.values).reverse();
   const loadings = new Float64Array(p * q);
   for (let f = 0; f < q; f++) {
@@ -96,7 +96,7 @@ export const varimax = (loadings: Float64Array, p: number, q: number, eps = 1e-5
       q,
       new Float64Array(q * q),
     );
-    const e = Linalg.jacobiEigen(btb, q);
+    const e = Linalg.symmetricEigen(btb, q);
     const inverseRoot = new Float64Array(q * q);
     let sum = 0;
     for (let f = 0; f < q; f++) {
