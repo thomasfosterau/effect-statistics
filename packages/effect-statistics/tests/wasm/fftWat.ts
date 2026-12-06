@@ -134,9 +134,9 @@ const vectors = (p: number): Array<string> => {
 /**
  * The pass for radix p: x → y over m groups of stride s (all pointers in
  * bytes); `tw` holds, for r = 1…p−1, m cosines then m sines of −2πqr/(pm).
- * With s = 1 the lanes run over q and q + 1; otherwise over k and k + 1. The
- * last q or k of an odd count runs a full vector and stores only lane 0, so
- * a pass may read 16 bytes past x and past `tw`.
+ * With s = 1 the lanes run over q and q + 1; otherwise over k and k + 1. An
+ * odd count's last pair overlaps the one before, recomputing one output, so
+ * every pass reads and writes only within its arrays and table.
  */
 const pass = (p: number): string => {
   const h = (p - 1) >> 1;
@@ -173,26 +173,20 @@ const pass = (p: number): string => {
     Array.from({ length: p }, (_, r) => r).flatMap((r) => parts.flatMap((part) => store(r, part)));
   const into = (part: Part, offset: Expr) => `(i32.add (local.get $y${part}) ${offset})`;
   // Narrow (s = 1): lane 0 to p·q + r, lane 1 to p·(q + 1) + r.
-  const narrow = (both: boolean) =>
-    outputs((r, part) => [
-      `(v128.store64_lane 0 ${into(part, `(i32.add (local.get $out) ${i32(8 * r)})`)} ${result(r, part)})`,
-      ...(both
-        ? [
-            `(v128.store64_lane 1 ${into(part, `(i32.add (local.get $out) ${i32(8 * (p + r))})`)} ${result(r, part)})`,
-          ]
-        : []),
-    ]);
+  const narrow = outputs((r, part) =>
+    [0, 1].map(
+      (lane) =>
+        `(v128.store64_lane ${lane} ${into(part, `(i32.add (local.get $out) ${i32(8 * (lane * p + r))})`)} ${result(r, part)})`,
+    ),
+  );
   // Wide (s > 1): output r at out + r·s.
-  const wide = (both: boolean) =>
-    outputs((r, part) => {
-      const offset =
-        r === 0
-          ? "(local.get $out)"
-          : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(r)}))`;
-      return [
-        `(${both ? "v128.store" : "v128.store64_lane 0"} ${into(part, offset)} ${result(r, part)})`,
-      ];
-    });
+  const wide = outputs((r, part) => {
+    const offset =
+      r === 0
+        ? "(local.get $out)"
+        : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(r)}))`;
+    return [`(v128.store ${into(part, offset)} ${result(r, part)})`];
+  });
   const indent = (lines: ReadonlyArray<string>, depth: number) =>
     lines.map((line) => " ".repeat(depth) + line).join("\n");
   const constants = Array.from({ length: h }, (_, i) => i + 1).flatMap((k) => [
@@ -203,8 +197,8 @@ const pass = (p: number): string => {
   (func $pass${p} (export "pass${p}")
     (param $xr i32) (param $xi i32) (param $yr i32) (param $yi i32)
     (param $m i32) (param $s i32) (param $tw i32)
-    (local $q i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32) (local $narrow i32) (local $single i32)
-    (local $in i32) (local $out i32) (local $t i32) (local $end i32)
+    (local $q i32) (local $at i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32) (local $narrow i32)
+    (local $k i32) (local $span i32) (local $in i32) (local $out i32) (local $t i32)
     ${vectors(p)
       .map((name) => `(local $${name} v128)`)
       .join(" ")}
@@ -213,42 +207,42 @@ ${indent(constants, 4)}
     (local.set $s8 (i32.shl (local.get $s) (i32.const 3)))
     (local.set $m8 (i32.shl (local.get $m) (i32.const 3)))
     (local.set $narrow (i32.eq (local.get $s) (i32.const 1)))
+    ;; Bytes of k per group, at least one vector: a narrow pass runs one pair per q.
+    (local.set $span (select (i32.const 16) (local.get $s8) (local.get $narrow)))
     (block $done (loop $next
       (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
-      (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $q) (i32.const 3))))
+      ;; A narrow pass with odd m ends on q = m − 2, m − 1.
+      (local.set $at
+        (select
+          (i32.sub (local.get $m) (i32.const 2))
+          (local.get $q)
+          (i32.and (local.get $narrow) (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m)))))
+      (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $at) (i32.const 3))))
       (if (local.get $narrow)
         (then
 ${indent(twiddles("v128.load"), 10)})
         (else
 ${indent(twiddles("v128.load64_splat"), 10)}))
-      (local.set $in (i32.mul (local.get $s8) (local.get $q)))
-      (local.set $out (i32.mul (local.get $in) ${i32(p)}))
-      (local.set $end (i32.add (local.get $in) (local.get $s8)))
+      (local.set $k (i32.const 0))
       (block $kdone (loop $knext
-        (br_if $kdone (i32.ge_u (local.get $in) (local.get $end)))
-        (local.set $single
+        (br_if $kdone (i32.ge_u (local.get $k) (local.get $span)))
+        ;; With odd s the last pair is k = s − 2, s − 1.
+        (local.set $in
           (select
-            (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m))
-            (i32.gt_u (i32.add (local.get $in) (i32.const 16)) (local.get $end))
-            (local.get $narrow)))
+            (i32.sub (local.get $span) (i32.const 16))
+            (local.get $k)
+            (i32.gt_u (i32.add (local.get $k) (i32.const 16)) (local.get $span))))
+        (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $at)) ${i32(p)}) (local.get $in)))
+        (local.set $in (i32.add (i32.mul (local.get $s8) (local.get $at)) (local.get $in)))
 ${indent(loads, 8)}
 ${indent(butterfly(p), 8)}
 ${indent(rotate, 8)}
         (if (local.get $narrow)
           (then
-            (if (local.get $single)
-              (then
-${indent(narrow(false), 16)})
-              (else
-${indent(narrow(true), 16)})))
+${indent(narrow, 12)})
           (else
-            (if (local.get $single)
-              (then
-${indent(wide(false), 16)})
-              (else
-${indent(wide(true), 16)}))))
-        (local.set $in (i32.add (local.get $in) (i32.const 16)))
-        (local.set $out (i32.add (local.get $out) (i32.const 16)))
+${indent(wide, 12)}))
+        (local.set $k (i32.add (local.get $k) (i32.const 16)))
         (br $knext)))
       (local.set $q (i32.add (local.get $q) (select (i32.const 2) (i32.const 1) (local.get $narrow))))
       (br $next))))`;

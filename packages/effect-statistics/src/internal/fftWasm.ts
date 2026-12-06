@@ -126,8 +126,7 @@ const build = (
   }
   return Option.some((xr, xi, yr, yi) => {
     const data = align(state.top);
-    // The passes may read 16 bytes past the data.
-    if (!Load.reserve(exports.memory, data + 32 * n + 16)) return fallback(xr, xi, yr, yi);
+    if (!Load.reserve(exports.memory, data + 32 * n)) return fallback(xr, xi, yr, yi);
     const f64 = new Float64Array(exports.memory.buffer);
     f64.set(xr, data / 8);
     f64.set(xi, data / 8 + n);
