@@ -370,57 +370,159 @@ export const luDeterminant = (f: Lu): number => {
   return det;
 };
 
-/** Column `j` of the Cholesky factor below the diagonal, once `l[j, j]` is set. */
-const choleskyColumn = (a: Float64Array, l: Float64Array, n: number, j: number): void => {
-  const rj = j * n;
-  const ljj = l[rj + j]!;
-  // Four rows at a time, so the four dot products' additions overlap; each
-  // still subtracts its terms in order of `k`.
-  let i = j + 1;
-  for (; i + 3 < n; i += 4) {
-    const r0 = i * n;
-    const r1 = r0 + n;
-    const r2 = r1 + n;
-    const r3 = r2 + n;
-    let s0 = a[r0 + j]!;
-    let s1 = a[r1 + j]!;
-    let s2 = a[r2 + j]!;
-    let s3 = a[r3 + j]!;
-    for (let k = 0; k < j; k++) {
-      const ljk = l[rj + k]!;
-      s0 -= l[r0 + k]! * ljk;
-      s1 -= l[r1 + k]! * ljk;
-      s2 -= l[r2 + k]! * ljk;
-      s3 -= l[r3 + k]! * ljk;
-    }
-    l[r0 + j] = s0 / ljj;
-    l[r1 + j] = s1 / ljj;
-    l[r2 + j] = s2 / ljj;
-    l[r3 + j] = s3 / ljj;
-  }
-  for (; i < n; i++) {
-    const r = i * n;
-    let s = a[r + j]!;
-    for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
-    l[r + j] = s / ljj;
-  }
-};
-
 /**
  * The lower Cholesky factor `L` with `A = L·Lᵀ`, or `None` when `A` is not
  * (numerically) positive definite. Reads only `A`'s lower triangle.
+ *
+ * Left-looking, four columns at a time: the bulk of each entry's dot product
+ * (the columns before the block) runs in a 4 × 4 register block like
+ * `matmul`'s. Each entry still subtracts its terms in order of `k`.
  */
 export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> => {
   const l = new Float64Array(n * n);
-  for (let j = 0; j < n; j++) {
+  for (let j0 = 0; j0 < n; j0 += 4) {
+    const width = Math.min(4, n - j0);
+    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
+    let i = j0 + width;
+    if (width === 4) for (; i + 3 < n; i += 4) choleskyBlock4(a, l, n, j0, i);
+    for (; i < n; i++) choleskyRow(a, l, n, j0, width, i);
+  }
+  return Option.some(l);
+};
+
+/** The `width × width` diagonal block at `j0`, entry by entry; false if a pivot isn't positive. */
+const choleskyDiagonalBlock = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  width: number,
+): boolean => {
+  for (let j = j0; j < j0 + width; j++) {
     const rj = j * n;
     let d = a[rj + j]!;
     for (let k = 0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
-    if (!(d > 0) || !Number.isFinite(d)) return Option.none();
-    l[rj + j] = Math.sqrt(d);
-    choleskyColumn(a, l, n, j);
+    if (!(d > 0) || !Number.isFinite(d)) return false;
+    const ljj = Math.sqrt(d);
+    l[rj + j] = ljj;
+    for (let i = j + 1; i < j0 + width; i++) {
+      const r = i * n;
+      let s = a[r + j]!;
+      for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+      l[r + j] = s / ljj;
+    }
   }
-  return Option.some(l);
+  return true;
+};
+
+/** Row `i` of columns `j0..j0+width-1`, below the diagonal block. */
+const choleskyRow = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  width: number,
+  i: number,
+): void => {
+  const r = i * n;
+  for (let j = j0; j < j0 + width; j++) {
+    const rj = j * n;
+    let s = a[r + j]!;
+    for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+    l[r + j] = s / l[rj + j]!;
+  }
+};
+
+/** Rows `i..i+3` of columns `j0..j0+3`, below the diagonal block. */
+// fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
+const choleskyBlock4 = (a: Float64Array, l: Float64Array, n: number, j0: number, i: number) => {
+  const r0 = i * n;
+  const r1 = r0 + n;
+  const r2 = r1 + n;
+  const r3 = r2 + n;
+  const q0 = j0 * n;
+  const q1 = q0 + n;
+  const q2 = q1 + n;
+  const q3 = q2 + n;
+  let s00 = a[r0 + j0]!;
+  let s01 = a[r0 + j0 + 1]!;
+  let s02 = a[r0 + j0 + 2]!;
+  let s03 = a[r0 + j0 + 3]!;
+  let s10 = a[r1 + j0]!;
+  let s11 = a[r1 + j0 + 1]!;
+  let s12 = a[r1 + j0 + 2]!;
+  let s13 = a[r1 + j0 + 3]!;
+  let s20 = a[r2 + j0]!;
+  let s21 = a[r2 + j0 + 1]!;
+  let s22 = a[r2 + j0 + 2]!;
+  let s23 = a[r2 + j0 + 3]!;
+  let s30 = a[r3 + j0]!;
+  let s31 = a[r3 + j0 + 1]!;
+  let s32 = a[r3 + j0 + 2]!;
+  let s33 = a[r3 + j0 + 3]!;
+  for (let k = 0; k < j0; k++) {
+    const x0 = l[r0 + k]!;
+    const x1 = l[r1 + k]!;
+    const x2 = l[r2 + k]!;
+    const x3 = l[r3 + k]!;
+    const y0 = l[q0 + k]!;
+    const y1 = l[q1 + k]!;
+    const y2 = l[q2 + k]!;
+    const y3 = l[q3 + k]!;
+    s00 -= x0 * y0;
+    s01 -= x0 * y1;
+    s02 -= x0 * y2;
+    s03 -= x0 * y3;
+    s10 -= x1 * y0;
+    s11 -= x1 * y1;
+    s12 -= x1 * y2;
+    s13 -= x1 * y3;
+    s20 -= x2 * y0;
+    s21 -= x2 * y1;
+    s22 -= x2 * y2;
+    s23 -= x2 * y3;
+    s30 -= x3 * y0;
+    s31 -= x3 * y1;
+    s32 -= x3 * y2;
+    s33 -= x3 * y3;
+  }
+  choleskyFinish(l, n, j0, r0, s00, s01, s02, s03);
+  choleskyFinish(l, n, j0, r1, s10, s11, s12, s13);
+  choleskyFinish(l, n, j0, r2, s20, s21, s22, s23);
+  choleskyFinish(l, n, j0, r3, s30, s31, s32, s33);
+};
+
+/**
+ * Finishes row `r` of the four columns at `j0` from its partial sums over
+ * `k < j0`, subtracting the terms inside the block in order.
+ */
+const choleskyFinish = (
+  l: Float64Array,
+  n: number,
+  j0: number,
+  r: number,
+  s0: number,
+  s1: number,
+  s2: number,
+  s3: number,
+): void => {
+  const q0 = j0 * n;
+  const q1 = q0 + n;
+  const q2 = q1 + n;
+  const q3 = q2 + n;
+  const x0 = s0 / l[q0 + j0]!;
+  s1 -= x0 * l[q1 + j0]!;
+  const x1 = s1 / l[q1 + j0 + 1]!;
+  s2 -= x0 * l[q2 + j0]!;
+  s2 -= x1 * l[q2 + j0 + 1]!;
+  const x2 = s2 / l[q2 + j0 + 2]!;
+  s3 -= x0 * l[q3 + j0]!;
+  s3 -= x1 * l[q3 + j0 + 1]!;
+  s3 -= x2 * l[q3 + j0 + 2]!;
+  l[r + j0] = x0;
+  l[r + j0 + 1] = x1;
+  l[r + j0 + 2] = x2;
+  l[r + j0 + 3] = s3 / l[q3 + j0 + 3]!;
 };
 
 /** Solves `L·y = b` in place, for lower-triangular `L`. */
