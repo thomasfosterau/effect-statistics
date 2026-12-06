@@ -84,7 +84,7 @@ const powerOfTwo = (twos: number, inCache: boolean): Array<number> => {
 const passCost = (p: number): number => (p in unrolled ? Math.log2(p) : 0.9 * p);
 
 /** The smallest 2ᵃ3ᵇ5ᶜ at least n. */
-const smooth = (n: number): number => {
+export const smooth = (n: number): number => {
   let best = 2 ** Math.ceil(Math.log2(n));
   for (let f5 = 1; f5 < best; f5 *= 5) {
     for (let f35 = f5; f35 < best; f35 *= 3) {
@@ -410,5 +410,16 @@ export const hermitian = (re: ArrayLike<number>, im: ArrayLike<number>, n: numbe
     out.im[k] = mirrored ? -(im[j] ?? 0) : (im[j] ?? 0);
   }
   if (n > 0) out.re[0] = re[0] ?? 0;
+  return out;
+};
+
+/** The full linear convolution by the direct sum, for short kernels. */
+export const convolveDirect = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
+  const [long, short] = a.length >= b.length ? [a, b] : [b, a];
+  const out = new Float64Array(a.length + b.length - 1);
+  for (let j = 0; j < short.length; j++) {
+    const w = short[j]!;
+    for (let i = 0; i < long.length; i++) out[i + j] = out[i + j]! + w * long[i]!;
+  }
   return out;
 };

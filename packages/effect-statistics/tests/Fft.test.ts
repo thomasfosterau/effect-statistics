@@ -98,6 +98,7 @@ describe("Fft against the definition", () => {
     });
   });
 
+  // Short kernels go by the direct sum, longer ones through the FFT.
   it("convolve matches the direct sum", () =>
     Arr.forEach(
       [
@@ -106,6 +107,8 @@ describe("Fft against the definition", () => {
         [5, 3],
         [100, 9],
         [64, 65],
+        [300, 200],
+        [999, 101],
       ] as const,
       ([p, q]) => {
         const a = signal(p);
