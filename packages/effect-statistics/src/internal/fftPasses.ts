@@ -969,3 +969,176 @@ const twiddle = (
   yr[at] = er * tw[t]! - ei * tw[t + 1]!;
   yi[at] = er * tw[t + 1]! + ei * tw[t]!;
 };
+
+/** The radix-4 pass with m = 1, the last one, whose twiddles are all 1. */
+export const radix4Last = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array,
+  yi: Float64Array,
+  s: number,
+) => {
+  for (let k = 0; k < s; k++) {
+    const ar = xr[k]!;
+    const ai = xi[k]!;
+    const br = xr[s + k]!;
+    const bi = xi[s + k]!;
+    const cr = xr[2 * s + k]!;
+    const ci = xi[2 * s + k]!;
+    const dr = xr[3 * s + k]!;
+    const di = xi[3 * s + k]!;
+    const sr = ar + cr;
+    const si = ai + ci;
+    const tr = ar - cr;
+    const ti = ai - ci;
+    const ur = br + dr;
+    const ui = bi + di;
+    const vr = br - dr;
+    const vi = bi - di;
+    yr[k] = sr + ur;
+    yi[k] = si + ui;
+    yr[s + k] = tr + vi;
+    yi[s + k] = ti - vr;
+    yr[2 * s + k] = sr - ur;
+    yi[2 * s + k] = si - ui;
+    yr[3 * s + k] = tr - vi;
+    yi[3 * s + k] = ti + vr;
+  }
+};
+
+/** The radix-8 pass with s = 1, the first one. */
+export const radix8First = (
+  xr: Float64Array,
+  xi: Float64Array,
+  yr: Float64Array,
+  yi: Float64Array,
+  m: number,
+  tw: Float64Array,
+  off: number,
+) => {
+  const s = 1;
+  for (let q = 0; q < m; q++) {
+    const t = off + 14 * q;
+    const i0 = s * q;
+    const ms = m * s;
+    const o0 = s * 8 * q;
+    for (let k = 0; k < s; k++) {
+      const i = i0 + k;
+      const a0r = xr[i]!,
+        a0i = xi[i]!;
+      const a1r = xr[i + ms]!,
+        a1i = xi[i + ms]!;
+      const a2r = xr[i + 2 * ms]!,
+        a2i = xi[i + 2 * ms]!;
+      const a3r = xr[i + 3 * ms]!,
+        a3i = xi[i + 3 * ms]!;
+      const a4r = xr[i + 4 * ms]!,
+        a4i = xi[i + 4 * ms]!;
+      const a5r = xr[i + 5 * ms]!,
+        a5i = xi[i + 5 * ms]!;
+      const a6r = xr[i + 6 * ms]!,
+        a6i = xi[i + 6 * ms]!;
+      const a7r = xr[i + 7 * ms]!,
+        a7i = xi[i + 7 * ms]!;
+      // E = DFT4(a0, a2, a4, a6)
+      let sr = a0r + a4r,
+        si = a0i + a4i,
+        tr = a0r - a4r,
+        ti = a0i - a4i;
+      let ur = a2r + a6r,
+        ui = a2i + a6i,
+        vr = a2r - a6r,
+        vi = a2i - a6i;
+      const e0r = sr + ur,
+        e0i = si + ui,
+        e2r = sr - ur,
+        e2i = si - ui;
+      const e1r = tr + vi,
+        e1i = ti - vr,
+        e3r = tr - vi,
+        e3i = ti + vr;
+      // O = DFT4(a1, a3, a5, a7)
+      sr = a1r + a5r;
+      si = a1i + a5i;
+      tr = a1r - a5r;
+      ti = a1i - a5i;
+      ur = a3r + a7r;
+      ui = a3i + a7i;
+      vr = a3r - a7r;
+      vi = a3i - a7i;
+      const f0r = sr + ur,
+        f0i = si + ui,
+        f2r = sr - ur,
+        f2i = si - ui;
+      const g1r = tr + vi,
+        g1i = ti - vr,
+        g3r = tr - vi,
+        g3i = ti + vr;
+      // W8¹ O1 = (1 − i)/√2 O1, W8² O2 = −i O2, W8³ O3 = −(1 + i)/√2 O3
+      const f1r = H * (g1r + g1i),
+        f1i = H * (g1i - g1r);
+      const f2xr = f2i,
+        f2xi = -f2r;
+      const f3r = H * (g3i - g3r),
+        f3i = -H * (g3r + g3i);
+      yr[o0 + k] = e0r + f0r;
+      yi[o0 + k] = e0i + f0i;
+      {
+        const er = e1r + f1r;
+        const ei = e1i + f1i;
+        const wr = tw[t + 0]!;
+        const wi = tw[t + 1]!;
+        yr[o0 + 1 * s + k] = er * wr - ei * wi;
+        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e2r + f2xr;
+        const ei = e2i + f2xi;
+        const wr = tw[t + 2]!;
+        const wi = tw[t + 3]!;
+        yr[o0 + 2 * s + k] = er * wr - ei * wi;
+        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e3r + f3r;
+        const ei = e3i + f3i;
+        const wr = tw[t + 4]!;
+        const wi = tw[t + 5]!;
+        yr[o0 + 3 * s + k] = er * wr - ei * wi;
+        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e0r - f0r;
+        const ei = e0i - f0i;
+        const wr = tw[t + 6]!;
+        const wi = tw[t + 7]!;
+        yr[o0 + 4 * s + k] = er * wr - ei * wi;
+        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e1r - f1r;
+        const ei = e1i - f1i;
+        const wr = tw[t + 8]!;
+        const wi = tw[t + 9]!;
+        yr[o0 + 5 * s + k] = er * wr - ei * wi;
+        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e2r - f2xr;
+        const ei = e2i - f2xi;
+        const wr = tw[t + 10]!;
+        const wi = tw[t + 11]!;
+        yr[o0 + 6 * s + k] = er * wr - ei * wi;
+        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+      }
+      {
+        const er = e3r - f3r;
+        const ei = e3i - f3i;
+        const wr = tw[t + 12]!;
+        const wi = tw[t + 13]!;
+        yr[o0 + 7 * s + k] = er * wr - ei * wi;
+        yi[o0 + 7 * s + k] = er * wi + ei * wr;
+      }
+    }
+  }
+};

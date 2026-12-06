@@ -152,6 +152,10 @@ const stride = (n: number, radices: ReadonlyArray<number>, from: number): number
   radices.slice(0, from).reduce((rest, p) => rest / p, n);
 
 const pass = (p: number, m: number, s: number, twiddles: Float64Array, offset: number): Pass => {
+  if (p === 8 && s === 1) {
+    return (xr, xi, yr, yi) => Passes.radix8First(xr, xi, yr, yi, m, twiddles, offset);
+  }
+  if (p === 4 && m === 1) return (xr, xi, yr, yi) => Passes.radix4Last(xr, xi, yr, yi, s);
   const unrolledPass = unrolled[p];
   if (unrolledPass !== undefined) {
     return (xr, xi, yr, yi) => unrolledPass(xr, xi, yr, yi, m, s, twiddles, offset);
