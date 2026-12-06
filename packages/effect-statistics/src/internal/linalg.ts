@@ -219,45 +219,154 @@ export interface Qr {
 }
 
 /**
- * Reflects column `k` of `w` onto its diagonal, applying the reflection to
- * the columns right of it, and stores the unit Householder vector in `v`.
+ * Householder reflections of an `m × n` matrix, `m ≥ n`, column-major so each
+ * reflection reads contiguous memory: `R` on and above `w`'s diagonal, and
+ * column `k` of `v` the unit reflector `H_k = I − 2·v·vᵀ`, zero above row `k`.
  */
-const householderStep = (w: Float64Array, v: Float64Array, m: number, n: number, k: number) => {
-  let norm = 0;
-  for (let i = k; i < m; i++) norm = Math.hypot(norm, w[i * n + k]!);
-  if (norm === 0) return;
-  const alpha = w[k * n + k]! > 0 ? -norm : norm;
-  let vnorm2 = 0;
-  for (let i = k; i < m; i++) {
-    const x = w[i * n + k]! - (i === k ? alpha : 0);
-    v[i * n + k] = x;
-    vnorm2 += x * x;
-  }
-  const scale = Math.sqrt(vnorm2);
-  for (let i = k; i < m; i++) v[i * n + k]! /= scale;
-  for (let j = k; j < n; j++) reflect(v, w, m, n, k, j);
+interface Householder {
+  readonly m: number;
+  readonly n: number;
+  readonly w: Float64Array;
+  readonly v: Float64Array;
+}
+
+/** The Euclidean norm of `x[from, to)`, rescaled only when squaring would overflow or underflow. */
+const norm2 = (x: Float64Array, from: number, to: number): number => {
+  let s = 0;
+  for (let i = from; i < to; i++) s += x[i]! * x[i]!;
+  if (s > 1e-280 && s < 1e280) return Math.sqrt(s);
+  let scale = 0;
+  for (let i = from; i < to; i++) scale = Math.max(scale, Math.abs(x[i]!));
+  if (scale === 0 || !Number.isFinite(scale)) return scale;
+  s = 0;
+  for (let i = from; i < to; i++) s += (x[i]! / scale) ** 2;
+  return scale * Math.sqrt(s);
 };
 
-/** Applies `I − 2·v·vᵀ` (column `k` of `v`) to column `j` of `x`. */
-const reflect = (v: Float64Array, x: Float64Array, m: number, n: number, k: number, j: number) => {
+/** Applies the reflector in `v[vk + k, vk + m)` to `x[xj + k, xj + m)`. */
+const reflect = (
+  v: Float64Array,
+  vk: number,
+  x: Float64Array,
+  xj: number,
+  k: number,
+  m: number,
+): void => {
   let dot = 0;
-  for (let i = k; i < m; i++) dot += v[i * n + k]! * x[i * n + j]!;
+  for (let i = k; i < m; i++) dot += v[vk + i]! * x[xj + i]!;
   if (dot === 0) return;
-  for (let i = k; i < m; i++) x[i * n + j]! -= 2 * dot * v[i * n + k]!;
+  const d = 2 * dot;
+  for (let i = k; i < m; i++) x[xj + i]! -= d * v[vk + i]!;
+};
+
+/**
+ * Applies the reflector in column `vk` of `v` to columns `j..to-1` of the
+ * column-major `x` (`m` rows), four columns to a pass over `v`. Each column
+ * gets exactly the arithmetic `reflect` would give it.
+ */
+const reflectColumns = (
+  v: Float64Array,
+  vk: number,
+  x: Float64Array,
+  j: number,
+  to: number,
+  k: number,
+  m: number,
+): void => {
+  for (; j + 3 < to; j += 4) {
+    const x0 = j * m;
+    const x1 = x0 + m;
+    const x2 = x1 + m;
+    const x3 = x2 + m;
+    let d0 = 0;
+    let d1 = 0;
+    let d2 = 0;
+    let d3 = 0;
+    for (let i = k; i < m; i++) {
+      const vi = v[vk + i]!;
+      d0 += vi * x[x0 + i]!;
+      d1 += vi * x[x1 + i]!;
+      d2 += vi * x[x2 + i]!;
+      d3 += vi * x[x3 + i]!;
+    }
+    d0 *= 2;
+    d1 *= 2;
+    d2 *= 2;
+    d3 *= 2;
+    for (let i = k; i < m; i++) {
+      const vi = v[vk + i]!;
+      x[x0 + i]! -= d0 * vi;
+      x[x1 + i]! -= d1 * vi;
+      x[x2 + i]! -= d2 * vi;
+      x[x3 + i]! -= d3 * vi;
+    }
+  }
+  for (; j < to; j++) reflect(v, vk, x, j * m, k, m);
+};
+
+const householder = (a: Float64Array, m: number, n: number): Householder => {
+  const w = new Float64Array(m * n);
+  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) w[j * m + i] = a[i * n + j]!;
+  const v = new Float64Array(m * n);
+  for (let k = 0; k < n; k++) {
+    const col = k * m;
+    const norm = norm2(w, col + k, col + m);
+    if (norm === 0) continue;
+    const alpha = w[col + k]! > 0 ? -norm : norm;
+    v[col + k] = w[col + k]! - alpha;
+    for (let i = k + 1; i < m; i++) v[col + i] = w[col + i]!;
+    const scale = norm2(v, col + k, col + m);
+    for (let i = k; i < m; i++) v[col + i]! /= scale;
+    reflectColumns(v, col, w, k, n, k, m);
+  }
+  return { m, n, w, v };
+};
+
+/** `R` from the reflected matrix, row-major `n × n`. */
+const upperOf = ({ m, n, w }: Householder): Float64Array => {
+  const r = new Float64Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i <= j; i++) r[i * n + j] = w[j * m + i]!;
+  return r;
 };
 
 /** Householder QR of `a` (`m × n`, `m ≥ n`). */
 export const qr = (a: Float64Array, m: number, n: number): Qr => {
-  const w = Float64Array.from(a);
-  const v = new Float64Array(m * n);
-  for (let k = 0; k < n; k++) householderStep(w, v, m, n, k);
-  const r = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) for (let j = i; j < n; j++) r[i * n + j] = w[i * n + j]!;
-  // Q = H₀·H₁·…·Hₙ₋₁ applied to the first n columns of the identity.
+  const h = householder(a, m, n);
+  // Q = H₀·H₁·…·Hₙ₋₁ applied to the first n columns of the identity. Column
+  // `j < k` is still `e_j` when `H_k` is applied, which leaves it alone.
+  const qt = new Float64Array(m * n);
+  for (let j = 0; j < n; j++) qt[j * m + j] = 1;
+  for (let k = n - 1; k >= 0; k--) reflectColumns(h.v, k * m, qt, k, n, k, m);
   const q = new Float64Array(m * n);
-  for (let i = 0; i < n; i++) q[i * n + i] = 1;
-  for (let k = n - 1; k >= 0; k--) for (let j = 0; j < n; j++) reflect(v, q, m, n, k, j);
-  return { q, r };
+  for (let j = 0; j < n; j++) for (let i = 0; i < m; i++) q[i * n + j] = qt[j * m + i]!;
+  return { q, r: upperOf(h) };
+};
+
+/** `R` of a QR factorisation and the least-squares solution it gives. */
+export interface QrSolution {
+  readonly r: Float64Array;
+  readonly solution: Float64Array;
+}
+
+/** `R` of `a`'s QR (`m × n`, `m ≥ n`), without forming `Q`. */
+export const qrUpper = (a: Float64Array, m: number, n: number): Float64Array =>
+  upperOf(householder(a, m, n));
+
+/**
+ * `R` of `a`'s QR and `x = R⁻¹·Qᵀ·b`, the least-squares solution of
+ * `a·x ≈ b`, without forming `Q`. `x` is meaningless when `R` is singular.
+ */
+export const qrSolve = (
+  a: Float64Array,
+  m: number,
+  n: number,
+  b: ArrayLike<number>,
+): QrSolution => {
+  const h = householder(a, m, n);
+  const qtb = Float64Array.from(b);
+  for (let k = 0; k < n; k++) reflect(h.v, k * m, qtb, 0, k, m);
+  const r = upperOf(h);
+  return { r, solution: upperSolve(r, n, qtb.slice(0, n)) };
 };
 
 /** Solves `R·x = y` for upper-triangular `R` (`n × n`), in place. */

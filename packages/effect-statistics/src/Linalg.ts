@@ -616,22 +616,16 @@ export const leastSquares = (
   b: ArrayLike<number>,
 ): Result.Result<LeastSquares, SingularMatrixError> => {
   require(b.length === a.rows, "leastSquares", `needs ${a.rows} entries, got ${b.length}`);
-  const { q, r } = qr(a);
+  require(a.rows >=
+    a.cols, "leastSquares", `needs at least as many rows as columns, got ${shape(a)}`);
   const n = a.cols;
+  const { r: rData, solution } = Kernel.qrSolve(a.data, a.rows, n, b);
+  const r = make(n, n, rData);
   const diagonalScale = Kernel.maxAbs(r.data);
   const rankDeficient = Array.from({ length: n }, (_, i) => Math.abs(r.data[i * n + i] ?? 0)).some(
     (d) => !(d > Math.max(a.rows, n) * 2.220446049250313e-16 * diagonalScale),
   );
   if (rankDeficient) return Result.fail(new SingularMatrixError({ operation: "leastSquares" }));
-  const qtb = Kernel.matmul(
-    Kernel.transpose(q.data, a.rows, n, new Float64Array(q.data.length)),
-    Float64Array.from(b),
-    n,
-    a.rows,
-    1,
-    new Float64Array(n),
-  );
-  const solution = Kernel.upperSolve(r.data, n, qtb);
   const fitted = multiplyVector(a, solution);
   const residualSumOfSquares = Array.from(fitted, (f, i) => ((b[i] ?? 0) - f) ** 2).reduce(
     (s, x) => s + x,

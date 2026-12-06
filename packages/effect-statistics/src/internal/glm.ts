@@ -173,11 +173,8 @@ const step = (problem: Problem, eta: Float64Array, mu: Float64Array) => {
     const d = problem.link.derivative(eta[i]!);
     z[i] = (eta[i]! - problem.offset[i]! + (problem.y[i]! - mu[i]!) / d) * sqrtW[i]!;
   }
-  const { q, r } = Linalg.qr(sx, n, p);
-  if (rankDeficient(r, n, p)) return undefined;
-  const qtz = new Float64Array(p);
-  for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) qtz[j]! += q[i * p + j]! * z[i]!;
-  return Linalg.upperSolve(r, p, qtz);
+  const { r, solution } = Linalg.qrSolve(sx, n, p, z);
+  return rankDeficient(r, n, p) ? undefined : solution;
 };
 
 /**

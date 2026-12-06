@@ -315,7 +315,7 @@ export const fit = (
   }
   const { n, p } = problem;
   const { sqrtW, sx } = Kernel.whitened(problem, state.eta, state.mu);
-  const { r } = LinalgKernel.qr(sx, n, p);
+  const r = LinalgKernel.qrUpper(sx, n, p);
   if (Kernel.rankDeficient(r, n, p)) {
     return Result.fail(new Linalg.SingularMatrixError({ operation: "Glm.fit" }));
   }
