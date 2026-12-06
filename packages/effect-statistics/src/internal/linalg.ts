@@ -11,7 +11,10 @@ import * as Order from "effect/Order";
 
 const EPS = 2.220446049250313e-16;
 
-/** `out = a · b` for `a` of `m × k` and `b` of `k × n`, in i-k-j order so the inner loop is contiguous. */
+/**
+ * `out = a · b` for `a` of `m × k` and `b` of `k × n`. Each output entry sums
+ * `a[i, p] · b[p, j]` in order of `p`, so results don't depend on blocking.
+ */
 export const matmul = (
   a: Float64Array,
   b: Float64Array,
@@ -20,15 +23,151 @@ export const matmul = (
   n: number,
   out: Float64Array,
 ): Float64Array => {
-  out.fill(0);
-  for (let i = 0; i < m; i++) {
-    const row = i * n;
-    for (let p = 0; p < k; p++) {
-      const aip = a[i * k + p]!;
-      if (aip === 0) continue;
-      const brow = p * n;
-      for (let j = 0; j < n; j++) out[row + j]! += aip * b[brow + j]!;
+  if (n === 1) return matvec(a, b, m, k, out);
+  const n4 = n - (n % 4);
+  // Columns `j..j+3` of `b`, packed so the micro-kernel reads them contiguously.
+  const panel = new Float64Array(4 * k);
+  for (let j = 0; j < n4; j += 4) {
+    for (let p = 0, q = 0; p < k; p++, q += 4) {
+      const r = p * n + j;
+      panel[q] = b[r]!;
+      panel[q + 1] = b[r + 1]!;
+      panel[q + 2] = b[r + 2]!;
+      panel[q + 3] = b[r + 3]!;
     }
+    const m4 = m - (m % 4);
+    for (let i = 0; i < m4; i += 4) block4x4(a, panel, k, n, i, j, out);
+    for (let i = m4; i < m; i++) block1x4(a, panel, k, n, i, j, out);
+  }
+  for (let j = n4; j < n; j++) {
+    for (let i = 0; i < m; i++) {
+      let s = 0;
+      for (let p = 0, r = i * k; p < k; p++) s += a[r + p]! * b[p * n + j]!;
+      out[i * n + j] = s;
+    }
+  }
+  return out;
+};
+
+/** Rows `i..i+3` by panel columns `j..j+3`, in sixteen accumulators. */
+const block4x4 = (
+  a: Float64Array,
+  panel: Float64Array,
+  k: number,
+  n: number,
+  i: number,
+  j: number,
+  out: Float64Array,
+): void => {
+  const r0 = i * k;
+  const r1 = r0 + k;
+  const r2 = r1 + k;
+  const r3 = r2 + k;
+  let c00 = 0;
+  let c01 = 0;
+  let c02 = 0;
+  let c03 = 0;
+  let c10 = 0;
+  let c11 = 0;
+  let c12 = 0;
+  let c13 = 0;
+  let c20 = 0;
+  let c21 = 0;
+  let c22 = 0;
+  let c23 = 0;
+  let c30 = 0;
+  let c31 = 0;
+  let c32 = 0;
+  let c33 = 0;
+  for (let p = 0, q = 0; p < k; p++, q += 4) {
+    const a0 = a[r0 + p]!;
+    const a1 = a[r1 + p]!;
+    const a2 = a[r2 + p]!;
+    const a3 = a[r3 + p]!;
+    const b0 = panel[q]!;
+    const b1 = panel[q + 1]!;
+    const b2 = panel[q + 2]!;
+    const b3 = panel[q + 3]!;
+    c00 += a0 * b0;
+    c01 += a0 * b1;
+    c02 += a0 * b2;
+    c03 += a0 * b3;
+    c10 += a1 * b0;
+    c11 += a1 * b1;
+    c12 += a1 * b2;
+    c13 += a1 * b3;
+    c20 += a2 * b0;
+    c21 += a2 * b1;
+    c22 += a2 * b2;
+    c23 += a2 * b3;
+    c30 += a3 * b0;
+    c31 += a3 * b1;
+    c32 += a3 * b2;
+    c33 += a3 * b3;
+  }
+  const o0 = i * n + j;
+  const o1 = o0 + n;
+  const o2 = o1 + n;
+  const o3 = o2 + n;
+  out[o0] = c00;
+  out[o0 + 1] = c01;
+  out[o0 + 2] = c02;
+  out[o0 + 3] = c03;
+  out[o1] = c10;
+  out[o1 + 1] = c11;
+  out[o1 + 2] = c12;
+  out[o1 + 3] = c13;
+  out[o2] = c20;
+  out[o2 + 1] = c21;
+  out[o2 + 2] = c22;
+  out[o2 + 3] = c23;
+  out[o3] = c30;
+  out[o3 + 1] = c31;
+  out[o3 + 2] = c32;
+  out[o3 + 3] = c33;
+};
+
+/** Row `i` by panel columns `j..j+3`. */
+const block1x4 = (
+  a: Float64Array,
+  panel: Float64Array,
+  k: number,
+  n: number,
+  i: number,
+  j: number,
+  out: Float64Array,
+): void => {
+  const r0 = i * k;
+  let c0 = 0;
+  let c1 = 0;
+  let c2 = 0;
+  let c3 = 0;
+  for (let p = 0, q = 0; p < k; p++, q += 4) {
+    const a0 = a[r0 + p]!;
+    c0 += a0 * panel[q]!;
+    c1 += a0 * panel[q + 1]!;
+    c2 += a0 * panel[q + 2]!;
+    c3 += a0 * panel[q + 3]!;
+  }
+  const o = i * n + j;
+  out[o] = c0;
+  out[o + 1] = c1;
+  out[o + 2] = c2;
+  out[o + 3] = c3;
+};
+
+/** `out = a · x` for `a` of `m × k`: one dot product per row. */
+const matvec = (
+  a: Float64Array,
+  x: Float64Array,
+  m: number,
+  k: number,
+  out: Float64Array,
+): Float64Array => {
+  for (let i = 0; i < m; i++) {
+    let s = 0;
+    for (let p = 0, r = i * k; p < k; p++) s += a[r + p]! * x[p]!;
+    out[i] = s;
   }
   return out;
 };
