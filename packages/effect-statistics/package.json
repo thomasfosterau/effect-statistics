@@ -143,6 +143,11 @@
       "types": "./dist/Test.d.ts",
       "default": "./dist/Test.js"
     },
+    "./Validation": {
+      "effect-statistics-source": "./src/Validation.ts",
+      "types": "./dist/Validation.d.ts",
+      "default": "./dist/Validation.js"
+    },
     "./Variational": {
       "effect-statistics-source": "./src/Variational.ts",
       "types": "./dist/Variational.d.ts",

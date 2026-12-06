@@ -5,12 +5,12 @@ export default defineConfig({
     // One ESM module and declaration file per public module, so each is
     // importable by its PascalCase subpath and tree-shakes on its own.
     entry: {
-      index: "src/index.ts",
       Autodiff: "src/Autodiff.ts",
       Distribution: "src/Distribution.ts",
       Draws: "src/Draws.ts",
       Fft: "src/Fft.ts",
       Glm: "src/Glm.ts",
+      index: "src/index.ts",
       Integrate: "src/Integrate.ts",
       Interpolate: "src/Interpolate.ts",
       Linalg: "src/Linalg.ts",
@@ -28,6 +28,7 @@ export default defineConfig({
       Summary: "src/Summary.ts",
       Survey: "src/Survey.ts",
       Test: "src/Test.ts",
+      Validation: "src/Validation.ts",
       Variational: "src/Variational.ts",
     },
     platform: "neutral",
