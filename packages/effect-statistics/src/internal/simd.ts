@@ -10,15 +10,11 @@
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { hex } from "./wasm/kernels.ts";
-
-interface Memory {
-  readonly buffer: ArrayBuffer;
-  grow(pages: number): number;
-}
+import * as Load from "./wasm/load.ts";
 
 /** The exports of `kernels.wat`. */
 interface Kernels {
-  readonly memory: Memory;
+  readonly memory: Load.Memory;
   readonly matmul: (
     a: number,
     b: number,
@@ -100,45 +96,13 @@ export interface SimdWorkspace extends Workspace {
   readonly project: Project;
 }
 
-/** A compiled `WebAssembly.Module`, opaque here. */
-interface CompiledModule {
-  readonly brand?: "WebAssembly.Module";
-}
+const kernelNames = ["matmul", "subtract", "reflect", "sweep", "project"] as const;
 
-/** The kernels import nothing. */
-interface Imports {}
-
-/** The parts of the `WebAssembly` global used here: the package compiles without DOM types. */
-interface WebAssemblyApi {
-  readonly Module: new (bytes: Uint8Array) => CompiledModule;
-  readonly Instance: new (
-    module: CompiledModule,
-    imports: Imports,
-  ) => { readonly exports: Kernels };
-}
-
-const bytes = (): Uint8Array => {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
-  return out;
-};
-
-/** Throws where the embedder forbids compiling WebAssembly from bytes. */
-const compile = Option.liftThrowable(
-  (api: WebAssemblyApi): Kernels => new api.Instance(new api.Module(bytes()), {}).exports,
-);
-
-/** Throws a `RangeError` when the memory can't grow that far. */
-const grow = Option.liftThrowable((memory: Memory, pages: number) => memory.grow(pages));
-
-/** Whether `u` looks like the `WebAssembly` global; `compile` catches the rest. */
-const isWebAssembly = (u: unknown): u is WebAssemblyApi =>
-  P.isObject(u) && P.hasProperty(u, "Module") && P.hasProperty(u, "Instance");
-
-const instantiate = (): Option.Option<Kernels> => {
-  const api: unknown = Object.getOwnPropertyDescriptor(globalThis, "WebAssembly")?.value;
-  return isWebAssembly(api) ? compile(api) : Option.none();
-};
+/** Whether `u` has the memory and every kernel `kernels.wat` exports. */
+const isKernels = (u: unknown): u is Kernels =>
+  P.isObject(u) &&
+  P.hasProperty(u, "memory") &&
+  kernelNames.every((name) => P.hasProperty(u, name) && P.isFunction(u[name]));
 
 /** The kernels once first used: `None` where they can't compile. */
 interface Loaded {
@@ -149,14 +113,11 @@ const loaded: Loaded = {};
 
 /** The kernels and their memory as f64s, holding at least `doubles`. */
 const reserve = (doubles: number): Option.Option<readonly [Kernels, Float64Array]> =>
-  Option.flatMap((loaded.kernels ??= instantiate()), (kernels) => {
-    const missing = doubles * 8 - kernels.memory.buffer.byteLength;
-    const room = missing > 0 ? grow(kernels.memory, Math.ceil(missing / 65536)) : Option.some(0);
-    return Option.map(
-      room,
-      () => [kernels, new Float64Array(kernels.memory.buffer, 0, doubles)] as const,
-    );
-  });
+  Option.flatMap((loaded.kernels ??= Load.instantiate(hex, isKernels)), (kernels) =>
+    Load.reserve(kernels.memory, doubles * 8)
+      ? Option.some([kernels, new Float64Array(kernels.memory.buffer, 0, doubles)] as const)
+      : Option.none(),
+  );
 
 /**
  * `out = a · b` for rows `i < m4` and columns `j < n4` (multiples of four),
