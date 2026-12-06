@@ -53,6 +53,11 @@
       "types": "./dist/Fft.d.ts",
       "default": "./dist/Fft.js"
     },
+    "./Formula": {
+      "effect-statistics-source": "./src/Formula.ts",
+      "types": "./dist/Formula.d.ts",
+      "default": "./dist/Formula.js"
+    },
     "./Glm": {
       "effect-statistics-source": "./src/Glm.ts",
       "types": "./dist/Glm.d.ts",
