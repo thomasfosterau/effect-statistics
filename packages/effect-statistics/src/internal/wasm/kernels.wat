@@ -173,15 +173,62 @@
   ;; Applies the Householder reflector I − 2·v·vᵀ to $cols columns (an even
   ;; number) of the row-major block at $w, $rows rows with row stride $ld
   ;; elements: for each column, d = Σᵢ v[i]·w[i, j] in order of i, then
-  ;; w[i, j] −= (2·d)·v[i]. The columns go in fours, then a final pair, each
+  ;; w[i, j] −= (2·d)·v[i]. The columns go in eights, fours, then a final pair, each
   ;; column in its own f64x2 lane, so every column gets exactly the scalar
   ;; arithmetic.
   (func (export "reflect")
     (param $v i32) (param $w i32) (param $ld i32) (param $rows i32) (param $cols i32)
     (local $ls i32) (local $j i32) (local $i i32) (local $vp i32) (local $wp i32)
-    (local $x v128) (local $d0 v128) (local $d1 v128)
+    (local $x v128) (local $d0 v128) (local $d1 v128) (local $d2 v128) (local $d3 v128)
     (local.set $ls (i32.shl (local.get $ld) (i32.const 3)))
     (local.set $j (i32.const 0))
+    (block $eights_done
+      (loop $eights
+        (br_if $eights_done (i32.gt_u (i32.add (local.get $j) (i32.const 8)) (local.get $cols)))
+        (local.set $d0 (v128.const i64x2 0 0))
+        (local.set $d1 (v128.const i64x2 0 0))
+        (local.set $d2 (v128.const i64x2 0 0))
+        (local.set $d3 (v128.const i64x2 0 0))
+        (local.set $vp (local.get $v))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $dot8_done
+          (br_if $dot8_done (i32.eqz (local.get $i)))
+          (loop $dot8
+            (local.set $x (v128.load64_splat (local.get $vp)))
+            (local.set $d0 (f64x2.add (local.get $d0) (f64x2.mul (local.get $x) (v128.load (local.get $wp)))))
+            (local.set $d1 (f64x2.add (local.get $d1) (f64x2.mul (local.get $x) (v128.load offset=16 (local.get $wp)))))
+            (local.set $d2 (f64x2.add (local.get $d2) (f64x2.mul (local.get $x) (v128.load offset=32 (local.get $wp)))))
+            (local.set $d3 (f64x2.add (local.get $d3) (f64x2.mul (local.get $x) (v128.load offset=48 (local.get $wp)))))
+            (local.set $vp (i32.add (local.get $vp) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $dot8 (local.get $i))))
+        (local.set $d0 (f64x2.add (local.get $d0) (local.get $d0)))
+        (local.set $d1 (f64x2.add (local.get $d1) (local.get $d1)))
+        (local.set $d2 (f64x2.add (local.get $d2) (local.get $d2)))
+        (local.set $d3 (f64x2.add (local.get $d3) (local.get $d3)))
+        (local.set $vp (local.get $v))
+        (local.set $wp (i32.add (local.get $w) (i32.shl (local.get $j) (i32.const 3))))
+        (local.set $i (local.get $rows))
+        (block $update8_done
+          (br_if $update8_done (i32.eqz (local.get $i)))
+          (loop $update8
+            (local.set $x (v128.load64_splat (local.get $vp)))
+            (v128.store (local.get $wp)
+              (f64x2.sub (v128.load (local.get $wp)) (f64x2.mul (local.get $d0) (local.get $x))))
+            (v128.store offset=16 (local.get $wp)
+              (f64x2.sub (v128.load offset=16 (local.get $wp)) (f64x2.mul (local.get $d1) (local.get $x))))
+            (v128.store offset=32 (local.get $wp)
+              (f64x2.sub (v128.load offset=32 (local.get $wp)) (f64x2.mul (local.get $d2) (local.get $x))))
+            (v128.store offset=48 (local.get $wp)
+              (f64x2.sub (v128.load offset=48 (local.get $wp)) (f64x2.mul (local.get $d3) (local.get $x))))
+            (local.set $vp (i32.add (local.get $vp) (i32.const 8)))
+            (local.set $wp (i32.add (local.get $wp) (local.get $ls)))
+            (local.set $i (i32.sub (local.get $i) (i32.const 1)))
+            (br_if $update8 (local.get $i))))
+        (local.set $j (i32.add (local.get $j) (i32.const 8)))
+        (br $eights)))
     (block $quads_done
       (loop $quads
         (br_if $quads_done (i32.gt_u (i32.add (local.get $j) (i32.const 4)) (local.get $cols)))
