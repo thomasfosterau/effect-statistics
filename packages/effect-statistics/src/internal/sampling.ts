@@ -15,23 +15,58 @@ export interface Writable {
   [index: number]: number;
 }
 
-const TWO_PI = 2 * Math.PI;
+// The ziggurat's base-layer edge and the area of each of its 256 layers.
+const ZIGGURAT_R = 3.6541528853610088;
+const ZIGGURAT_V = 0.00492867323399;
+const LAYERS = 256;
 
-/** One standard normal by Box–Muller (`1 - u` keeps the logarithm finite). @internal */
-export const standardNormal = (u: Uniform): number =>
-  Math.sqrt(-2 * Math.log(1 - u.nextDouble())) * Math.cos(TWO_PI * u.nextDouble());
+/** The ziggurat's layer edges `x` (`x[0]` the base layer's equivalent width) and `f = φ(x)` unnormalised. */
+const zigguratTables = () => {
+  const x = new Float64Array(LAYERS + 1);
+  const f = new Float64Array(LAYERS + 1);
+  const density = (t: number) => Math.exp(-0.5 * t * t);
+  x[0] = ZIGGURAT_V / density(ZIGGURAT_R);
+  x[1] = ZIGGURAT_R;
+  for (let i = 1; i < LAYERS - 1; i++)
+    x[i + 1] = Math.sqrt(-2 * Math.log(ZIGGURAT_V / x[i]! + density(x[i]!)));
+  x[LAYERS] = 0;
+  for (let i = 0; i <= LAYERS; i++) f[i] = density(x[i]!);
+  return { x, f };
+};
+const { x: ZX, f: ZF } = zigguratTables();
 
-/** Fills `out` with `mean + sd · N(0, 1)`, using both values of each Box–Muller pair. @internal */
-export const fillNormal = (u: Uniform, out: Writable, mean: number, sd: number): void => {
-  const n = out.length;
-  let i = 0;
-  for (; i + 1 < n; i += 2) {
-    const r = sd * Math.sqrt(-2 * Math.log(1 - u.nextDouble()));
-    const theta = TWO_PI * u.nextDouble();
-    out[i] = mean + r * Math.cos(theta);
-    out[i + 1] = mean + r * Math.sin(theta);
+/**
+ * One standard normal by Marsaglia and Tsang's ziggurat (256 layers, as
+ * NumPy): one uniform supplies the layer, the sign and the abscissa (44
+ * bits), and about 99% of draws need nothing more. @internal
+ */
+export const standardNormal = (u: Uniform): number => {
+  for (;;) {
+    const scaled = u.nextDouble() * (2 * LAYERS);
+    const j = scaled | 0;
+    const i = j >> 1;
+    // The lowest bit is the sign, applied without a branch: a random sign
+    // mispredicts half the time.
+    const sign = 1 - 2 * (j & 1);
+    const x = (scaled - j) * ZX[i]!;
+    if (x < ZX[i + 1]!) return sign * x;
+    if (i === 0) {
+      let a: number;
+      let b: number;
+      do {
+        a = -Math.log(1 - u.nextDouble()) / ZIGGURAT_R;
+        b = -Math.log(1 - u.nextDouble());
+      } while (b + b < a * a);
+      return sign * (ZIGGURAT_R + a);
+    }
+    if (ZF[i + 1]! + u.nextDouble() * (ZF[i]! - ZF[i + 1]!) < Math.exp(-0.5 * x * x))
+      return sign * x;
   }
-  if (i < n) out[i] = mean + sd * standardNormal(u);
+};
+
+/** Fills `out` with `mean + sd · N(0, 1)`. @internal */
+export const fillNormal = (u: Uniform, out: Writable, mean: number, sd: number): void => {
+  for (let i = 0; i < out.length; i++) out[i] = mean + sd * standardNormal(u);
 };
 
 /**
