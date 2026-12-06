@@ -254,9 +254,13 @@ export const transformed = (
 interface RealPlan {
   /** e^(−2πik/n) for k ≤ n/2, interleaved (re, im). */
   readonly w: Float64Array;
-  /** Scratch for the half-length transform of `realInverseEven`. */
+  /** Scratch: a half spectrum, and two halves for the transforms. */
+  readonly xr: Float64Array;
+  readonly xi: Float64Array;
   readonly zr: Float64Array;
   readonly zi: Float64Array;
+  readonly yr: Float64Array;
+  readonly yi: Float64Array;
 }
 
 const makeRealPlan = (n: number): RealPlan => {
@@ -266,7 +270,15 @@ const makeRealPlan = (n: number): RealPlan => {
     w[2 * k] = Math.cos((2 * Math.PI * k) / n);
     w[2 * k + 1] = -Math.sin((2 * Math.PI * k) / n);
   }
-  return { w, zr: new Float64Array(half), zi: new Float64Array(half) };
+  return {
+    w,
+    xr: new Float64Array(half + 1),
+    xi: new Float64Array(half + 1),
+    zr: new Float64Array(half),
+    zi: new Float64Array(half),
+    yr: new Float64Array(half),
+    yi: new Float64Array(half),
+  };
 };
 
 /** Two arrays of length n in one allocation, which is what costs. */
@@ -281,15 +293,17 @@ const split = (n: number): Split => {
  */
 export const realForwardEven = (x: ArrayLike<number>, n: number): Split => {
   const half = n >> 1;
-  const { im: zi, re: zr } = split(half + 1);
+  const plan = cached(realPlans, n, makeRealPlan);
+  const { w } = plan;
+  // Pack the even and odd samples into the plan's scratch, then transform into the result.
   for (let j = 0; j < half; j++) {
-    zr[j] = x[2 * j] ?? 0;
-    zi[j] = x[2 * j + 1] ?? 0;
+    plan.zr[j] = x[2 * j] ?? 0;
+    plan.zi[j] = x[2 * j + 1] ?? 0;
   }
-  forward(zr.subarray(0, half), zi.subarray(0, half));
+  const { im: zi, re: zr } = split(half + 1);
+  forward(plan.zr, plan.zi, zr.subarray(0, half), zi.subarray(0, half));
   zr[half] = zr[0]!;
   zi[half] = zi[0]!;
-  const { w } = cached(realPlans, n, makeRealPlan);
   // Pair k with half − k so both are read before either is written.
   for (let k = 0; 2 * k <= half; k++) {
     const j = half - k;
@@ -319,23 +333,36 @@ export const realForwardEven = (x: ArrayLike<number>, n: number): Split => {
 
 /**
  * The real signal of even length n with the non-negative frequencies (re,
- * im)[0..n/2], unscaled: n times NumPy's `irfft`. Missing frequencies are
- * zero, and the imaginary parts at 0 and n/2 are ignored, as `irfft` does.
+ * im)[0..n/2], times `by` (1/n for NumPy's `irfft`), and only its first
+ * `keep` samples. Missing frequencies are zero, and the imaginary parts at 0
+ * and n/2 are ignored, as `irfft` does.
  */
 export const realInverseEven = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
   n: number,
+  by: number,
+  keep = n,
 ): Float64Array => {
   const half = n >> 1;
-  const { w, zi, zr } = cached(realPlans, n, makeRealPlan);
-  const spectrum = (k: number, part: ArrayLike<number>) => (k < re.length ? (part[k] ?? 0) : 0);
+  const plan = cached(realPlans, n, makeRealPlan);
+  const { w, xi, xr, zi, zr } = plan;
+  // The spectrum padded or truncated to half + 1, as irfft reads it.
+  const m = Math.min(re.length, half + 1);
+  for (let k = 0; k < m; k++) {
+    xr[k] = re[k]!;
+    xi[k] = im[k] ?? 0;
+  }
+  xr.fill(0, m);
+  xi.fill(0, m);
+  xi[0] = 0;
+  xi[half] = 0;
   for (let k = 0; 2 * k <= half; k++) {
     const j = half - k;
-    const pr = spectrum(k, re);
-    const pi = k === 0 ? 0 : spectrum(k, im);
-    const qr = spectrum(j, re);
-    const qi = j === half ? 0 : spectrum(j, im);
+    const pr = xr[k]!;
+    const pi = xi[k]!;
+    const qr = xr[j]!;
+    const qi = xi[j]!;
     // E = (Xₖ + conj Xⱼ), O = (Xₖ − conj Xⱼ) conj(wᵏ); Zₖ = E + iO (times 2).
     const er = pr + qr;
     const ei = pi - qi;
@@ -355,11 +382,11 @@ export const realInverseEven = (
       zi[j] = -ei + or;
     }
   }
-  inverse(zr, zi);
-  const out = new Float64Array(n);
-  for (let j = 0; j < half; j++) {
-    out[2 * j] = zr[j]!;
-    out[2 * j + 1] = zi[j]!;
+  inverse(zr, zi, plan.yr, plan.yi);
+  const out = new Float64Array(Math.min(n, keep));
+  for (let j = 0; 2 * j < out.length; j++) {
+    out[2 * j] = plan.yr[j]! * by;
+    if (2 * j + 1 < out.length) out[2 * j + 1] = plan.yi[j]! * by;
   }
   return out;
 };
@@ -370,11 +397,6 @@ export const scaleSplit = (x: Split, by: number): void => {
     re[i] = re[i]! * by;
     im[i] = im[i]! * by;
   }
-};
-
-export const scale = (x: Float64Array, by: number): Float64Array => {
-  for (let i = 0; i < x.length; i++) x[i] = x[i]! * by;
-  return x;
 };
 
 /** a ← a · b, elementwise over a's length. */
