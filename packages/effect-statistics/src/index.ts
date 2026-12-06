@@ -202,6 +202,13 @@ export * as Summary from "./Summary.ts";
 export * as Survey from "./Survey.ts";
 
 /**
+ * Survival analysis for right-censored times: Kaplan–Meier, log-rank, Cox and parametric models.
+ *
+ * @since 0.3.0
+ */
+export * as Survival from "./Survival.ts";
+
+/**
  * Classical tests and intervals: t-tests, chi-squared and
  * Kolmogorov–Smirnov tests, Wilson and Clopper–Pearson intervals.
  *
