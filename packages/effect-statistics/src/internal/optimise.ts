@@ -248,7 +248,7 @@ export const nelderMead = (
   return finish(maxIterations, "maxIterations");
 };
 
-const dot = (a: Float64Array, b: Float64Array): number => {
+export const dot = (a: Float64Array, b: Float64Array): number => {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
   return s;
@@ -396,7 +396,8 @@ export interface GradientSettings {
 /**
  * L-BFGS (Nocedal and Wright, Algorithm 7.5) with `memory` correction pairs.
  * Stops when the largest gradient entry is within `gradientTolerance`, or the
- * value stops changing by more than `valueTolerance` relative.
+ * value stops changing by more than `valueTolerance` relative. `observe`
+ * sees the start and every accepted iterate with its gradient.
  */
 // fallow-ignore-next-line complexity -- one L-BFGS iteration with its stopping tests
 export const lbfgs = (
@@ -404,6 +405,7 @@ export const lbfgs = (
   x0: Float64Array,
   settings: GradientSettings,
   memory: number,
+  observe: (x: Float64Array, gradient: Float64Array) => void = () => undefined,
 ): Outcome => {
   const n = x0.length;
   let x = Float64Array.from(x0);
@@ -419,6 +421,7 @@ export const lbfgs = (
   const finish = (iterations: number, stop: Stop): Outcome =>
     outcome(x, value, g, iterations, evaluations, stop);
   if (!Number.isFinite(value)) return finish(0, "notFinite");
+  observe(x, g);
   for (let it = 1; it <= settings.maxIterations; it++) {
     if (maxAbs(g) <= settings.gradientTolerance) return finish(it - 1, "converged");
     twoLoop(g, s, y, rho, direction);
@@ -454,6 +457,7 @@ export const lbfgs = (
     x = Float64Array.from(trial);
     g = Float64Array.from(trialGradient);
     value = step.value.value;
+    observe(x, g);
     if (sy > EPS * dot(yk, yk)) {
       if (s.length === memory) {
         s.shift();
