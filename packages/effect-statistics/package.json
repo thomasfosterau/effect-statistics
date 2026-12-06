@@ -217,7 +217,7 @@
     "bench": "vp test bench --experimental.viteModuleRunner=false",
     "build": "vp pack",
     "test": "vp test",
-    "wasm": "vpx tests/wasm/assemble.ts"
+    "wasm": "vpx tests/wasm/fftWat.ts && vpx tests/wasm/assemble.ts"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

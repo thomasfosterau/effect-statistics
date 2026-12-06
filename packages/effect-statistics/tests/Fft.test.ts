@@ -38,7 +38,7 @@ const assertNear = (
 // real transform over it), and real transforms whose half is or isn't smooth.
 const sizes = [
   2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 16, 17, 22, 26, 30, 32, 49, 64, 77, 100, 121, 128, 169, 254,
-  256, 289, 509, 512, 1018, 1024, 1088,
+  256, 289, 509, 512, 1001, 1018, 1024, 1088,
 ] as const;
 
 describe("Fft against the definition", () => {

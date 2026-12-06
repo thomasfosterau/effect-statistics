@@ -7,6 +7,7 @@
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Passes from "./fftPasses.ts";
+import * as Wasm from "./fftWasm.ts";
 
 /**
  * An unscaled forward transform of one length from (xr, xi) into (yr, yi),
@@ -32,9 +33,13 @@ const cached = <A>(
   cache: MutableHashMap.MutableHashMap<number, A>,
   n: number,
   make: (n: number) => A,
+  onClear: () => void = () => {},
 ): A =>
   Option.getOrElse(MutableHashMap.get(cache, n), () => {
-    if (MutableHashMap.size(cache) >= maxCached) MutableHashMap.clear(cache);
+    if (MutableHashMap.size(cache) >= maxCached) {
+      MutableHashMap.clear(cache);
+      onClear();
+    }
     const plan = make(n);
     MutableHashMap.set(cache, n, plan);
     return plan;
@@ -121,7 +126,13 @@ const makePlan = (n: number): Transform => {
   return bluestein < cost(n) ? makeBluestein(n, m) : makeStockham(n, factor(n));
 };
 
+/** The SIMD transform where it can run, else the JS passes. */
 const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
+  const js = makeJsStockham(n, radices);
+  return Option.getOrElse(Wasm.plan(n, js), () => js);
+};
+
+const makeJsStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
   const twiddles = new Float64Array(
     2 * radices.reduce((sum, p, i) => sum + (p - 1) * stride(n, radices, i + 1), 0),
   );
@@ -243,7 +254,7 @@ export const forward = (
   if (n === 1) {
     yr[0] = xr[0]!;
     yi[0] = xi[0]!;
-  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi);
+  } else if (n > 1) cached(plans, n, makePlan, Wasm.reset)(xr, xi, yr, yi);
 };
 
 /** The inverse DFT, unscaled, as `forward`. */
