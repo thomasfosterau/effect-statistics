@@ -20,9 +20,11 @@
  */
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
+import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Linalg from "./Linalg.ts";
+import * as RankKernel from "./internal/rank.ts";
 import * as Kernel from "./internal/summary.ts";
 
 /**
@@ -796,4 +798,216 @@ export const groupQuantile = (
   return Float64Array.from({ length: groups }, (_, g) =>
     Kernel.quantileInPlace(sorted.subarray(starts[g] ?? 0, starts[g + 1] ?? 0), p, type),
   );
+};
+
+/**
+ * How `ranks` treats ties: their mean rank, the lowest or highest, ranks
+ * that skip no integers, or the order they appear in.
+ *
+ * @category ranks
+ * @since 0.3.0
+ */
+export type TieMethod = RankKernel.TieMethod;
+
+/**
+ * The rank of each value, from 1, as SciPy's `rankdata` (default ties:
+ * `"average"`).
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.ranks([30, 10, 20, 10]) // [4, 1.5, 3, 1.5]
+ * Summary.ranks([30, 10, 20, 10], "dense") // [3, 1, 2, 1]
+ * ```
+ *
+ * @category ranks
+ * @since 0.3.0
+ */
+export const ranks = (values: ArrayLike<number>, ties: TieMethod = "average"): Float64Array =>
+  RankKernel.ranks(values, ties);
+
+/**
+ * Each distinct value with how often it occurs, in ascending order of value.
+ *
+ * @category ranks
+ * @since 0.3.0
+ */
+export interface Frequencies {
+  readonly values: Float64Array;
+  readonly counts: Float64Array;
+  /** `counts` over the total. */
+  readonly proportions: Float64Array;
+}
+
+/**
+ * The distinct values and their counts and proportions.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.frequencies([2, 1, 2, 3, 2]) // values [1, 2, 3], counts [1, 3, 1], proportions [0.2, 0.6, 0.2]
+ * ```
+ *
+ * @category ranks
+ * @since 0.3.0
+ */
+export const frequencies = (values: ArrayLike<number>): Frequencies => {
+  const sorted = Arr.sort(Array.from(values), Order.Number);
+  const runs = Arr.chop(sorted, (rest) => {
+    const head = rest[0] ?? Number.NaN;
+    const run = Arr.takeWhile(rest, (v) => v === head);
+    return [run, rest.slice(run.length)];
+  });
+  const n = sorted.length;
+  return {
+    values: Float64Array.from(runs, (run) => run[0] ?? Number.NaN),
+    counts: Float64Array.from(runs, (run) => run.length),
+    proportions: Float64Array.from(runs, (run) => run.length / n),
+  };
+};
+
+/**
+ * The most frequent value, the smallest of any tied (as SciPy's `mode`);
+ * `NaN` for no values.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.mode([3, 1, 3, 2, 1]) // 1
+ * ```
+ *
+ * @category ranks
+ * @since 0.3.0
+ */
+export const mode = (values: ArrayLike<number>): number => {
+  const f = frequencies(values);
+  const best = Arr.reduce(Array.from(f.counts), -1, (b, c, i) =>
+    b < 0 || c > (f.counts[b] ?? 0) ? i : b,
+  );
+  return f.values[best] ?? Number.NaN;
+};
+
+/**
+ * The median absolute deviation from the median, scaled by `constant`
+ * (default 1.4826, which makes it consistent for the normal's standard
+ * deviation), as R's `mad`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.medianAbsoluteDeviation([1, 2, 3, 4, 100], 1) // 1
+ * ```
+ *
+ * @category robust
+ * @since 0.3.0
+ */
+export const medianAbsoluteDeviation = (values: ArrayLike<number>, constant = 1.4826): number => {
+  const centre = median(values);
+  return constant * median(Float64Array.from(values, (v) => Math.abs(v - centre)));
+};
+
+/**
+ * The interquartile range, `quantile(0.75) − quantile(0.25)` (type 7, as R's
+ * `IQR`).
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.interquartileRange([1, 2, 3, 4, 5, 6, 7, 8]) // 3.5
+ * ```
+ *
+ * @category robust
+ * @since 0.3.0
+ */
+export const interquartileRange = (values: ArrayLike<number>): number => {
+  const [lower = Number.NaN, upper = Number.NaN] = quantiles(values, [0.25, 0.75]);
+  return upper - lower;
+};
+
+const cut = (n: number, proportion: number) => Math.floor(n * proportion);
+
+/**
+ * The mean after dropping `⌊n · proportion⌋` values from each end, as R's
+ * `mean(x, trim = proportion)`; the median at a proportion of 0.5.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.trimmedMean([1, 2, 3, 4, 100], 0.2) // 3
+ * ```
+ *
+ * @category robust
+ * @since 0.3.0
+ */
+export const trimmedMean = (values: ArrayLike<number>, proportion: number): number => {
+  if (proportion >= 0.5) return median(values);
+  const sorted = Arr.sort(Array.from(values), Order.Number);
+  const k = cut(sorted.length, proportion);
+  const kept = sorted.slice(k, sorted.length - k);
+  return Arr.reduce(kept, 0, (s, v) => s + v) / kept.length;
+};
+
+/**
+ * The mean after replacing the `⌊n · proportion⌋` smallest and largest
+ * values with the nearest value kept, as SciPy's `mstats.winsorize`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.winsorizedMean([1, 2, 3, 4, 100], 0.2) // (2 + 2 + 3 + 4 + 4) / 5
+ * ```
+ *
+ * @category robust
+ * @since 0.3.0
+ */
+export const winsorizedMean = (values: ArrayLike<number>, proportion: number): number => {
+  const sorted = Arr.sort(Array.from(values), Order.Number);
+  const n = sorted.length;
+  const k = cut(n, proportion);
+  const lo = sorted[k] ?? Number.NaN;
+  const hi = sorted[n - 1 - k] ?? Number.NaN;
+  return Arr.reduce(sorted, 0, (s, v) => s + Math.min(hi, Math.max(lo, v))) / n;
+};
+
+/**
+ * The sample autocorrelations at lags `0 … maxLag`, about the mean and
+ * divided by `n`, as R's `acf`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.autocorrelation([1, 3, 2, 4, 3, 5], 2) // [1, …, …]
+ * ```
+ *
+ * @category time series
+ * @since 0.3.0
+ */
+export const autocorrelation = (values: ArrayLike<number>, maxLag: number): Float64Array =>
+  RankKernel.autocorrelation(values, Math.min(maxLag, values.length - 1));
+
+/**
+ * The sample partial autocorrelations at lags `1 … maxLag`, by the
+ * Durbin–Levinson recursion on the autocorrelations, as R's `pacf`.
+ *
+ * @example
+ * ```ts
+ * import * as Summary from "@thomasfosterau/effect-statistics/Summary"
+ *
+ * Summary.partialAutocorrelation([1, 3, 2, 4, 3, 5], 2)
+ * ```
+ *
+ * @category time series
+ * @since 0.3.0
+ */
+export const partialAutocorrelation = (values: ArrayLike<number>, maxLag: number): Float64Array => {
+  const lag = Math.min(maxLag, values.length - 1);
+  return RankKernel.partialAutocorrelation(RankKernel.autocorrelation(values, lag), lag);
 };
