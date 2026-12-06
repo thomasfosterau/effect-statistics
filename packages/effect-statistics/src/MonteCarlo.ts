@@ -175,3 +175,168 @@ export const runUntil = (
   };
   return loop([], Summary.accumulate([]), 0);
 };
+
+/**
+ * Antithetic streams: draws `2k` and `2k + 1` share stream `k`, the second
+ * reading `1 − u` for each `u` the first reads. For a monotone integrand the
+ * pair's errors cancel. Average over pairs (an even number of draws).
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as MonteCarlo from "@thomasfosterau/effect-statistics/MonteCarlo"
+ *
+ * const stream = MonteCarlo.antithetic((k) => Random.philox(1, { stream: k }))
+ * stream(0).nextDouble() + stream(1).nextDouble() // 1
+ * ```
+ *
+ * @category variance reduction
+ * @since 0.3.0
+ */
+export const antithetic =
+  (stream: (draw: number) => Source) =>
+  (draw: number): Source => {
+    const source = stream(Math.floor(draw / 2));
+    return draw % 2 === 0 ? source : { nextDouble: () => 1 - source.nextDouble() };
+  };
+
+/**
+ * Stratified streams: draw `i`'s first uniform is confined to stratum
+ * `i mod strata` of [0, 1), so each block of `strata` draws covers the first
+ * dimension evenly; later uniforms are untouched.
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as MonteCarlo from "@thomasfosterau/effect-statistics/MonteCarlo"
+ *
+ * const stream = MonteCarlo.stratified((i) => Random.philox(1, { stream: i }), 4)
+ * stream(2).nextDouble() // in [0.5, 0.75)
+ * ```
+ *
+ * @category variance reduction
+ * @since 0.3.0
+ */
+export const stratified =
+  (stream: (draw: number) => Source, strata: number) =>
+  (draw: number): Source => {
+    const source = stream(draw);
+    const state = { first: true };
+    return {
+      nextDouble: () => {
+        const u = source.nextDouble();
+        if (!state.first) return u;
+        state.first = false;
+        return ((draw % strata) + u) / strata;
+      },
+    };
+  };
+
+/**
+ * An estimate of a mean and its standard error.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface Estimate {
+  readonly estimate: number;
+  readonly standardError: number;
+}
+
+/**
+ * The control-variate estimate of E[Y]: `ȳ − b(c̄ − E[C])` with the
+ * variance-minimising `b = cov(Y, C) / var(C)` estimated from the draws,
+ * where `C` is correlated with `Y` and its mean is known.
+ *
+ * @example
+ * ```ts
+ * import * as MonteCarlo from "@thomasfosterau/effect-statistics/MonteCarlo"
+ *
+ * const u = [0.1, 0.4, 0.35, 0.8, 0.95, 0.6]
+ * // E[eᵁ] with U as the control, whose mean is 1/2.
+ * MonteCarlo.controlVariate(u.map(Math.exp), u, 0.5).estimate // ≈ e − 1
+ * ```
+ *
+ * @category variance reduction
+ * @since 0.3.0
+ */
+export const controlVariate = (
+  values: ArrayLike<number>,
+  controls: ArrayLike<number>,
+  controlMean: number,
+): Estimate => {
+  const n = values.length;
+  const y = Summary.accumulate(values);
+  const c = Summary.accumulate(controls);
+  const covariance = Arr.reduce(
+    Arr.range(0, n - 1),
+    0,
+    (s, i) => s + ((values[i] ?? 0) - y.mean) * ((controls[i] ?? 0) - c.mean),
+  );
+  const b = covariance / c.m2;
+  const adjusted = Arr.reduce(Arr.range(0, n - 1), 0, (s, i) => {
+    const r = (values[i] ?? 0) - y.mean - b * ((controls[i] ?? 0) - c.mean);
+    return s + r * r;
+  });
+  return {
+    estimate: y.mean - b * (c.mean - controlMean),
+    standardError: Math.sqrt(adjusted / (n - 2) / n),
+  };
+};
+
+/**
+ * An importance-sampling estimate, with the effective sample size of its
+ * weights.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface ImportanceEstimate extends Estimate {
+  readonly effectiveSampleSize: number;
+}
+
+/**
+ * The importance-sampling estimate of E_p[f] from draws of a proposal q:
+ * `values` are f at the draws and `logWeights` are log p/q there. Self-normalised
+ * by default (p and q need only be known up to constants); otherwise
+ * the plain average of weighted values. The effective sample size
+ * (Σw)²/Σw² shows when a few draws dominate.
+ *
+ * @example
+ * ```ts
+ * import * as MonteCarlo from "@thomasfosterau/effect-statistics/MonteCarlo"
+ *
+ * MonteCarlo.importance([1.2, 0.4, 2.0], [-0.1, 0.3, -0.6]).effectiveSampleSize
+ * ```
+ *
+ * @category variance reduction
+ * @since 0.3.0
+ */
+export const importance = (
+  values: ArrayLike<number>,
+  logWeights: ArrayLike<number>,
+  options: { readonly selfNormalised?: boolean } = {},
+): ImportanceEstimate => {
+  const n = values.length;
+  const indices = Arr.range(0, n - 1);
+  const shift =
+    options.selfNormalised === false
+      ? 0
+      : Arr.reduce(indices, Number.NEGATIVE_INFINITY, (m, i) => Math.max(m, logWeights[i] ?? 0));
+  const w = Float64Array.from(logWeights, (l) => Math.exp(l - shift));
+  const total = Arr.reduce(Array.from(w), 0, (s, v) => s + v);
+  const squares = Arr.reduce(Array.from(w), 0, (s, v) => s + v * v);
+  const effectiveSampleSize = (total * total) / squares;
+  if (options.selfNormalised === false) {
+    const terms = Float64Array.from(w, (wi, i) => wi * (values[i] ?? 0));
+    const m = Summary.accumulate(terms);
+    return { estimate: m.mean, standardError: Math.sqrt(m.m2 / (n - 1) / n), effectiveSampleSize };
+  }
+  const estimate = Arr.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * (values[i] ?? 0)) / total;
+  const variance = Arr.reduce(
+    indices,
+    0,
+    (s, i) => s + ((w[i] ?? 0) / total) ** 2 * ((values[i] ?? 0) - estimate) ** 2,
+  );
+  return { estimate, standardError: Math.sqrt(variance), effectiveSampleSize };
+};

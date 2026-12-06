@@ -30,6 +30,7 @@ export default defineConfig({
       Optimise: "src/Optimise.ts",
       Ordinal: "src/Ordinal.ts",
       Penalised: "src/Penalised.ts",
+      Qmc: "src/Qmc.ts",
       QuantileRegression: "src/QuantileRegression.ts",
       Resample: "src/Resample.ts",
       Roots: "src/Roots.ts",
