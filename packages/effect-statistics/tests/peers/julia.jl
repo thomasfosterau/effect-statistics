@@ -124,8 +124,9 @@ const cases = [
     "summary.median" => () -> median(data),
     "summary.quantiles" => () -> sum(quantile(data, [0.1, 0.5, 0.9])),
     "summary.groupMean" => () -> sum(group_mean(group_keys, data, 150)),
-    "glm.logistic" => () -> sum(coef(glm(design, binary, Binomial()))),
-    "glm.poisson" => () -> sum(coef(glm(design, counts, Poisson()))),
+    # GLM.jl stops at a relative deviance change of 1e-6 by default; R and statsmodels at 1e-8.
+    "glm.logistic" => () -> sum(coef(glm(design, binary, Binomial(); atol = 0, rtol = 1e-8))),
+    "glm.poisson" => () -> sum(coef(glm(design, counts, Poisson(); atol = 0, rtol = 1e-8))),
     "optimise.lbfgs" =>
         () -> sum(Optim.minimizer(optimize(rosenbrock, rosenbrock_gradient!, zeros(10), LBFGS()))),
 ]
