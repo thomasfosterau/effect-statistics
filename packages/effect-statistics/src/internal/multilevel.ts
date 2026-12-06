@@ -61,12 +61,15 @@ export const initialTheta = (factors: ReadonlyArray<Factor>, length: number): Fl
 };
 
 /** Each observation's row of `Z·Λ`, factor by factor: `n × Σr`. */
-const zLambda = (model: Model, theta: Float64Array): Float64Array => {
-  const { n } = model.problem;
-  const width = model.factors.reduce((s, f) => s + f.r, 0);
+export const zLambda = (
+  factors: ReadonlyArray<Factor>,
+  n: number,
+  theta: Float64Array,
+): Float64Array => {
+  const width = factors.reduce((s, f) => s + f.r, 0);
   const v = new Float64Array(n * width);
   let col = 0;
-  for (const f of model.factors) {
+  for (const f of factors) {
     const l = lambda(theta, f);
     for (let i = 0; i < n; i++) {
       for (let a = 0; a < f.r; a++) {
@@ -81,9 +84,9 @@ const zLambda = (model: Model, theta: Float64Array): Float64Array => {
 };
 
 /** The positions in `u` that observation `i` touches, written into `at`. */
-const positions = (model: Model, i: number, at: Int32Array): void => {
+export const positions = (factors: ReadonlyArray<Factor>, i: number, at: Int32Array): void => {
   let col = 0;
-  for (const f of model.factors) {
+  for (const f of factors) {
     const level = f.index[i]!;
     for (let a = 0; a < f.r; a++) at[col + a] = level >= 0 ? f.start + level * f.r + a : -1;
     col += f.r;
@@ -128,7 +131,7 @@ const predictInto = (
 ) => {
   const { n } = model.problem;
   for (let i = 0; i < n; i++) {
-    positions(model, i, ws.at);
+    positions(model.factors, i, ws.at);
     let s = fixed[i]!;
     for (let a = 0; a < ws.width; a++) {
       const k = ws.at[a]!;
@@ -173,7 +176,7 @@ const curvature = (
     const vi = variance(mu[i]!);
     const w = (weights[i]! * d * d) / vi;
     const r = (weights[i]! * (y[i]! - mu[i]!) * d) / vi;
-    positions(model, i, ws.at);
+    positions(model.factors, i, ws.at);
     for (let a = 0; a < ws.width; a++) {
       const ka = ws.at[a]!;
       if (ka < 0) continue;
@@ -208,7 +211,7 @@ export const conditionalMode = (
 ): Mode => {
   const { n } = model.problem;
   const q = model.q;
-  const v = zLambda(model, theta);
+  const v = zLambda(model.factors, n, theta);
   const width = model.factors.reduce((s, f) => s + f.r, 0);
   const ws: Workspace = { v, width, at: new Int32Array(width) };
   const fixed = fixedPart(model, beta);
@@ -258,7 +261,7 @@ export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): F
   const { n, p, weights, x } = model.problem;
   const q = model.q;
   const m = p + q;
-  const v = zLambda(model, theta);
+  const v = zLambda(model.factors, n, theta);
   const width = model.factors.reduce((s, f) => s + f.r, 0);
   const at = new Int32Array(width);
   const out = new Float64Array(m * m);
@@ -268,7 +271,7 @@ export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): F
   for (let i = 0; i < n; i++) {
     const d = model.problem.link.derivative(mode.eta[i]!);
     const w = (weights[i]! * d * d) / model.problem.family.variance(mode.mu[i]!);
-    positions(model, i, at);
+    positions(model.factors, i, at);
     let count = 0;
     for (let j = 0; j < p; j++) {
       cols[count] = j;
@@ -287,7 +290,11 @@ export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): F
 };
 
 /** `b = Λ·u`, factor by factor. */
-export const effects = (model: Model, theta: Float64Array, u: Float64Array): Float64Array => {
+export const effects = (
+  model: Pick<Model, "factors" | "q">,
+  theta: Float64Array,
+  u: Float64Array,
+): Float64Array => {
   const b = new Float64Array(model.q);
   for (const f of model.factors) {
     const l = lambda(theta, f);
@@ -301,4 +308,77 @@ export const effects = (model: Model, theta: Float64Array, u: Float64Array): Flo
     }
   }
   return b;
+};
+
+/**
+ * The adaptive Gauss–Hermite deviance for one scalar random effect, as
+ * lme4's `glmer` with `nAGQ > 1`: each level's integral over `u`, centred at
+ * its conditional mode and scaled by its curvature, by the rule `nodes`,
+ * `weights` for a standard normal. One node at zero gives the Laplace deviance.
+ */
+// fallow-ignore-next-line complexity -- per-level quadrature sums, kept together
+export const adaptiveDeviance = (
+  model: Model,
+  theta: Float64Array,
+  beta: Float64Array,
+  mode: Mode,
+  nodes: Float64Array,
+  weights: Float64Array,
+): number => {
+  const { n } = model.problem;
+  const f = model.factors[0]!;
+  const lambda = theta[0]!;
+  const binary = Glm.isBinary(model.family, n, model.trials);
+  const fixed = fixedPart(model, beta);
+  const logLik = (i: number, eta: number) =>
+    Glm.observationLogLikelihood(
+      model.family,
+      model.problem,
+      model.problem.link.inverse(eta),
+      i,
+      binary,
+      model.priorWeights,
+      model.trials,
+    );
+  // Each level's curvature: 1 + Σ wᵢ (λ zᵢ)².
+  const curvatureOf = new Float64Array(f.levels).fill(1);
+  const g0 = Float64Array.from({ length: f.levels }, (_, l) => mode.u[l]! * mode.u[l]!);
+  const gk = new Float64Array(f.levels * nodes.length);
+  let unattached = 0;
+  for (let i = 0; i < n; i++) {
+    const level = f.index[i]!;
+    if (level < 0) {
+      unattached += -2 * logLik(i, fixed[i]!);
+      continue;
+    }
+    const v = lambda * f.z[i]!;
+    const d = model.problem.link.derivative(mode.eta[i]!);
+    curvatureOf[level] =
+      curvatureOf[level]! +
+      (model.problem.weights[i]! * d * d * v * v) / model.problem.family.variance(mode.mu[i]!);
+    g0[level] = g0[level]! - 2 * logLik(i, mode.eta[i]!);
+  }
+  for (let i = 0; i < n; i++) {
+    const level = f.index[i]!;
+    if (level < 0) continue;
+    const s = 1 / Math.sqrt(curvatureOf[level]!);
+    const v = lambda * f.z[i]!;
+    for (let k = 0; k < nodes.length; k++) {
+      const u = mode.u[level]! + s * nodes[k]!;
+      gk[level * nodes.length + k] =
+        gk[level * nodes.length + k]! - 2 * logLik(i, fixed[i]! + v * u);
+    }
+  }
+  let total = unattached;
+  for (let l = 0; l < f.levels; l++) {
+    const s = 1 / Math.sqrt(curvatureOf[l]!);
+    let sum = 0;
+    for (let k = 0; k < nodes.length; k++) {
+      const u = mode.u[l]! + s * nodes[k]!;
+      const g = gk[l * nodes.length + k]! + u * u;
+      sum += weights[k]! * Math.exp(-0.5 * (g - g0[l]!) + 0.5 * nodes[k]! * nodes[k]!);
+    }
+    total += g0[l]! + Math.log(curvatureOf[l]!) - 2 * Math.log(sum);
+  }
+  return total;
 };

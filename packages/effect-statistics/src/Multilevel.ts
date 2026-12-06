@@ -1,7 +1,8 @@
 /**
- * Multilevel (mixed-effects) generalised linear models by the Laplace
- * approximation, as lme4's `glmer` fits them: binomial and Poisson responses
- * with random intercepts and slopes for any number of grouping factors.
+ * Multilevel (mixed-effects) models as lme4 fits them: linear models by
+ * (RE)ML (`lmer`), and binomial and Poisson responses by the Laplace
+ * approximation or adaptive quadrature (`glmer`), with random intercepts and
+ * slopes for any number of crossed or nested grouping factors.
  * Approximate posterior draws from the fit share `Draws` with MCMC, so a
  * post-stratification step need not care how a model was fitted.
  *
@@ -29,9 +30,11 @@ import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
 import * as Glm from "./internal/glm.ts";
+import * as Lmm from "./internal/lmm.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Kernel from "./internal/multilevel.ts";
 import * as Optimise from "./internal/optimise.ts";
+import * as Integrate from "./Integrate.ts";
 import * as Linalg from "./Linalg.ts";
 import { NotConvergedError } from "./Optimise.ts";
 
@@ -76,6 +79,12 @@ export interface Options {
   readonly offset?: ArrayLike<number>;
   /** The most outer iterations. Default 500. */
   readonly maxIterations?: number;
+  /**
+   * Adaptive Gauss–Hermite points per level (lme4's `nAGQ`). Default 1, the
+   * Laplace approximation; more need a single grouping factor with a
+   * random intercept alone.
+   */
+  readonly quadraturePoints?: number;
 }
 
 const Rows = Schema.Array(Schema.Array(Schema.Finite));
@@ -120,7 +129,10 @@ export const Summary = Schema.Struct({
   random: Schema.Array(RandomSummary),
   /** lme4's `θ`: the relative covariance factors' entries, factor by factor. */
   theta: Schema.Array(Schema.Finite),
-  /** The Laplace approximation to the maximised log-likelihood. */
+  /**
+   * The maximised log-likelihood, by the Laplace approximation or adaptive
+   * quadrature. With quadrature, lme4 reports it less the saturated model's.
+   */
   logLikelihood: Schema.Finite,
   aic: Schema.Finite,
   /** Outer iterations to convergence. */
@@ -156,32 +168,15 @@ const column = (n: number, fallback: number, values?: ArrayLike<number>): Float6
   return values === undefined ? new Float64Array(n).fill(fallback) : Float64Array.from(values);
 };
 
-const buildModel = (
-  design: Linalg.Matrix,
-  y: ArrayLike<number>,
-  random: ReadonlyArray<RandomEffect>,
-  options: Options,
-): Kernel.Model => {
-  const n = design.rows;
-  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
+interface Factors {
+  readonly list: ReadonlyArray<Kernel.Factor>;
+  readonly q: number;
+  readonly thetaLength: number;
+}
+
+const buildFactors = (n: number, random: ReadonlyArray<RandomEffect>): Factors => {
   require(Arr.isReadonlyArrayNonEmpty(random), "needs at least one grouping factor");
-  const trials = column(n, 1, options.trials);
-  const priorWeights = column(n, 1, options.weights);
-  const link = options.link ?? (options.family === "binomial" ? "logit" : "log");
-  const problem: Glm.Problem = {
-    x: design.data,
-    n,
-    p: design.cols,
-    y:
-      options.family === "binomial"
-        ? Float64Array.from(y, (v, i) => v / (trials[i] ?? 1))
-        : Float64Array.from(y),
-    weights: Float64Array.from(priorWeights, (w, i) => w * (trials[i] ?? 1)),
-    offset: column(n, 0, options.offset),
-    family: Glm.families[options.family],
-    link: Glm.links[link],
-  };
-  const factors = random.reduce<{
+  const built = random.reduce<{
     readonly list: ReadonlyArray<Kernel.Factor>;
     readonly start: number;
     readonly thetaStart: number;
@@ -213,14 +208,42 @@ const buildModel = (
     },
     { list: [], start: 0, thetaStart: 0 },
   );
+  return { list: built.list, q: built.start, thetaLength: built.thetaStart };
+};
+
+const buildModel = (
+  design: Linalg.Matrix,
+  y: ArrayLike<number>,
+  random: ReadonlyArray<RandomEffect>,
+  options: Options,
+): Kernel.Model => {
+  const n = design.rows;
+  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
+  const trials = column(n, 1, options.trials);
+  const priorWeights = column(n, 1, options.weights);
+  const link = options.link ?? (options.family === "binomial" ? "logit" : "log");
+  const problem: Glm.Problem = {
+    x: design.data,
+    n,
+    p: design.cols,
+    y:
+      options.family === "binomial"
+        ? Float64Array.from(y, (v, i) => v / (trials[i] ?? 1))
+        : Float64Array.from(y),
+    weights: Float64Array.from(priorWeights, (w, i) => w * (trials[i] ?? 1)),
+    offset: column(n, 0, options.offset),
+    family: Glm.families[options.family],
+    link: Glm.links[link],
+  };
+  const factors = buildFactors(n, random);
   return {
     problem,
     family: options.family,
     priorWeights,
     trials,
     factors: factors.list,
-    q: factors.start,
-    thetaLength: factors.thetaStart,
+    q: factors.q,
+    thetaLength: factors.thetaLength,
   };
 };
 
@@ -267,17 +290,48 @@ const hessian = (f: (x: Float64Array) => number, x: Float64Array): Float64Array 
   return out;
 };
 
+/** A standard normal Gauss–Hermite rule for adaptive quadrature, or `None` for the Laplace approximation. */
+const quadrature = (model: Kernel.Model, points: number): Option.Option<Integrate.Rule> => {
+  require(Number.isInteger(points) && points >= 1, "quadraturePoints must be a positive integer");
+  if (points === 1) return Option.none();
+  require(model.factors.length === 1 &&
+    model.factors[0]?.r ===
+      1, "adaptive quadrature needs a single grouping factor with a random intercept alone");
+  const rule = Integrate.gaussHermite(points);
+  return Option.some({
+    nodes: rule.nodes.map((x) => Math.SQRT2 * x),
+    weights: rule.weights.map((w) => w / Math.sqrt(Math.PI)),
+  });
+};
+
+/** `θ` with lme4's non-negative diagonal: `Λ`'s columns are fixed only up to sign. */
+const canonicalTheta = (factors: ReadonlyArray<Kernel.Factor>, raw: Float64Array): Float64Array => {
+  const theta = Float64Array.from(raw);
+  Arr.forEach(factors, (f) => {
+    const l = Kernel.lambda(theta, f);
+    Arr.forEach(Arr.range(0, f.r - 1), (j) => {
+      if ((l[j * f.r + j] ?? 0) >= 0) return;
+      const first = f.thetaStart + j * f.r - (j * (j - 1)) / 2;
+      Arr.forEach(Arr.range(first, first + f.r - j - 1), (k) => {
+        theta[k] = -(theta[k] ?? 0);
+      });
+    });
+  });
+  return theta;
+};
+
 /** Starting fixed effects: the GLM ignoring the grouping. */
 const startingBeta = (model: Kernel.Model): Float64Array =>
   Glm.irls(model.problem, 1e-8, 50).coefficients;
 
 const randomSummaries = (
-  model: Kernel.Model,
+  factors: ReadonlyArray<Kernel.Factor>,
   random: ReadonlyArray<RandomEffect>,
   theta: Float64Array,
   b: Float64Array,
+  scale = 1,
 ): Array<RandomSummary> =>
-  Arr.map(model.factors, (f, k) => {
+  Arr.map(factors, (f, k) => {
     const l = Kernel.lambda(theta, f);
     const r = f.r;
     const cov = LinalgKernel.matmul(
@@ -288,7 +342,7 @@ const randomSummaries = (
       r,
       new Float64Array(r * r),
     );
-    const sd = Arr.makeBy(r, (i) => Math.sqrt(cov[i * r + i] ?? 0));
+    const sd = Arr.makeBy(r, (i) => scale * Math.sqrt(cov[i * r + i] ?? 0));
     const effect = random[k];
     return {
       name: effect?.name ?? `factor${k}`,
@@ -299,7 +353,7 @@ const randomSummaries = (
           i === j
             ? 1
             : (sd[i] ?? 0) * (sd[j] ?? 0) > 0
-              ? (cov[i * r + j] ?? 0) / ((sd[i] ?? 1) * (sd[j] ?? 1))
+              ? (scale * scale * (cov[i * r + j] ?? 0)) / ((sd[i] ?? 1) * (sd[j] ?? 1))
               : 0,
         ),
       ),
@@ -361,11 +415,18 @@ export const fit = (
     return Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fit" }));
   }
   const nt = model.thetaLength;
+  const rule = quadrature(model, options.quadraturePoints ?? 1);
   let warm: Float64Array = new Float64Array(model.q);
   const deviance = (phi: Float64Array): number => {
-    const mode = Kernel.conditionalMode(model, phi.subarray(0, nt), phi.subarray(nt), warm, 1e-14);
+    const theta = phi.subarray(0, nt);
+    const beta = phi.subarray(nt);
+    const mode = Kernel.conditionalMode(model, theta, beta, warm, 1e-14);
     if (Number.isFinite(mode.deviance)) warm = mode.u;
-    return mode.deviance;
+    return Option.match(rule, {
+      onNone: () => mode.deviance,
+      onSome: ({ nodes, weights }) =>
+        Kernel.adaptiveDeviance(model, theta, beta, mode, nodes, weights),
+    });
   };
   const start = new Float64Array(nt + p);
   start.set(Kernel.initialTheta(model.factors, nt));
@@ -391,18 +452,7 @@ export const fit = (
     );
   }
   const phi = outcome.x;
-  const theta = Float64Array.from(phi.subarray(0, nt));
-  // Λ's columns are fixed only up to sign; report lme4's non-negative diagonal.
-  Arr.forEach(model.factors, (f) => {
-    const l = Kernel.lambda(theta, f);
-    Arr.forEach(Arr.range(0, f.r - 1), (j) => {
-      if ((l[j * f.r + j] ?? 0) >= 0) return;
-      const first = f.thetaStart + j * f.r - (j * (j - 1)) / 2;
-      Arr.forEach(Arr.range(first, first + f.r - j - 1), (k) => {
-        theta[k] = -(theta[k] ?? 0);
-      });
-    });
-  });
+  const theta = canonicalTheta(model.factors, phi.subarray(0, nt));
   const beta = Float64Array.from(phi.subarray(nt));
   const mode = Kernel.conditionalMode(model, theta, beta, warm, 1e-14);
   const at = Float64Array.from([...theta, ...beta]);
@@ -467,20 +517,181 @@ export const fit = (
     });
     return out;
   };
-  const logLikelihood = -mode.deviance / 2;
+  const logLikelihood = -deviance(at) / 2;
   return Result.succeed({
     family: options.family,
     link: options.link ?? (options.family === "binomial" ? "logit" : "log"),
     coefficients: Array.from(beta),
     standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
     covariance,
-    random: randomSummaries(model, random, theta, b),
+    random: randomSummaries(model.factors, random, theta, b),
     theta: Array.from(theta),
     logLikelihood,
     aic: -2 * logLikelihood + 2 * (p + nt),
     iterations: outcome.iterations,
     fitted: mode.mu,
     draws,
+  });
+};
+
+/**
+ * How to fit a linear mixed model.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface LinearOptions {
+  /** Restricted maximum likelihood, lme4's default. Default `true`. */
+  readonly reml?: boolean;
+  /** A known term in the mean. */
+  readonly offset?: ArrayLike<number>;
+  /** The most iterations over `θ`. Default 500. */
+  readonly maxIterations?: number;
+}
+
+/**
+ * A fitted linear mixed model, as data.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export const LinearSummary = Schema.Struct({
+  /** The fixed effects. */
+  coefficients: Schema.Array(Schema.Finite),
+  standardErrors: Schema.Array(Schema.Finite),
+  covariance: Rows,
+  /** The residual standard deviation. */
+  sigma: Schema.Finite,
+  random: Schema.Array(RandomSummary),
+  /** lme4's `θ`: the relative covariance factors' entries, over `σ`. */
+  theta: Schema.Array(Schema.Finite),
+  /** Whether the criterion is REML. */
+  isReml: Schema.Boolean,
+  /** The maximised (restricted) log-likelihood. */
+  logLikelihood: Schema.Finite,
+  /** `−2` times it (lme4's `REMLcrit` or `deviance`). */
+  deviance: Schema.Finite,
+  aic: Schema.Finite,
+  iterations: Schema.Int,
+});
+
+/**
+ * @category models
+ * @since 0.3.0
+ */
+export type LinearSummary = typeof LinearSummary.Type;
+
+/**
+ * A fitted linear mixed model: its `LinearSummary` and fitted values.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface LinearFit extends LinearSummary {
+  /** `Xβ + Zb`, with the offset. */
+  readonly fitted: Float64Array;
+}
+
+/**
+ * Fits a linear mixed model with Gaussian errors, as lme4's `lmer`:
+ * penalised least squares profiles out `β` and `σ`, and L-BFGS searches the
+ * relative covariance factors `θ` on the (RE)ML deviance. Random effects of
+ * different factors are independent, crossed or nested; the terms of one
+ * factor are correlated.
+ *
+ * Fails with a `NotConvergedError` when the search stops short, or a
+ * `Linalg.SingularMatrixError` when the fixed-effects design is
+ * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ * import * as Multilevel from "@thomasfosterau/effect-statistics/Multilevel"
+ *
+ * const x = Linalg.fromRows([[1], [1], [1], [1], [1], [1]])
+ * const fit = Multilevel.fitLinear(x, [9.8, 10.4, 12.1, 11.7, 8.2, 8.9], [{ name: "batch", levels: [0, 0, 1, 1, 2, 2] }])
+ * Result.getOrThrow(fit).sigma // ≈ 0.41
+ * ```
+ *
+ * @category fitting
+ * @since 0.3.0
+ */
+export const fitLinear = (
+  design: Linalg.Matrix,
+  y: ArrayLike<number>,
+  random: ReadonlyArray<RandomEffect>,
+  options: LinearOptions = {},
+): Result.Result<LinearFit, NotConvergedError | Linalg.SingularMatrixError> => {
+  const { rows: n, cols: p } = design;
+  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
+  const reml = options.reml ?? true;
+  const factors = buildFactors(n, random);
+  const offset = column(n, 0, options.offset);
+  const data = Lmm.prepare(
+    design.data,
+    n,
+    p,
+    Float64Array.from(y, (v, i) => v - (offset[i] ?? 0)),
+    factors.list,
+    factors.q,
+  );
+  const singular = () =>
+    Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fitLinear" }));
+  if (Glm.rankDeficient(LinalgKernel.qr(design.data, n, p).r, n, p)) return singular();
+  const deviance = (theta: Float64Array): number =>
+    Option.match(Lmm.solve(data, theta, reml), {
+      onNone: () => Number.POSITIVE_INFINITY,
+      onSome: (s) => s.deviance,
+    });
+  const outcome = Optimise.lbfgs(
+    (theta, g) => {
+      Optimise.centralDifference(deviance, theta, 1e-5, g);
+      return deviance(theta);
+    },
+    Kernel.initialTheta(factors.list, factors.thetaLength),
+    { gradientTolerance: 1e-7, valueTolerance: 1e-14, maxIterations: options.maxIterations ?? 500 },
+    10,
+  );
+  const gradientSmall = LinalgKernel.maxAbs(outcome.gradient) < 1e-4;
+  if (!(outcome.stop === "converged" || (outcome.stop === "lineSearch" && gradientSmall))) {
+    return Result.fail(
+      new NotConvergedError({
+        method: "Multilevel.fitLinear",
+        reason: outcome.stop,
+        iterations: outcome.iterations,
+        value: outcome.value,
+      }),
+    );
+  }
+  const theta = canonicalTheta(factors.list, outcome.x);
+  return Option.match(Lmm.solve(data, theta, reml), {
+    onNone: singular,
+    onSome: (solution) => {
+      const sigma2 = solution.pwrss / (reml ? n - p : n);
+      const sigma = Math.sqrt(sigma2);
+      const covariance = Arr.makeBy(p, (i) =>
+        Arr.makeBy(p, (j) => sigma2 * (solution.unscaledCovariance[i * p + j] ?? Number.NaN)),
+      );
+      const fitted = new Float64Array(n);
+      Lmm.penalisedResiduals(data, theta, solution.beta, solution.u, fitted);
+      const b = Kernel.effects({ factors: factors.list, q: factors.q }, theta, solution.u);
+      const logLikelihood = -solution.deviance / 2;
+      return Result.succeed({
+        coefficients: Array.from(solution.beta),
+        standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
+        covariance,
+        sigma,
+        random: randomSummaries(factors.list, random, theta, b, sigma),
+        theta: Array.from(theta),
+        isReml: reml,
+        logLikelihood,
+        deviance: solution.deviance,
+        aic: solution.deviance + 2 * (p + factors.thetaLength + 1),
+        iterations: outcome.iterations,
+        fitted: Float64Array.from(fitted, (f, i) => f + (offset[i] ?? 0)),
+      });
+    },
   });
 };
 

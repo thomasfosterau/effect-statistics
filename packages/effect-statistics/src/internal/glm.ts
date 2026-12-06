@@ -326,6 +326,30 @@ const binomialLogMass = (k: number, n: number, p: number): number =>
   (k === 0 ? 0 : k * Math.log(p)) +
   (n - k === 0 ? 0 : (n - k) * Math.log1p(-p));
 
+/** Whether binomial trials are all 1, when R counts prior weights as trials instead. */
+export const isBinary = (family: keyof typeof families, n: number, trials: Float64Array): boolean =>
+  family === "binomial" && Arr.every(Arr.range(0, n - 1), (i) => trials[i] === 1);
+
+/** Observation `i`'s log-likelihood at mean `mu`, for the binomial and Poisson families. */
+export const observationLogLikelihood = (
+  family: keyof typeof families,
+  problem: Problem,
+  mu: number,
+  i: number,
+  binary: boolean,
+  priorWeights: Float64Array,
+  trials: Float64Array,
+): number => {
+  const yi = problem.y[i] ?? 0;
+  if (family === "poisson")
+    return (problem.weights[i] ?? 0) * (yi * Math.log(mu) - mu - Special.logGamma(yi + 1));
+  // As R does, binary responses with prior weights count the weights as trials.
+  const m = binary ? (priorWeights[i] ?? 0) : (trials[i] ?? 0);
+  if (!(m > 0)) return 0;
+  const scale = binary ? 1 : (priorWeights[i] ?? 0);
+  return scale * binomialLogMass(Math.round(m * yi), Math.round(m), mu);
+};
+
 /** R's log-likelihood for each family, at the fitted means. */
 export const logLikelihood = (
   family: keyof typeof families,
@@ -335,25 +359,17 @@ export const logLikelihood = (
   priorWeights: Float64Array,
   trials: Float64Array,
 ): number => {
-  const { n, weights, y } = problem;
+  const { n, weights } = problem;
   const indices = Arr.range(0, n - 1);
   if (family === "gaussian") {
     const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
     return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
   }
-  if (family === "poisson") {
-    return Arr.reduce(indices, 0, (s, i) => {
-      const yi = y[i] ?? 0;
-      const m = mu[i] ?? 0;
-      return s + (weights[i] ?? 0) * (yi * Math.log(m) - m - Special.logGamma(yi + 1));
-    });
-  }
-  // As R does, binary responses with prior weights count the weights as trials.
-  const binary = Arr.every(indices, (i) => trials[i] === 1);
-  return Arr.reduce(indices, 0, (s, i) => {
-    const m = binary ? (priorWeights[i] ?? 0) : (trials[i] ?? 0);
-    if (!(m > 0)) return s;
-    const scale = binary ? 1 : (priorWeights[i] ?? 0);
-    return s + scale * binomialLogMass(Math.round(m * (y[i] ?? 0)), Math.round(m), mu[i] ?? 0);
-  });
+  const binary = isBinary(family, n, trials);
+  return Arr.reduce(
+    indices,
+    0,
+    (s, i) =>
+      s + observationLogLikelihood(family, problem, mu[i] ?? 0, i, binary, priorWeights, trials),
+  );
 };
