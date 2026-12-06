@@ -4,6 +4,7 @@ import * as Result from "effect/Result";
 import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/linalg.json" with { type: "json" };
 import { assertSuccess } from "./helpers/result.ts";
+import { assertExactCholesky, assertExactLu } from "./helpers/exact.ts";
 import { seeded } from "./helpers/source.ts";
 
 const EPS = 2.220446049250313e-16;
@@ -94,6 +95,10 @@ describe("Linalg", () => {
         assert.deepStrictEqual(Linalg.multiply(a, b).data, expected, `${m} × ${k} by ${k} × ${n}`);
       },
     ));
+
+  it("factors LU to the same bits as the unblocked algorithm", () => assertExactLu());
+
+  it("factors Cholesky to the same bits as the unblocked algorithm", () => assertExactCholesky());
 
   it("decompositions reconstruct their input", () =>
     Arr.forEach([2, 5, 17, 40], (n, i) => {

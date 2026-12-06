@@ -251,41 +251,251 @@ const swapRows = (m: Float64Array, n: number, i: number, j: number): void => {
   }
 };
 
-/** Eliminates column `k` below the pivot, storing the multipliers in place. */
-const eliminate = (m: Float64Array, n: number, k: number): void => {
-  const pivot = m[k * n + k]!;
-  for (let i = k + 1; i < n; i++) {
-    const factor = (m[i * n + k]! /= pivot);
-    if (factor === 0) continue;
-    for (let j = k + 1; j < n; j++) m[i * n + j]! -= factor * m[k * n + j]!;
+/**
+ * Eliminates column `k` below the pivot in columns before `end`, storing the
+ * multipliers in place. Rows go in fours so each pass reads the pivot row once; every entry gets
+ * the same single update as one row at a time.
+ */
+const eliminate = (m: Float64Array, n: number, k: number, end: number): void => {
+  const pivotRow = k * n;
+  const pivot = m[pivotRow + k]!;
+  let i = k + 1;
+  for (; i + 3 < n; i += 4) {
+    const r0 = i * n;
+    const r1 = r0 + n;
+    const r2 = r1 + n;
+    const r3 = r2 + n;
+    const f0 = (m[r0 + k]! /= pivot);
+    const f1 = (m[r1 + k]! /= pivot);
+    const f2 = (m[r2 + k]! /= pivot);
+    const f3 = (m[r3 + k]! /= pivot);
+    for (let j = k + 1; j < end; j++) {
+      const p = m[pivotRow + j]!;
+      m[r0 + j]! -= f0 * p;
+      m[r1 + j]! -= f1 * p;
+      m[r2 + j]! -= f2 * p;
+      m[r3 + j]! -= f3 * p;
+    }
+  }
+  for (; i < n; i++) {
+    const r = i * n;
+    const factor = (m[r + k]! /= pivot);
+    for (let j = k + 1; j < end; j++) m[r + j]! -= factor * m[pivotRow + j]!;
   }
 };
 
-/** Doolittle LU with partial pivoting, in place on a copy of `a`. */
+/** Columns per panel of the blocked LU. */
+const LU_BLOCK = 4;
+
+/**
+ * Doolittle LU with partial pivoting, blocked right-looking as LAPACK's
+ * `dgetrf`: each panel of columns is eliminated on its own, then the rows of
+ * `U` right of it, then the trailing matrix in one block update. Every entry
+ * still gets the unblocked algorithm's updates, one at a time in the same
+ * order. Stops at the first negligible pivot: a singular factor's `lu` and
+ * `pivots` mean nothing.
+ */
 export const lu = (a: Float64Array, n: number): Lu => {
-  const m = Float64Array.from(a);
+  const w = workspace(n * n);
+  const m = w.data;
+  m.set(a);
   const pivots = Int32Array.from({ length: n }, (_, i) => i);
   const tolerance = n * EPS * maxAbs(a);
   let sign = 1;
-  let singular = false;
-  for (let k = 0; k < n; k++) {
-    const p = pivotRow(m, n, k);
-    if (p !== k) {
-      swapRows(m, n, k, p);
-      const t = pivots[k]!;
-      pivots[k] = pivots[p]!;
-      pivots[p] = t;
-      sign = -sign;
+  for (let k0 = 0; k0 < n; k0 += LU_BLOCK) {
+    const end = Math.min(k0 + LU_BLOCK, n);
+    for (let k = k0; k < end; k++) {
+      const p = pivotRow(m, n, k);
+      if (p !== k) {
+        swapRows(m, n, k, p);
+        const t = pivots[k]!;
+        pivots[k] = pivots[p]!;
+        pivots[p] = t;
+        sign = -sign;
+      }
+      if (!(Math.abs(m[k * n + k]!) > tolerance))
+        return { n, lu: m.slice(0, n * n), pivots, sign, singular: true };
+      eliminate(m, n, k, end);
     }
-    if (Math.abs(m[k * n + k]!) > tolerance) eliminate(m, n, k);
-    else singular = true;
+    if (end < n) {
+      for (let k = k0; k < end; k++) eliminateRight(m, n, k, end);
+      update(w, end * n + k0, n, k0 * n + end, n, end * n + end, n, n - end, end - k0, n - end);
+    }
   }
-  return { n, lu: m, pivots, sign, singular };
+  return { n, lu: m.slice(0, n * n), pivots, sign, singular: false };
 };
 
-/** `out[i, c] -= scale · out[k, c]` for every column `c`. */
-const subtractRow = (out: Float64Array, cols: number, i: number, k: number, scale: number) => {
-  for (let c = 0; c < cols; c++) out[i * cols + c]! -= scale * out[k * cols + c]!;
+/** The panel's rows of `U` right of it: eliminates column `k` from rows `k+1..end-1`, columns `end..n-1`. */
+const eliminateRight = (m: Float64Array, n: number, k: number, end: number): void => {
+  const rk = k * n;
+  for (let i = k + 1; i < end; i++) {
+    const r = i * n;
+    const f = m[r + k]!;
+    for (let j = end; j < n; j++) m[r + j]! -= f * m[rk + j]!;
+  }
+};
+
+/** A WebAssembly workspace where it's available, else a plain one with the JS block update. */
+const workspace = (doubles: number): Simd.Workspace =>
+  Option.getOrElse(Simd.workspace(doubles), () => {
+    const data = new Float64Array(doubles);
+    return {
+      data,
+      subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) => {
+        for (let i = 0; i < mb; i += 4)
+          for (let j = 0; j < nb; j += 4)
+            subtractBlock(data, a + i * lda, lda, b + j, ldb, c + i * ldc + j, ldc, k);
+      },
+    };
+  });
+
+/**
+ * `c -= a · b` over an `m × n` block with inner dimension `k`, every entry's
+ * terms subtracted in order: the workspace's kernel for the multiple-of-four
+ * part, scalar loops for the edges.
+ */
+const update = (
+  w: Simd.Workspace,
+  a: number,
+  lda: number,
+  b: number,
+  ldb: number,
+  c: number,
+  ldc: number,
+  m: number,
+  k: number,
+  n: number,
+): void => {
+  const m4 = m - (m % 4);
+  const n4 = n - (n % 4);
+  if (m4 > 0 && n4 > 0) w.subtract(a, lda, b, ldb, c, ldc, m4, k, n4);
+  const d = w.data;
+  for (let i = 0; i < m; i++) {
+    for (let j = i < m4 ? n4 : 0; j < n; j++) {
+      let x = d[c + i * ldc + j]!;
+      for (let p = 0; p < k; p++) x -= d[a + i * lda + p]! * d[b + p * ldb + j]!;
+      d[c + i * ldc + j] = x;
+    }
+  }
+};
+
+/** One 4 × 4 block of the JS block update, in sixteen accumulators. */
+// fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
+const subtractBlock = (
+  d: Float64Array,
+  a: number,
+  lda: number,
+  b: number,
+  ldb: number,
+  c: number,
+  ldc: number,
+  k: number,
+): void => {
+  const a1 = a + lda;
+  const a2 = a1 + lda;
+  const a3 = a2 + lda;
+  const c1 = c + ldc;
+  const c2 = c1 + ldc;
+  const c3 = c2 + ldc;
+  let s00 = d[c]!;
+  let s01 = d[c + 1]!;
+  let s02 = d[c + 2]!;
+  let s03 = d[c + 3]!;
+  let s10 = d[c1]!;
+  let s11 = d[c1 + 1]!;
+  let s12 = d[c1 + 2]!;
+  let s13 = d[c1 + 3]!;
+  let s20 = d[c2]!;
+  let s21 = d[c2 + 1]!;
+  let s22 = d[c2 + 2]!;
+  let s23 = d[c2 + 3]!;
+  let s30 = d[c3]!;
+  let s31 = d[c3 + 1]!;
+  let s32 = d[c3 + 2]!;
+  let s33 = d[c3 + 3]!;
+  for (let p = 0, q = b; p < k; p++, q += ldb) {
+    const x0 = d[a + p]!;
+    const x1 = d[a1 + p]!;
+    const x2 = d[a2 + p]!;
+    const x3 = d[a3 + p]!;
+    const y0 = d[q]!;
+    const y1 = d[q + 1]!;
+    const y2 = d[q + 2]!;
+    const y3 = d[q + 3]!;
+    s00 -= x0 * y0;
+    s01 -= x0 * y1;
+    s02 -= x0 * y2;
+    s03 -= x0 * y3;
+    s10 -= x1 * y0;
+    s11 -= x1 * y1;
+    s12 -= x1 * y2;
+    s13 -= x1 * y3;
+    s20 -= x2 * y0;
+    s21 -= x2 * y1;
+    s22 -= x2 * y2;
+    s23 -= x2 * y3;
+    s30 -= x3 * y0;
+    s31 -= x3 * y1;
+    s32 -= x3 * y2;
+    s33 -= x3 * y3;
+  }
+  d[c] = s00;
+  d[c + 1] = s01;
+  d[c + 2] = s02;
+  d[c + 3] = s03;
+  d[c1] = s10;
+  d[c1 + 1] = s11;
+  d[c1 + 2] = s12;
+  d[c1 + 3] = s13;
+  d[c2] = s20;
+  d[c2 + 1] = s21;
+  d[c2 + 2] = s22;
+  d[c2 + 3] = s23;
+  d[c3] = s30;
+  d[c3 + 1] = s31;
+  d[c3 + 2] = s32;
+  d[c3 + 3] = s33;
+};
+
+/**
+ * `out[i, c] -= Σₖ m[i, k] · out[k, c]` for `k` in `[from, to)`, subtracting
+ * the terms one at a time in order of `k`, four rows of `out` per pass.
+ */
+const subtractRows = (
+  m: Float64Array,
+  n: number,
+  out: Float64Array,
+  cols: number,
+  i: number,
+  from: number,
+  to: number,
+): void => {
+  const target = i * cols;
+  const lrow = i * n;
+  let k = from;
+  for (; k + 3 < to; k += 4) {
+    const l0 = m[lrow + k]!;
+    const l1 = m[lrow + k + 1]!;
+    const l2 = m[lrow + k + 2]!;
+    const l3 = m[lrow + k + 3]!;
+    const o0 = k * cols;
+    const o1 = o0 + cols;
+    const o2 = o1 + cols;
+    const o3 = o2 + cols;
+    for (let c = 0; c < cols; c++) {
+      let x = out[target + c]!;
+      x -= l0 * out[o0 + c]!;
+      x -= l1 * out[o1 + c]!;
+      x -= l2 * out[o2 + c]!;
+      x -= l3 * out[o3 + c]!;
+      out[target + c] = x;
+    }
+  }
+  for (; k < to; k++) {
+    const l = m[lrow + k]!;
+    const o = k * cols;
+    for (let c = 0; c < cols; c++) out[target + c]! -= l * out[o + c]!;
+  }
 };
 
 /** Solves `A·X = B` for `B` of `n × cols`, given `A`'s LU. */
@@ -294,13 +504,12 @@ export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array)
   for (let i = 0; i < n; i++)
     out.set(b.subarray(pivots[i]! * cols, (pivots[i]! + 1) * cols), i * cols);
   // Forward: L·Y = P·B, with L's unit diagonal.
-  for (let i = 0; i < n; i++)
-    for (let k = 0; k < i; k++) subtractRow(out, cols, i, k, m[i * n + k]!);
+  for (let i = 1; i < n; i++) subtractRows(m, n, out, cols, i, 0, i);
   // Back: U·X = Y.
   for (let i = n - 1; i >= 0; i--) {
-    for (let k = i + 1; k < n; k++) subtractRow(out, cols, i, k, m[i * n + k]!);
+    subtractRows(m, n, out, cols, i, i + 1, n);
     const d = m[i * n + i]!;
-    for (let c = 0; c < cols; c++) out[i * cols + c]! /= d;
+    for (let c = 0, r = i * cols; c < cols; c++) out[r + c]! /= d;
   }
   return out;
 };
@@ -315,22 +524,214 @@ export const luDeterminant = (f: Lu): number => {
 /**
  * The lower Cholesky factor `L` with `A = L·Lᵀ`, or `None` when `A` is not
  * (numerically) positive definite. Reads only `A`'s lower triangle.
+ *
+ * Left-looking, four columns at a time: the bulk of each entry's dot product
+ * (the columns before the block) runs as a block update, in WebAssembly SIMD
+ * for larger matrices and in 4 × 4 JS register blocks otherwise. Each entry
+ * still subtracts its terms in order of `k`, so both give the same bits.
  */
-export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> => {
+export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> =>
+  Option.match(n < CHOLESKY_SIMD_MIN ? Option.none() : Simd.workspace(n * n + 4 * n), {
+    onNone: () => choleskyJs(a, n),
+    onSome: (w) => choleskySimd(a, n, w),
+  });
+
+/** Below this order the JS factorisation wins: packing and copying cost more than SIMD saves. */
+const CHOLESKY_SIMD_MIN = 48;
+
+/** The JS factorisation: each 4 × 4 block of rows below the diagonal in registers. */
+const choleskyJs = (a: Float64Array, n: number): Option.Option<Float64Array> => {
   const l = new Float64Array(n * n);
-  for (let j = 0; j < n; j++) {
-    let d = a[j * n + j]!;
-    for (let k = 0; k < j; k++) d -= l[j * n + k]! * l[j * n + k]!;
-    if (!(d > 0) || !Number.isFinite(d)) return Option.none();
-    const ljj = Math.sqrt(d);
-    l[j * n + j] = ljj;
-    for (let i = j + 1; i < n; i++) {
-      let s = a[i * n + j]!;
-      for (let k = 0; k < j; k++) s -= l[i * n + k]! * l[j * n + k]!;
-      l[i * n + j] = s / ljj;
-    }
+  for (let j0 = 0; j0 < n; j0 += 4) {
+    const width = Math.min(4, n - j0);
+    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
+    let i = j0 + width;
+    if (width === 4) for (; i + 3 < n; i += 4) choleskyBlock4(a, l, n, j0, i);
+    for (; i < n; i++) choleskyRow(a, l, n, j0, width, i);
   }
   return Option.some(l);
+};
+
+/** The factorisation in WebAssembly memory, the rows below each diagonal block in one SIMD update. */
+/**
+ * Packs rows `j0..j0+3` of `L` transposed at `panel`, and starts the rows
+ * below the block, columns `j0..j0+3`, from `a`.
+ */
+const choleskyPrepare = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  panel: number,
+): void => {
+  for (let p = 0; p < j0; p++)
+    for (let c = 0; c < 4; c++) l[panel + 4 * p + c] = l[(j0 + c) * n + p]!;
+  for (let i = j0 + 4; i < n; i++)
+    for (let c = 0; c < 4; c++) l[i * n + j0 + c] = a[i * n + j0 + c]!;
+};
+
+const choleskySimd = (
+  a: Float64Array,
+  n: number,
+  w: Simd.Workspace,
+): Option.Option<Float64Array> => {
+  const l = w.data;
+  l.fill(0, 0, n * n);
+  const panel = n * n;
+  for (let j0 = 0; j0 < n; j0 += 4) {
+    const width = Math.min(4, n - j0);
+    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
+    const below = j0 + width;
+    if (width < 4) {
+      for (let i = below; i < n; i++) choleskyRow(a, l, n, j0, width, i);
+      continue;
+    }
+    // Rows below the block, columns j0..j0+3: start from `a`, subtract the
+    // terms for k < j0 as one block update against the block's rows of L
+    // (packed transposed, so `L·Lᵀ` reads as a plain product), then finish
+    // the terms inside the block in order.
+    choleskyPrepare(a, l, n, j0, panel);
+    update(w, below * n, n, panel, 4, below * n + j0, n, n - below, j0, 4);
+    for (let r = below * n; r < n * n; r += n)
+      choleskyFinish(l, n, j0, r, l[r + j0]!, l[r + j0 + 1]!, l[r + j0 + 2]!, l[r + j0 + 3]!);
+  }
+  return Option.some(l.slice(0, n * n));
+};
+
+/** The `width × width` diagonal block at `j0`, entry by entry; false if a pivot isn't positive. */
+const choleskyDiagonalBlock = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  width: number,
+): boolean => {
+  for (let j = j0; j < j0 + width; j++) {
+    const rj = j * n;
+    let d = a[rj + j]!;
+    for (let k = 0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
+    if (!(d > 0) || !Number.isFinite(d)) return false;
+    const ljj = Math.sqrt(d);
+    l[rj + j] = ljj;
+    for (let i = j + 1; i < j0 + width; i++) {
+      const r = i * n;
+      let s = a[r + j]!;
+      for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+      l[r + j] = s / ljj;
+    }
+  }
+  return true;
+};
+
+/** Row `i` of columns `j0..j0+width-1`, below the diagonal block. */
+const choleskyRow = (
+  a: Float64Array,
+  l: Float64Array,
+  n: number,
+  j0: number,
+  width: number,
+  i: number,
+): void => {
+  const r = i * n;
+  for (let j = j0; j < j0 + width; j++) {
+    const rj = j * n;
+    let s = a[r + j]!;
+    for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
+    l[r + j] = s / l[rj + j]!;
+  }
+};
+
+/** Rows `i..i+3` of columns `j0..j0+3`, below the diagonal block. */
+// fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
+const choleskyBlock4 = (a: Float64Array, l: Float64Array, n: number, j0: number, i: number) => {
+  const r0 = i * n;
+  const r1 = r0 + n;
+  const r2 = r1 + n;
+  const r3 = r2 + n;
+  const q0 = j0 * n;
+  const q1 = q0 + n;
+  const q2 = q1 + n;
+  const q3 = q2 + n;
+  let s00 = a[r0 + j0]!;
+  let s01 = a[r0 + j0 + 1]!;
+  let s02 = a[r0 + j0 + 2]!;
+  let s03 = a[r0 + j0 + 3]!;
+  let s10 = a[r1 + j0]!;
+  let s11 = a[r1 + j0 + 1]!;
+  let s12 = a[r1 + j0 + 2]!;
+  let s13 = a[r1 + j0 + 3]!;
+  let s20 = a[r2 + j0]!;
+  let s21 = a[r2 + j0 + 1]!;
+  let s22 = a[r2 + j0 + 2]!;
+  let s23 = a[r2 + j0 + 3]!;
+  let s30 = a[r3 + j0]!;
+  let s31 = a[r3 + j0 + 1]!;
+  let s32 = a[r3 + j0 + 2]!;
+  let s33 = a[r3 + j0 + 3]!;
+  for (let k = 0; k < j0; k++) {
+    const x0 = l[r0 + k]!;
+    const x1 = l[r1 + k]!;
+    const x2 = l[r2 + k]!;
+    const x3 = l[r3 + k]!;
+    const y0 = l[q0 + k]!;
+    const y1 = l[q1 + k]!;
+    const y2 = l[q2 + k]!;
+    const y3 = l[q3 + k]!;
+    // fallow-ignore-next-line code-duplication -- the 4 × 4 outer product `subtractBlock` also takes, here of `L·Lᵀ`
+    s00 -= x0 * y0;
+    s01 -= x0 * y1;
+    s02 -= x0 * y2;
+    s03 -= x0 * y3;
+    s10 -= x1 * y0;
+    s11 -= x1 * y1;
+    s12 -= x1 * y2;
+    s13 -= x1 * y3;
+    s20 -= x2 * y0;
+    s21 -= x2 * y1;
+    s22 -= x2 * y2;
+    s23 -= x2 * y3;
+    s30 -= x3 * y0;
+    s31 -= x3 * y1;
+    s32 -= x3 * y2;
+    s33 -= x3 * y3;
+  }
+  choleskyFinish(l, n, j0, r0, s00, s01, s02, s03);
+  choleskyFinish(l, n, j0, r1, s10, s11, s12, s13);
+  choleskyFinish(l, n, j0, r2, s20, s21, s22, s23);
+  choleskyFinish(l, n, j0, r3, s30, s31, s32, s33);
+};
+
+/**
+ * Finishes row `r` of the four columns at `j0` from its partial sums over
+ * `k < j0`, subtracting the terms inside the block in order.
+ */
+const choleskyFinish = (
+  l: Float64Array,
+  n: number,
+  j0: number,
+  r: number,
+  s0: number,
+  s1: number,
+  s2: number,
+  s3: number,
+): void => {
+  const q0 = j0 * n;
+  const q1 = q0 + n;
+  const q2 = q1 + n;
+  const q3 = q2 + n;
+  const x0 = s0 / l[q0 + j0]!;
+  s1 -= x0 * l[q1 + j0]!;
+  const x1 = s1 / l[q1 + j0 + 1]!;
+  s2 -= x0 * l[q2 + j0]!;
+  s2 -= x1 * l[q2 + j0 + 1]!;
+  const x2 = s2 / l[q2 + j0 + 2]!;
+  s3 -= x0 * l[q3 + j0]!;
+  s3 -= x1 * l[q3 + j0 + 1]!;
+  s3 -= x2 * l[q3 + j0 + 2]!;
+  l[r + j0] = x0;
+  l[r + j0 + 1] = x1;
+  l[r + j0 + 2] = x2;
+  l[r + j0 + 3] = s3 / l[q3 + j0 + 3]!;
 };
 
 /** Solves `L·y = b` in place, for lower-triangular `L`. */
