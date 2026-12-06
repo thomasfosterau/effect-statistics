@@ -25,4 +25,14 @@ describe("Fft without WebAssembly", () => {
         );
       });
     }));
+
+  it("round-trips real signals through the JS packing", () =>
+    Arr.forEach([400, 1000, 1024], (n) => {
+      const x = Arr.makeBy(n, (j) => Math.cos(0.7 * j) + j / n);
+      const { im, re } = Fft.realForward(x);
+      const back = Fft.realInverse(re, im, n);
+      Arr.forEach(x, (v, j) =>
+        assert.isBelow(Math.abs((back[j] ?? Number.NaN) - v), 1e-12, `${n}[${j}]`),
+      );
+    }));
 });

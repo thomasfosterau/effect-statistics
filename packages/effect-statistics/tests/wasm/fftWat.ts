@@ -134,9 +134,9 @@ const vectors = (p: number): Array<string> => {
 /**
  * The pass for radix p: x → y over m groups of stride s (all pointers in
  * bytes); `tw` holds, for r = 1…p−1, m cosines then m sines of −2πqr/(pm).
- * With s = 1 the lanes run over q and q + 1; otherwise over k and k + 1. The
- * last q or k of an odd count runs a full vector and stores only lane 0, so
- * a pass may read 16 bytes past x and past `tw`.
+ * With s = 1 the lanes run over q and q + 1; otherwise over k and k + 1. An
+ * odd count's last pair overlaps the one before, recomputing one output, so
+ * every pass reads and writes only within its arrays and table.
  */
 const pass = (p: number): string => {
   const h = (p - 1) >> 1;
@@ -173,26 +173,20 @@ const pass = (p: number): string => {
     Array.from({ length: p }, (_, r) => r).flatMap((r) => parts.flatMap((part) => store(r, part)));
   const into = (part: Part, offset: Expr) => `(i32.add (local.get $y${part}) ${offset})`;
   // Narrow (s = 1): lane 0 to p·q + r, lane 1 to p·(q + 1) + r.
-  const narrow = (both: boolean) =>
-    outputs((r, part) => [
-      `(v128.store64_lane 0 ${into(part, `(i32.add (local.get $out) ${i32(8 * r)})`)} ${result(r, part)})`,
-      ...(both
-        ? [
-            `(v128.store64_lane 1 ${into(part, `(i32.add (local.get $out) ${i32(8 * (p + r))})`)} ${result(r, part)})`,
-          ]
-        : []),
-    ]);
+  const narrow = outputs((r, part) =>
+    [0, 1].map(
+      (lane) =>
+        `(v128.store64_lane ${lane} ${into(part, `(i32.add (local.get $out) ${i32(8 * (lane * p + r))})`)} ${result(r, part)})`,
+    ),
+  );
   // Wide (s > 1): output r at out + r·s.
-  const wide = (both: boolean) =>
-    outputs((r, part) => {
-      const offset =
-        r === 0
-          ? "(local.get $out)"
-          : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(r)}))`;
-      return [
-        `(${both ? "v128.store" : "v128.store64_lane 0"} ${into(part, offset)} ${result(r, part)})`,
-      ];
-    });
+  const wide = outputs((r, part) => {
+    const offset =
+      r === 0
+        ? "(local.get $out)"
+        : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(r)}))`;
+    return [`(v128.store ${into(part, offset)} ${result(r, part)})`];
+  });
   const indent = (lines: ReadonlyArray<string>, depth: number) =>
     lines.map((line) => " ".repeat(depth) + line).join("\n");
   const constants = Array.from({ length: h }, (_, i) => i + 1).flatMap((k) => [
@@ -203,8 +197,8 @@ const pass = (p: number): string => {
   (func $pass${p} (export "pass${p}")
     (param $xr i32) (param $xi i32) (param $yr i32) (param $yi i32)
     (param $m i32) (param $s i32) (param $tw i32)
-    (local $q i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32) (local $narrow i32) (local $single i32)
-    (local $in i32) (local $out i32) (local $t i32) (local $end i32)
+    (local $q i32) (local $at i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32)
+    (local $k i32) (local $in i32) (local $out i32) (local $t i32)
     ${vectors(p)
       .map((name) => `(local $${name} v128)`)
       .join(" ")}
@@ -212,47 +206,163 @@ ${indent(constants, 4)}
     (local.set $ms8 (i32.shl (i32.mul (local.get $m) (local.get $s)) (i32.const 3)))
     (local.set $s8 (i32.shl (local.get $s) (i32.const 3)))
     (local.set $m8 (i32.shl (local.get $m) (i32.const 3)))
-    (local.set $narrow (i32.eq (local.get $s) (i32.const 1)))
-    (block $done (loop $next
-      (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
-      (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $q) (i32.const 3))))
-      (if (local.get $narrow)
-        (then
-${indent(twiddles("v128.load"), 10)})
-        (else
-${indent(twiddles("v128.load64_splat"), 10)}))
-      (local.set $in (i32.mul (local.get $s8) (local.get $q)))
-      (local.set $out (i32.mul (local.get $in) ${i32(p)}))
-      (local.set $end (i32.add (local.get $in) (local.get $s8)))
-      (block $kdone (loop $knext
-        (br_if $kdone (i32.ge_u (local.get $in) (local.get $end)))
-        (local.set $single
-          (select
-            (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m))
-            (i32.gt_u (i32.add (local.get $in) (i32.const 16)) (local.get $end))
-            (local.get $narrow)))
-${indent(loads, 8)}
-${indent(butterfly(p), 8)}
-${indent(rotate, 8)}
-        (if (local.get $narrow)
-          (then
-            (if (local.get $single)
-              (then
-${indent(narrow(false), 16)})
-              (else
-${indent(narrow(true), 16)})))
-          (else
-            (if (local.get $single)
-              (then
-${indent(wide(false), 16)})
-              (else
-${indent(wide(true), 16)}))))
-        (local.set $in (i32.add (local.get $in) (i32.const 16)))
-        (local.set $out (i32.add (local.get $out) (i32.const 16)))
-        (br $knext)))
-      (local.set $q (i32.add (local.get $q) (select (i32.const 2) (i32.const 1) (local.get $narrow))))
-      (br $next))))`;
+    (if (i32.eq (local.get $s) (i32.const 1))
+      (then
+        ;; Lanes over q, q + 1; with odd m the last pair is m − 2, m − 1.
+        (block $done (loop $next
+          (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
+          (local.set $at
+            (select
+              (i32.sub (local.get $m) (i32.const 2))
+              (local.get $q)
+              (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m))))
+          (local.set $in (i32.shl (local.get $at) (i32.const 3)))
+          (local.set $out (i32.mul (local.get $in) ${i32(p)}))
+          (local.set $t (i32.add (local.get $tw) (local.get $in)))
+${indent(twiddles("v128.load"), 10)}
+${indent(loads, 10)}
+${indent(butterfly(p), 10)}
+${indent(rotate, 10)}
+${indent(narrow, 10)}
+          (local.set $q (i32.add (local.get $q) (i32.const 2)))
+          (br $next))))
+      (else
+        ;; Lanes over k, k + 1; with odd s the last pair is s − 2, s − 1.
+        (block $done (loop $next
+          (br_if $done (i32.ge_u (local.get $q) (local.get $m)))
+          (local.set $t (i32.add (local.get $tw) (i32.shl (local.get $q) (i32.const 3))))
+${indent(twiddles("v128.load64_splat"), 10)}
+          (local.set $k (i32.const 0))
+          (block $kdone (loop $knext
+            (br_if $kdone (i32.ge_u (local.get $k) (local.get $s8)))
+            (local.set $in
+              (select
+                (i32.sub (local.get $s8) (i32.const 16))
+                (local.get $k)
+                (i32.gt_u (i32.add (local.get $k) (i32.const 16)) (local.get $s8))))
+            (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $q)) ${i32(p)}) (local.get $in)))
+            (local.set $in (i32.add (i32.mul (local.get $s8) (local.get $q)) (local.get $in)))
+${indent(loads, 12)}
+${indent(butterfly(p), 12)}
+${indent(rotate, 12)}
+${indent(wide, 12)}
+            (local.set $k (i32.add (local.get $k) (i32.const 16)))
+            (br $knext)))
+          (local.set $q (i32.add (local.get $q) (i32.const 1)))
+          (br $next))))))`;
 };
+
+const lanes = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+/** Lane 0 of a and lane 0 of b, or lane 1 of each with `high`. */
+const pick = (a: Expr, b: Expr, high: boolean): Expr =>
+  `(i8x16.shuffle ${[...lanes(high ? 8 : 0, 8), ...lanes(high ? 24 : 16, 8)].join(" ")} ${a} ${b})`;
+/** The two lanes of v, swapped. */
+const swap = (v: Expr): Expr =>
+  `(i8x16.shuffle ${[...lanes(8, 8), ...lanes(0, 8)].join(" ")} ${v} ${v})`;
+const load = (base: string, offset: Expr): Expr =>
+  `(v128.load (i32.add (local.get $${base}) ${offset}))`;
+const store = (base: string, offset: Expr, value: Expr): string =>
+  `(v128.store (i32.add (local.get $${base}) ${offset}) ${value})`;
+const o = "(local.get $o)";
+const twice = "(i32.shl (local.get $o) (i32.const 1))";
+/** The byte offset of index h − k − 1, for o = 8k. */
+const mirror = "(i32.sub (i32.sub (local.get $h8) (i32.const 8)) (local.get $o))";
+
+/** A loop over o = 8k, k = 0, 2, 4, … < h. */
+const overPairs = (body: ReadonlyArray<string>): string =>
+  [
+    "(local.set $h8 (i32.shl (local.get $h) (i32.const 3)))",
+    "(block $done (loop $next",
+    "  (br_if $done (i32.ge_u (local.get $o) (local.get $h8)))",
+    ...body.map((line) => `  ${line}`),
+    "  (local.set $o (i32.add (local.get $o) (i32.const 16)))",
+    "  (br $next)))",
+  ]
+    .map((line) => `    ${line}`)
+    .join("\n");
+
+const v128s = (names: ReadonlyArray<string>) =>
+  names.map((name) => `(local $${name} v128)`).join(" ");
+
+/**
+ * The real transforms' packing, each over pairs of indices: a real signal of
+ * length 2h is a complex one of length h, its even samples the real parts and
+ * its odd ones the imaginary.
+ */
+const packing = `
+  ;; x (interleaved, 2h) → re, im (h each).
+  (func $deinterleave (export "deinterleave")
+    (param $x i32) (param $re i32) (param $im i32) (param $h i32)
+    (local $o i32) (local $h8 i32) ${v128s(["a", "b"])}
+${overPairs([
+  set("a", load("x", twice)),
+  set("b", load("x", `(i32.add ${twice} (i32.const 16))`)),
+  store("re", o, pick(get("a"), get("b"), false)),
+  store("im", o, pick(get("a"), get("b"), true)),
+])})
+
+  ;; X_k = E + wᵏ O for k < h, E = (Z_k + conj Z_(h−k))/2, O = (Z_k − conj Z_(h−k))/2i; Z_h = Z_0.
+  (func $realPost (export "realPost")
+    (param $zr i32) (param $zi i32) (param $wr i32) (param $wi i32) (param $xr i32) (param $xi i32) (param $h i32)
+    (local $o i32) (local $h8 i32) ${v128s(["half", "pr", "pi", "qr", "qi", "er", "ei", "or", "oi", "wR", "wI"])}
+    (f64.store (i32.add (local.get $zr) (i32.shl (local.get $h) (i32.const 3))) (f64.load (local.get $zr)))
+    (f64.store (i32.add (local.get $zi) (i32.shl (local.get $h) (i32.const 3))) (f64.load (local.get $zi)))
+    (local.set $half (f64x2.splat (f64.const 0.5)))
+${overPairs([
+  set("pr", load("zr", o)),
+  set("pi", load("zi", o)),
+  set("qr", swap(load("zr", mirror))),
+  set("qi", swap(load("zi", mirror))),
+  set("er", mul(get("half"), add(get("pr"), get("qr")))),
+  set("ei", mul(get("half"), sub(get("pi"), get("qi")))),
+  set("or", mul(get("half"), add(get("pi"), get("qi")))),
+  set("oi", mul(get("half"), sub(get("qr"), get("pr")))),
+  set("wR", load("wr", o)),
+  set("wI", load("wi", o)),
+  store("xr", o, add(get("er"), sub(mul(get("wR"), get("or")), mul(get("wI"), get("oi"))))),
+  store("xi", o, add(get("ei"), add(mul(get("wR"), get("oi")), mul(get("wI"), get("or"))))),
+])})
+
+  ;; Z_k = E + iO for k < h (twice the packed spectrum), E = X_k + conj X_(h−k), O = (X_k − conj X_(h−k)) conj wᵏ.
+  (func $realPre (export "realPre")
+    (param $xr i32) (param $xi i32) (param $wr i32) (param $wi i32) (param $zr i32) (param $zi i32) (param $h i32)
+    (local $o i32) (local $h8 i32) ${v128s(["pr", "pi", "qr", "qi", "dr", "di", "wR", "wI"])}
+${overPairs([
+  set("pr", load("xr", o)),
+  set("pi", load("xi", o)),
+  set("qr", swap(load("xr", mirror))),
+  set("qi", swap(load("xi", mirror))),
+  set("dr", sub(get("pr"), get("qr"))),
+  set("di", add(get("pi"), get("qi"))),
+  set("wR", load("wr", o)),
+  set("wI", load("wi", o)),
+  store(
+    "zr",
+    o,
+    sub(add(get("pr"), get("qr")), sub(mul(get("di"), get("wR")), mul(get("dr"), get("wI")))),
+  ),
+  store(
+    "zi",
+    o,
+    add(sub(get("pi"), get("qi")), add(mul(get("dr"), get("wR")), mul(get("di"), get("wI")))),
+  ),
+])})
+
+  ;; re, im (h each) → out (interleaved, 2h), times by.
+  (func $interleave (export "interleave")
+    (param $re i32) (param $im i32) (param $out i32) (param $h i32) (param $by f64)
+    (local $o i32) (local $h8 i32) ${v128s(["a", "b", "scale"])}
+    (local.set $scale (f64x2.splat (local.get $by)))
+${overPairs([
+  set("a", load("re", o)),
+  set("b", load("im", o)),
+  store("out", twice, mul(pick(get("a"), get("b"), false), get("scale"))),
+  store(
+    "out",
+    `(i32.add ${twice} (i32.const 16))`,
+    mul(pick(get("a"), get("b"), true), get("scale")),
+  ),
+])})`;
 
 /** The whole module. */
 export const render = (): string =>
@@ -264,6 +374,7 @@ export const render = (): string =>
   ;; data are split (re and im arrays); every pointer is a byte offset.
   (memory (export "memory") 1)
 ${radices.map(pass).join("\n")}
+${packing}
 )
 `;
 

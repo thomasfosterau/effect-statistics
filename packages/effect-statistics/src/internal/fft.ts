@@ -33,13 +33,9 @@ const cached = <A>(
   cache: MutableHashMap.MutableHashMap<number, A>,
   n: number,
   make: (n: number) => A,
-  onClear: () => void = () => {},
 ): A =>
   Option.getOrElse(MutableHashMap.get(cache, n), () => {
-    if (MutableHashMap.size(cache) >= maxCached) {
-      MutableHashMap.clear(cache);
-      onClear();
-    }
+    if (MutableHashMap.size(cache) >= maxCached) MutableHashMap.clear(cache);
     const plan = make(n);
     MutableHashMap.set(cache, n, plan);
     return plan;
@@ -254,7 +250,7 @@ export const forward = (
   if (n === 1) {
     yr[0] = xr[0]!;
     yi[0] = xi[0]!;
-  } else if (n > 1) cached(plans, n, makePlan, Wasm.reset)(xr, xi, yr, yi);
+  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi);
 };
 
 /** The inverse DFT, unscaled, as `forward`. */
@@ -324,7 +320,10 @@ const split = (n: number): Split => {
  * The non-negative frequencies of a real signal of even length n, through a
  * complex transform of length n/2 over the interleaved even and odd samples.
  */
-export const realForwardEven = (x: ArrayLike<number>, n: number): Split => {
+export const realForwardEven = (x: ArrayLike<number>, n: number): Split =>
+  Option.getOrElse(Wasm.realForward(x, n), () => realForwardJs(x, n));
+
+const realForwardJs = (x: ArrayLike<number>, n: number): Split => {
   const half = n >> 1;
   const plan = cached(realPlans, n, makeRealPlan);
   const { w } = plan;
@@ -376,6 +375,15 @@ export const realInverseEven = (
   n: number,
   by: number,
   keep = n,
+): Float64Array =>
+  Option.getOrElse(Wasm.realInverse(re, im, n, by, keep), () => realInverseJs(re, im, n, by, keep));
+
+const realInverseJs = (
+  re: ArrayLike<number>,
+  im: ArrayLike<number>,
+  n: number,
+  by: number,
+  keep: number,
 ): Float64Array => {
   const half = n >> 1;
   const plan = cached(realPlans, n, makeRealPlan);
