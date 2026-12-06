@@ -736,8 +736,9 @@ export const pareto = (shape: number, scale = 1): Univariate => {
 
 /**
  * The binomial distribution: successes in `n` trials of probability `p`.
- * Exact for any `n`: large `n` is reduced by beta-distributed order
- * statistics (`O(log n)` betas), then sampled by inversion. The mass function
+ * Sampled by inversion when `n · min(p, 1 − p) < 30`, else by
+ * Kachitvichyanukul and Schmeiser's BTPE (as NumPy and R do): exact, and
+ * constant time per draw whatever `n`. The mass function
  * uses Loader's saddle-point form, accurate for any `n`.
  *
  * Throws a `ParameterError` unless `n` is a non-negative safe integer and `p`
@@ -758,6 +759,7 @@ export const pareto = (shape: number, scale = 1): Univariate => {
 export const binomial = (n: number, p: number): Univariate => {
   require(isCount(n), "Binomial", `n must be a non-negative safe integer, got ${n}`);
   require(isProbability(p), "Binomial", `p must be in [0, 1], got ${p}`);
+  const draw = Sampling.binomialSampler(n, p);
   return univariate({
     tag: "Binomial",
     discrete: true,
@@ -766,7 +768,7 @@ export const binomial = (n: number, p: number): Univariate => {
     variance: n * p * (1 - p),
     skewness: (1 - 2 * p) / Math.sqrt(n * p * (1 - p)),
     kurtosis: (1 - 6 * p * (1 - p)) / (n * p * (1 - p)),
-    sample: (source) => Sampling.binomial(source, n, p),
+    sample: draw,
     logDensity: (k) => Special.logBinomialRaw(k, n, p, 1 - p),
     cdf: (k) => Special.betaI(n - k, k + 1, 1 - p, p),
     survival: (k) => Special.betaI(k + 1, n - k, p, 1 - p),

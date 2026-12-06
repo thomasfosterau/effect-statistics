@@ -2,7 +2,7 @@
  * The sampling kernels: each draws from a source of doubles in `[0, 1)` and
  * assumes its parameters were validated by the public constructor. @internal
  */
-import { logGamma } from "./special.ts";
+import { logBinomialRaw, logGamma } from "./special.ts";
 
 /** A source of uniform doubles in `[0, 1)`. @internal */
 export interface Uniform {
@@ -99,32 +99,123 @@ const binomialInversion = (u: Uniform, n: number, p: number): number => {
   }
 };
 
-/**
- * One draw from Binomial(n, p). Large `n` is split by beta-distributed order
- * statistics (Knuth, TAOCP 3.4.1) until inversion is cheap: exact, and
- * `O(log n)` betas. @internal
- */
-export const binomial = (u: Uniform, nIn: number, pIn: number): number => {
-  let n = nIn;
-  let p = pIn;
-  let k = 0;
-  while (n * Math.min(p, 1 - p) >= 30) {
-    const a = 1 + Math.floor(n / 2);
-    const b = n + 1 - a;
-    const x = beta(u, a, b);
-    if (x >= p) {
-      n = a - 1;
-      p /= x;
-    } else {
-      k += a;
-      n = b - 1;
-      p = (p - x) / (1 - x);
-    }
-  }
-  if (n === 0 || p <= 0) return k;
-  if (p >= 1) return k + n;
-  return p <= 0.5 ? k + binomialInversion(u, n, p) : k + n - binomialInversion(u, n, 1 - p);
+/** BTPE's four-region hat for Binomial(n, p), `p ≤ ½`, `n · p ≥ 30`. */
+interface Btpe {
+  readonly n: number;
+  readonly p: number;
+  readonly q: number;
+  readonly m: number;
+  readonly xm: number;
+  readonly xl: number;
+  readonly xr: number;
+  readonly c: number;
+  readonly lambdaL: number;
+  readonly lambdaR: number;
+  readonly p1: number;
+  readonly p2: number;
+  readonly p3: number;
+  readonly p4: number;
+  readonly npq: number;
+}
+
+const btpeSetup = (n: number, p: number): Btpe => {
+  const q = 1 - p;
+  const fm = n * p + p;
+  const m = Math.floor(fm);
+  const npq = n * p * q;
+  const p1 = Math.floor(2.195 * Math.sqrt(npq) - 4.6 * q) + 0.5;
+  const xm = m + 0.5;
+  const xl = xm - p1;
+  const xr = xm + p1;
+  const c = 0.134 + 20.5 / (15.3 + m);
+  const al = (fm - xl) / (fm - xl * p);
+  const lambdaL = al * (1 + al / 2);
+  const ar = (xr - fm) / (xr * q);
+  const lambdaR = ar * (1 + ar / 2);
+  const p2 = p1 * (1 + 2 * c);
+  const p3 = p2 + c / lambdaL;
+  const p4 = p3 + c / lambdaR;
+  return { n, p, q, m, xm, xl, xr, c, lambdaL, lambdaR, p1, p2, p3, p4, npq };
 };
+
+/**
+ * BTPE's acceptance test, `v ≤ f(y) / f(m)`: by the mass recurrence near
+ * the mode, else by squeezes on the logarithm, else exactly with Loader's
+ * accurate log mass (where Kachitvichyanukul and Schmeiser use Stirling).
+ */
+const btpeAccepts = (b: Btpe, y: number, v: number): boolean => {
+  const k = Math.abs(y - b.m);
+  if (k <= 20 || k >= b.npq / 2 - 1) {
+    const s = b.p / b.q;
+    const a = s * (b.n + 1);
+    let f = 1;
+    if (b.m < y) for (let i = b.m + 1; i <= y; i++) f *= a / i - s;
+    else for (let i = y + 1; i <= b.m; i++) f /= a / i - s;
+    return v <= f;
+  }
+  const rho = (k / b.npq) * ((k * (k / 3 + 0.625) + 1 / 6) / b.npq + 0.5);
+  const t = (-k * k) / (2 * b.npq);
+  const logV = Math.log(v);
+  if (logV < t - rho) return true;
+  if (logV > t + rho) return false;
+  return logV <= logBinomialRaw(y, b.n, b.p, b.q) - logBinomialRaw(b.m, b.n, b.p, b.q);
+};
+
+/**
+ * One candidate from BTPE's hat (a triangle, two parallelograms and two
+ * exponential tails), with the uniform to test it against; `-1` to reject
+ * outright.
+ */
+// fallow-ignore-next-line complexity -- the hat's four regions, as in the paper
+const btpeCandidate = (u: Uniform, b: Btpe): readonly [number, number] => {
+  const r = u.nextDouble() * b.p4;
+  let v = u.nextDouble();
+  if (r <= b.p1) return [Math.floor(b.xm - b.p1 * v + r), -1];
+  if (r <= b.p2) {
+    const x = b.xl + (r - b.p1) / b.c;
+    v = v * b.c + 1 - Math.abs(b.m - x + 0.5) / b.p1;
+    return v > 1 ? [-1, 0] : [Math.floor(x), v];
+  }
+  if (r <= b.p3) {
+    const y = Math.floor(b.xl + Math.log(v) / b.lambdaL);
+    return y < 0 || v === 0 ? [-1, 0] : [y, v * (r - b.p2) * b.lambdaL];
+  }
+  const y = Math.floor(b.xr - Math.log(v) / b.lambdaR);
+  return y > b.n || v === 0 ? [-1, 0] : [y, v * (r - b.p3) * b.lambdaR];
+};
+
+/**
+ * Binomial(n, p) for `p ≤ ½` and `n · p ≥ 30` by Kachitvichyanukul and
+ * Schmeiser's BTPE (1988), as NumPy and R use: about one and a bit uniforms
+ * pairs per draw, whatever `n`. A candidate in the hat's triangle is
+ * accepted at once (`v = −1`).
+ */
+const binomialBtpe = (u: Uniform, b: Btpe): number => {
+  for (;;) {
+    const [y, v] = btpeCandidate(u, b);
+    if (y < 0) continue;
+    if (v < 0 || btpeAccepts(b, y, v)) return y;
+  }
+};
+
+/**
+ * A Binomial(n, p) sampler with its setup done once: inversion when
+ * `n · min(p, 1 − p) < 30`, else BTPE, on the smaller of `p` and `1 − p`. @internal
+ */
+export const binomialSampler = (n: number, p: number): ((u: Uniform) => number) => {
+  if (n === 0 || p <= 0) return () => 0;
+  if (p >= 1) return () => n;
+  const small = Math.min(p, 1 - p);
+  const flip = p > 0.5;
+  if (n * small < 30) {
+    return flip ? (u) => n - binomialInversion(u, n, small) : (u) => binomialInversion(u, n, small);
+  }
+  const b = btpeSetup(n, small);
+  return flip ? (u) => n - binomialBtpe(u, b) : (u) => binomialBtpe(u, b);
+};
+
+/** One draw from Binomial(n, p): `binomialSampler`'s method, set up for one draw. @internal */
+export const binomial = (u: Uniform, n: number, p: number): number => binomialSampler(n, p)(u);
 
 /** Poisson by multiplying uniforms (Knuth), for small means. @internal */
 const poissonMultiplication = (u: Uniform, lambda: number): number => {
