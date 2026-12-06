@@ -42,6 +42,7 @@ export const Family = Schema.Literals([
   "gamma",
   "inverseGaussian",
   "negativeBinomial",
+  "tweedie",
 ]);
 
 /**
@@ -93,7 +94,7 @@ export const Summary = Schema.Struct({
   deviance: Schema.Finite,
   /** The deviance of the intercept-only model (or of the offset alone, without an intercept). */
   nullDeviance: Schema.Finite,
-  /** The estimated dispersion for the Gaussian family (Pearson's χ² over its degrees of freedom), else 1. */
+  /** Pearson's χ² over its degrees of freedom for the families with a free dispersion (Gaussian, gamma, inverse Gaussian, Tweedie), else 1. */
   dispersion: Schema.Finite,
   /** The residual degrees of freedom. */
   residualDf: Schema.Int,
@@ -148,6 +149,8 @@ export interface Options {
   readonly offset?: ArrayLike<number>;
   /** Negative binomial only, and required there: the shape θ, with variance μ + μ²/θ. `fitNegativeBinomial` estimates it. */
   readonly theta?: number;
+  /** Tweedie only, and required there: the variance power, between 1 and 2 (a compound Poisson–gamma: exact zeros and positive amounts). */
+  readonly variancePower?: number;
   /** Binomial only: the number of trials behind each count of successes in `y`. */
   readonly trials?: ArrayLike<number>;
   /** The relative change in deviance that counts as converged. Default `1e-10`. */
@@ -196,6 +199,7 @@ const canonical = {
   gamma: "inverse",
   inverseGaussian: "inverseSquare",
   negativeBinomial: "log",
+  tweedie: "log",
 } as const;
 
 const require = (condition: boolean, message: string): void => {
@@ -214,6 +218,11 @@ const column = (
 };
 
 const familyFunctions = (family: Family, options: Options): Kernel.FamilyFunctions => {
+  if (family === "tweedie") {
+    const power = options.variancePower ?? Number.NaN;
+    require(power > 1 && power < 2, "the Tweedie family needs a variance power between 1 and 2");
+    return Kernel.tweedie(power);
+  }
   if (family !== "negativeBinomial") return Kernel.families[family];
   const theta = options.theta ?? Number.NaN;
   require(theta > 0, "the negative binomial needs a positive theta");
@@ -282,6 +291,39 @@ const boundaryObservations = (
       : family === "poisson" && e < -15 && yi === 0;
   });
 
+const logLikelihood = (
+  family: Family,
+  options: Options,
+  problem: Kernel.Problem,
+  state: Kernel.State,
+  dispersion: number,
+): number => {
+  if (family === "negativeBinomial")
+    return Kernel.negativeBinomialLogLikelihood(
+      options.theta ?? 1,
+      problem.y,
+      state.mu,
+      problem.weights,
+    );
+  if (family === "tweedie")
+    return Kernel.tweedieLogLikelihood(
+      problem.y,
+      state.mu,
+      problem.weights,
+      dispersion,
+      options.variancePower ?? Number.NaN,
+    );
+  const n = problem.y.length;
+  return Kernel.logLikelihood(
+    family,
+    problem,
+    state.mu,
+    state.deviance,
+    column(n, 1, "weights", options.weights),
+    column(n, 1, "trials", options.trials),
+  );
+};
+
 const rows = (data: Float64Array, p: number): Array<Array<number>> =>
   Arr.makeBy(p, (i) => Array.from(data.subarray(i * p, (i + 1) * p)));
 
@@ -294,6 +336,9 @@ const rows = (data: Float64Array, p: number): Array<Array<number>> =>
  * - `"binomial"` takes `y` as 0/1 outcomes, or as counts of successes out of
  *   `trials`; links logit (default), probit or cloglog.
  * - `"poisson"` takes counts, with a log link and an `offset` for exposure.
+ * - `"tweedie"` takes non-negative amounts with exact zeros, such as
+ *   claims or rainfall, with `variancePower` between 1 and 2 and a log link
+ *   by default; its log-likelihood is exact, by Dunn and Smyth's series.
  *
  * Fails with a `SeparationError` when the estimates diverge, a
  * `Linalg.SingularMatrixError` when the design is rank-deficient, or a
@@ -367,17 +412,7 @@ export const fit = (
   );
   const dispersion = problem.family.estimatesDispersion ? pearson / residualDf : 1;
   const covariance = unscaled.map((v) => v * dispersion);
-  const priorWeights = column(n, 1, "weights", options.weights);
-  const trials = column(n, 1, "trials", options.trials);
-  const ll =
-    family === "negativeBinomial"
-      ? Kernel.negativeBinomialLogLikelihood(
-          options.theta ?? 1,
-          problem.y,
-          state.mu,
-          problem.weights,
-        )
-      : Kernel.logLikelihood(family, problem, state.mu, state.deviance, priorWeights, trials);
+  const ll = logLikelihood(family, options, problem, state, dispersion);
   const parameters = p + (problem.family.estimatesDispersion ? 1 : 0);
   return Result.succeed({
     family,

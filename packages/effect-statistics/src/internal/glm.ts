@@ -128,6 +128,51 @@ export const negativeBinomial = (theta: number): FamilyFunctions => ({
   estimatesDispersion: false,
 });
 
+/** The Tweedie family with variance `μ^power`, `1 < power < 2` (statmod's `tweedie(var.power)`). */
+export const tweedie = (power: number): FamilyFunctions => ({
+  variance: (mu) => mu ** power,
+  deviance: (y, mu, w) =>
+    2 *
+    w *
+    ((y === 0 ? 0 : y ** (2 - power) / ((1 - power) * (2 - power))) -
+      (y * mu ** (1 - power)) / (1 - power) +
+      mu ** (2 - power) / (2 - power)),
+  start: (y) => y + (y === 0 ? 0.1 : 0),
+  estimatesDispersion: true,
+});
+
+/**
+ * The Tweedie log density for `1 < power < 2`: the point mass at zero, and
+ * Dunn and Smyth's series for the compound Poisson–gamma density elsewhere,
+ * summed outward from its largest term.
+ */
+export const tweedieLogDensity = (y: number, mu: number, phi: number, power: number): number => {
+  const kappa = mu ** (2 - power) / (2 - power);
+  if (y === 0) return -kappa / phi;
+  const alpha = (2 - power) / (1 - power);
+  const base =
+    -alpha * Math.log(y) +
+    alpha * Math.log(power - 1) -
+    (1 - alpha) * Math.log(phi) -
+    Math.log(2 - power);
+  const term = (j: number) => j * base - Special.logGamma(j + 1) - Special.logGamma(-j * alpha);
+  const peak = Math.max(1, Math.round(y ** (2 - power) / (phi * (2 - power))));
+  const top = term(peak);
+  let sum = 1;
+  for (let j = peak + 1; ; j++) {
+    const t = term(j) - top;
+    sum += Math.exp(t);
+    if (t < -37) break;
+  }
+  for (let j = peak - 1; j >= 1; j--) {
+    const t = term(j) - top;
+    sum += Math.exp(t);
+    if (t < -37) break;
+  }
+  const theta = mu ** (1 - power) / (1 - power);
+  return -Math.log(y) + top + Math.log(sum) + (y * theta - kappa) / phi;
+};
+
 /** The negative binomial log-likelihood at `mu`, as MASS's `glm.nb` computes it. */
 export const negativeBinomialLogLikelihood = (
   theta: number,
@@ -497,4 +542,20 @@ export const logLikelihood = (
     (s, i) =>
       s + observationLogLikelihood(family, problem, mu[i] ?? 0, i, binary, priorWeights, trials),
   );
+};
+
+/** The Tweedie log-likelihood with prior weights `w` (dispersion `φ / w`); zero weights drop out. */
+export const tweedieLogLikelihood = (
+  y: ArrayLike<number>,
+  mu: ArrayLike<number>,
+  weights: ArrayLike<number>,
+  dispersion: number,
+  power: number,
+): number => {
+  let sum = 0;
+  for (let i = 0; i < y.length; i++) {
+    const w = weights[i]!;
+    if (w > 0) sum += tweedieLogDensity(y[i]!, mu[i]!, dispersion / w, power);
+  }
+  return sum;
 };

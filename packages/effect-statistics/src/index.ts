@@ -261,3 +261,17 @@ export * as Nls from "./Nls.ts";
  * @since 0.3.0
  */
 export * as Penalised from "./Penalised.ts";
+
+/**
+ * Ordinal regression: proportional odds and cumulative link models, as MASS's polr.
+ *
+ * @since 0.3.0
+ */
+export * as Ordinal from "./Ordinal.ts";
+
+/**
+ * Exact linear quantile regression, as quantreg's rq.
+ *
+ * @since 0.3.0
+ */
+export * as QuantileRegression from "./QuantileRegression.ts";
