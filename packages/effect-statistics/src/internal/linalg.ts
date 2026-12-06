@@ -522,8 +522,231 @@ export const upperSolve = (r: Float64Array, n: number, y: Float64Array): Float64
 export interface Eigen {
   readonly values: Float64Array;
   readonly vectors: Float64Array;
-  readonly sweeps: number;
 }
+
+/** `√(a² + b²)` without overflow or underflow, faster than `Math.hypot`. */
+const hypot = (a: number, b: number): number => {
+  const x = Math.abs(a);
+  const y = Math.abs(b);
+  if (x > y) {
+    const r = y / x;
+    return x * Math.sqrt(1 + r * r);
+  }
+  if (y === 0) return 0;
+  const r = x / y;
+  return y * Math.sqrt(1 + r * r);
+};
+
+/**
+ * Householder reduction to tridiagonal form (EISPACK's `tred2`, after JAMA),
+ * accumulating the transformations. `w` holds `V` transposed, so row `j` of
+ * `w` is column `j` of `V` and the inner loops run along contiguous memory.
+ * Leaves the diagonal in `d` and the subdiagonal in `e[1..n)`.
+ */
+// fallow-ignore-next-line complexity -- EISPACK's tred2, kept step for step
+const tridiagonalise = (
+  w: Float64Array,
+  n: number,
+  d: Float64Array,
+  e: Float64Array,
+  vectors: boolean,
+): void => {
+  const last = (n - 1) * n;
+  for (let j = 0; j < n; j++) d[j] = w[j * n + n - 1]!;
+  for (let i = n - 1; i > 0; i--) {
+    let scale = 0;
+    let h = 0;
+    for (let k = 0; k < i; k++) scale += Math.abs(d[k]!);
+    if (scale === 0) {
+      e[i] = d[i - 1]!;
+      for (let j = 0; j < i; j++) {
+        d[j] = w[j * n + i - 1]!;
+        w[j * n + i] = 0;
+        w[i * n + j] = 0;
+      }
+    } else {
+      for (let k = 0; k < i; k++) {
+        d[k]! /= scale;
+        h += d[k]! * d[k]!;
+      }
+      let f = d[i - 1]!;
+      let g = Math.sqrt(h);
+      if (f > 0) g = -g;
+      e[i] = scale * g;
+      h -= f * g;
+      d[i - 1] = f - g;
+      for (let j = 0; j < i; j++) e[j] = 0;
+      for (let j = 0; j < i; j++) {
+        const wj = j * n;
+        f = d[j]!;
+        w[i * n + j] = f;
+        g = e[j]! + w[wj + j]! * f;
+        for (let k = j + 1; k < i; k++) {
+          g += w[wj + k]! * d[k]!;
+          e[k]! += w[wj + k]! * f;
+        }
+        e[j] = g;
+      }
+      f = 0;
+      for (let j = 0; j < i; j++) {
+        e[j]! /= h;
+        f += e[j]! * d[j]!;
+      }
+      const hh = f / (h + h);
+      for (let j = 0; j < i; j++) e[j]! -= hh * d[j]!;
+      for (let j = 0; j < i; j++) {
+        const wj = j * n;
+        f = d[j]!;
+        g = e[j]!;
+        for (let k = j; k < i; k++) w[wj + k]! -= f * e[k]! + g * d[k]!;
+        d[j] = w[wj + i - 1]!;
+        w[wj + i] = 0;
+      }
+    }
+    d[i] = h;
+  }
+  if (!vectors) {
+    // `d[j]` holds `h` for the reflection at row `j`; the diagonal is where
+    // the accumulation below would have read it from.
+    for (let j = 0; j < n; j++) d[j] = w[j * n + j]!;
+    e[0] = 0;
+    return;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const wi = i * n;
+    const next = (i + 1) * n;
+    w[wi + n - 1] = w[wi + i]!;
+    w[wi + i] = 1;
+    const h = d[i + 1]!;
+    if (h !== 0) {
+      for (let k = 0; k <= i; k++) d[k] = w[next + k]! / h;
+      for (let j = 0; j <= i; j++) {
+        const wj = j * n;
+        let g = 0;
+        for (let k = 0; k <= i; k++) g += w[next + k]! * w[wj + k]!;
+        for (let k = 0; k <= i; k++) w[wj + k]! -= g * d[k]!;
+      }
+    }
+    for (let k = 0; k <= i; k++) w[next + k] = 0;
+  }
+  for (let j = 0; j < n; j++) {
+    d[j] = w[j * n + n - 1]!;
+    w[j * n + n - 1] = 0;
+  }
+  w[last + n - 1] = 1;
+  e[0] = 0;
+};
+
+/**
+ * The implicit QL algorithm on the tridiagonal `d`, `e` (EISPACK's `tql2`,
+ * after JAMA), rotating the rows of `w` (columns of `V`) along. Returns
+ * whether every eigenvalue converged.
+ */
+// fallow-ignore-next-line complexity -- EISPACK's tql2, kept step for step
+const tridiagonalQl = (
+  w: Float64Array,
+  n: number,
+  d: Float64Array,
+  e: Float64Array,
+  vectors: boolean,
+): boolean => {
+  for (let i = 1; i < n; i++) e[i - 1] = e[i]!;
+  e[n - 1] = 0;
+  let f = 0;
+  let tst1 = 0;
+  for (let l = 0; l < n; l++) {
+    tst1 = Math.max(tst1, Math.abs(d[l]!) + Math.abs(e[l]!));
+    let m = l;
+    while (m < n - 1 && !(Math.abs(e[m]!) <= EPS * tst1)) m++;
+    if (m > l) {
+      let iterations = 0;
+      do {
+        if (++iterations > 60) return false;
+        let g = d[l]!;
+        let p = (d[l + 1]! - g) / (2 * e[l]!);
+        let r = hypot(p, 1);
+        if (p < 0) r = -r;
+        d[l] = e[l]! / (p + r);
+        d[l + 1] = e[l]! * (p + r);
+        const dl1 = d[l + 1]!;
+        let h = g - d[l]!;
+        for (let i = l + 2; i < n; i++) d[i]! -= h;
+        f += h;
+        p = d[m]!;
+        let c = 1;
+        let c2 = c;
+        let c3 = c;
+        const el1 = e[l + 1]!;
+        let s = 0;
+        let s2 = 0;
+        for (let i = m - 1; i >= l; i--) {
+          c3 = c2;
+          c2 = c;
+          s2 = s;
+          g = c * e[i]!;
+          h = c * p;
+          r = hypot(p, e[i]!);
+          e[i + 1] = s * r;
+          s = e[i]! / r;
+          c = p / r;
+          p = c * d[i]! - s * g;
+          d[i + 1] = h + s * (c * g + s * d[i]!);
+          if (!vectors) continue;
+          const wi = i * n;
+          const wn = wi + n;
+          for (let k = 0; k < n; k++) {
+            const x = w[wn + k]!;
+            w[wn + k] = s * w[wi + k]! + c * x;
+            w[wi + k] = c * w[wi + k]! - s * x;
+          }
+        }
+        p = (-s * s2 * c3 * el1 * e[l]!) / dl1;
+        e[l] = s * p;
+        d[l] = c * p;
+      } while (Math.abs(e[l]!) > EPS * tst1);
+    }
+    d[l] = d[l]! + f;
+    e[l] = 0;
+  }
+  return true;
+};
+
+/**
+ * Eigenpairs of a symmetric matrix: Householder tridiagonalisation, then
+ * implicit QL. Reads `a`'s upper triangle. Falls back to Jacobi rotations in
+ * the rare case QL fails to converge.
+ */
+export const symmetricEigen = (a: Float64Array, n: number): Eigen => {
+  if (n === 0) return { values: new Float64Array(0), vectors: new Float64Array(0) };
+  const w = symmetricCopy(a, n);
+  const d = new Float64Array(n);
+  const e = new Float64Array(n);
+  tridiagonalise(w, n, d, e, true);
+  if (!tridiagonalQl(w, n, d, e, true)) return jacobiEigen(a, n);
+  // Row `j` of `w` is the eigenvector for `d[j]`.
+  return sortEigen(d, (j, r) => w[j * n + r]!, n);
+};
+
+/** The eigenvalues of a symmetric matrix, ascending, without its eigenvectors. Reads `a`'s upper triangle. */
+export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array => {
+  const w = symmetricCopy(a, n);
+  const d = new Float64Array(n);
+  const e = new Float64Array(n);
+  tridiagonalise(w, n, d, e, false);
+  if (n > 0 && !tridiagonalQl(w, n, d, e, false)) return jacobiEigen(a, n).values;
+  return d.sort();
+};
+
+/** `a`'s upper triangle reflected into a full symmetric matrix. */
+const symmetricCopy = (a: Float64Array, n: number): Float64Array => {
+  const w = new Float64Array(n * n);
+  for (let i = 0; i < n; i++)
+    for (let j = i; j < n; j++) {
+      w[i * n + j] = a[i * n + j]!;
+      w[j * n + i] = a[i * n + j]!;
+    }
+  return w;
+};
 
 /** The sum of squares above the diagonal. */
 const offDiagonal = (w: Float64Array, n: number): number => {
@@ -566,35 +789,38 @@ const jacobiRotate = (w: Float64Array, vectors: Float64Array, n: number, p: numb
 };
 
 /** Cyclic Jacobi rotations until the off-diagonal is negligible. Reads `a`'s upper triangle. */
-export const jacobiEigen = (a: Float64Array, n: number, maxSweeps = 100): Eigen => {
-  if (n === 0) return { values: new Float64Array(0), vectors: new Float64Array(0), sweeps: 0 };
-  const w = new Float64Array(n * n);
+const jacobiEigen = (a: Float64Array, n: number, maxSweeps = 100): Eigen => {
+  const w = symmetricCopy(a, n);
   const vectors = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) {
-    vectors[i * n + i] = 1;
-    for (let j = i; j < n; j++) {
-      w[i * n + j] = a[i * n + j]!;
-      w[j * n + i] = a[i * n + j]!;
-    }
-  }
+  for (let i = 0; i < n; i++) vectors[i * n + i] = 1;
   const threshold = (EPS * maxAbs(w)) ** 2;
-  let sweeps = 0;
-  for (; sweeps < maxSweeps && offDiagonal(w, n) > threshold; sweeps++)
+  for (let sweeps = 0; sweeps < maxSweeps && offDiagonal(w, n) > threshold; sweeps++)
     for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) jacobiRotate(w, vectors, n, p, q);
-  return sortEigen(w, vectors, n, sweeps);
+  return sortEigen(
+    Float64Array.from({ length: n }, (_, i) => w[i * n + i]!),
+    (j, r) => vectors[r * n + j]!,
+    n,
+  );
 };
 
-/** Eigenpairs sorted ascending, as LAPACK's syevd (and NumPy's eigh) return them. */
-const sortEigen = (w: Float64Array, vectors: Float64Array, n: number, sweeps: number): Eigen => {
+/**
+ * Eigenpairs sorted ascending, as LAPACK's syevd (and NumPy's eigh) return
+ * them, from the unsorted values and `vector(j, r)`, entry `r` of the
+ * eigenvector for `values[j]`.
+ */
+const sortEigen = (
+  values: Float64Array,
+  vector: (j: number, r: number) => number,
+  n: number,
+): Eigen => {
   const order = Arr.sort(
     Arr.makeBy(n, (i) => i),
-    Order.mapInput(Order.Number, (i: number) => w[i * n + i]!),
+    Order.mapInput(Order.Number, (i: number) => values[i]!),
   );
-  const values = Float64Array.from(order, (i) => w[i * n + i]!);
-  const sorted = new Float64Array(n * n);
+  const vectors = new Float64Array(n * n);
   for (let c = 0; c < n; c++) {
     const from = order[c]!;
-    for (let r = 0; r < n; r++) sorted[r * n + c] = vectors[r * n + from]!;
+    for (let r = 0; r < n; r++) vectors[r * n + c] = vector(from, r);
   }
-  return { values, vectors: sorted, sweeps };
+  return { values: Float64Array.from(order, (i) => values[i]!), vectors };
 };
