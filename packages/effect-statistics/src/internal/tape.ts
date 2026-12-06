@@ -33,24 +33,24 @@ export const reset = (t: Tape): void => {
   t.edges = 0;
 };
 
-const grow = <A extends Float64Array | Int32Array>(
-  a: A,
-  length: number,
-  make: (n: number) => A,
-): A => {
-  if (length <= a.length) return a;
-  const next = make(Math.max(length, 2 * a.length));
+const grown = <A extends Float64Array | Int32Array>(a: A, next: A): A => {
   next.set(a);
   return next;
 };
 
+/** Makes room for one more node with `edges` edges, doubling whichever arrays are full. */
 const reserve = (t: Tape, edges: number): void => {
-  const nodes = t.size + 1;
-  t.values = grow(t.values, nodes, (n) => new Float64Array(n));
-  t.adjoints = grow(t.adjoints, nodes, (n) => new Float64Array(n));
-  t.starts = grow(t.starts, nodes + 1, (n) => new Int32Array(n));
-  t.parents = grow(t.parents, t.edges + edges, (n) => new Int32Array(n));
-  t.partials = grow(t.partials, t.edges + edges, (n) => new Float64Array(n));
+  if (t.size + 1 >= t.values.length) {
+    const n = 2 * t.values.length;
+    t.values = grown(t.values, new Float64Array(n));
+    t.adjoints = new Float64Array(n);
+    t.starts = grown(t.starts, new Int32Array(n + 1));
+  }
+  if (t.edges + edges > t.parents.length) {
+    const n = Math.max(t.edges + edges, 2 * t.parents.length);
+    t.parents = grown(t.parents, new Int32Array(n));
+    t.partials = grown(t.partials, new Float64Array(n));
+  }
 };
 
 const close = (t: Tape, value: number): number => {
