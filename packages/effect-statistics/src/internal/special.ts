@@ -409,28 +409,89 @@ const betaIInverseLower = (a: number, b: number, p: number, q: number): number =
   return x;
 };
 
-/** `erfc(x)` for `x ≥ 0`, through `Q(½, x²)` so it keeps its relative accuracy in the tail. */
-const erfcPositive = (x: number): number => (x < 0.5 ? 1 - erfSmall(x) : gammaQ(0.5, x * x));
+// Horner's rule at fixed degrees, unrolled: a loop over the coefficients
+// costs twice as much. `monic` polynomials have an implicit leading 1.
+const poly4 = (x: number, c: ReadonlyArray<number>): number =>
+  (((c[0]! * x + c[1]!) * x + c[2]!) * x + c[3]!) * x + c[4]!;
+const poly5 = (x: number, c: ReadonlyArray<number>): number => poly4(x, c) * x + c[5]!;
+const poly8 = (x: number, c: ReadonlyArray<number>): number =>
+  (((poly4(x, c) * x + c[5]!) * x + c[6]!) * x + c[7]!) * x + c[8]!;
+const monic5 = (x: number, c: ReadonlyArray<number>): number =>
+  ((((x + c[0]!) * x + c[1]!) * x + c[2]!) * x + c[3]!) * x + c[4]!;
+const monic6 = (x: number, c: ReadonlyArray<number>): number => monic5(x, c) * x + c[5]!;
+const monic8 = (x: number, c: ReadonlyArray<number>): number =>
+  (monic6(x, c) * x + c[6]!) * x + c[7]!;
 
-/** `erf(x)` for small `|x|`, by its Maclaurin series. */
+// Cephes' rational approximations (Moshier, as in SciPy's `xsf`): `erf` on
+// [0, 1] in `x²`, `erfc / exp(−x²)` on [1, 8] and [8, ∞).
+const ERF_T = [
+  9.604973739870516, 90.02601972038427, 2232.005345946843, 7003.325141128051, 55592.30130103949,
+] as const;
+const ERF_U = [
+  33.56171416475031, 521.3579497801527, 4594.323829709801, 22629.000061389095, 49267.39426086359,
+] as const;
+const ERFC_P = [
+  2.461969814735305e-10, 0.5641895648310689, 7.463210564422699, 48.63719709856814,
+  196.5208329560771, 526.4451949954773, 934.5285271719576, 1027.5518868951572, 557.5353353693994,
+] as const;
+const ERFC_Q = [
+  13.228195115474499, 86.70721408859897, 354.9377788878199, 975.7085017432055, 1823.9091668790973,
+  2246.3376081871097, 1656.6630919416134, 557.5353408177277,
+] as const;
+const ERFC_R = [
+  0.5641895835477551, 1.275366707599781, 5.019050422511805, 6.160210979930536, 7.4097426995044895,
+  2.9788666537210022,
+] as const;
+const ERFC_S = [
+  2.2605286322011726, 9.396035249380015, 12.048953980809666, 17.08144507475659, 9.608968090632859,
+  3.369076451000815,
+] as const;
+
+/** `erf(x)` for `|x| ≤ 1`. */
 const erfSmall = (x: number): number => {
-  const x2 = x * x;
-  let term = x;
-  let sum = x;
-  for (let n = 1; n < 100; n++) {
-    term *= -x2 / n;
-    const next = term / (2 * n + 1);
-    sum += next;
-    if (Math.abs(next) <= Math.abs(sum) * EPS) break;
-  }
-  return (2 / Math.sqrt(Math.PI)) * sum;
+  const z = x * x;
+  return (x * poly4(z, ERF_T)) / monic5(z, ERF_U);
+};
+
+/**
+ * `exp(−x²)` without the relative error that rounding `x²` would cost in
+ * the tail: `x = h + l` with `h` a multiple of 1/16, so `h²` is exact.
+ */
+const expMinusSquare = (x: number): number => {
+  const h = Math.trunc(x * 16) / 16;
+  return Math.exp(-h * h) * Math.exp(-(x - h) * (x + h));
+};
+
+// Past this `erfc` underflows; before it, halving `h²` keeps the product normal.
+const ERFC_UNDERFLOW = 27.3;
+
+/** `erfc(x)` for `x ≥ 0`, keeping its relative accuracy in the tail. */
+const erfcPositive = (x: number): number => {
+  if (x < 1) return 1 - erfSmall(x);
+  if (x > ERFC_UNDERFLOW) return 0;
+  if (x < 8) return expMinusSquare(x) * (poly8(x, ERFC_P) / monic8(x, ERFC_Q));
+  // exp(−h²) alone would be subnormal past x ≈ 26.6: apply it in two halves.
+  const h = Math.trunc(x * 16) / 16;
+  const half = Math.exp((-h * h) / 2);
+  const ratio = poly5(x, ERFC_R) / monic6(x, ERFC_S);
+  return half * ratio * Math.exp(-(x - h) * (x + h)) * half;
+};
+
+/**
+ * `erf(x)` for `x > 1`: `1 − erfc(x)`, where `erfc(x)`'s relative error
+ * hardly matters, so one `exp` of the rounded `x²` will do.
+ */
+const erfLarge = (x: number): number => {
+  if (x >= 6) return 1;
+  const ratio = poly8(x, ERFC_P) / monic8(x, ERFC_Q);
+  return 1 - Math.exp(-x * x) * ratio;
 };
 
 /** The error function. */
 export const erf = (x: number): number => {
   if (Number.isNaN(x)) return Number.NaN;
-  if (Math.abs(x) < 0.5) return erfSmall(x);
-  return x > 0 ? 1 - erfcPositive(x) : erfcPositive(-x) - 1;
+  if (Math.abs(x) <= 1) return erfSmall(x);
+  return x > 0 ? erfLarge(x) : -erfLarge(-x);
 };
 
 /** The complementary error function `1 − erf(x)`. */
@@ -442,55 +503,49 @@ export const erfc = (x: number): number => {
 /** The standard normal CDF `Φ(z)`. */
 export const normalCdf = (z: number): number => 0.5 * erfc(-z / SQRT2);
 
-const ACKLAM_A = [
-  -3.969683028665376e1, 2.209460984245205e2, -2.759285104469687e2, 1.38357751867269e2,
-  -3.066479806614716e1, 2.506628277459239,
+// Cephes' `ndtri` (Moshier, as in SciPy's `xsf`): a rational function of
+// `p − ½` in the centre, and of `1/z`, `z = √(−2 ln p)`, in two tail ranges.
+const NDTRI_P0 = [
+  -59.96335010141079, 98.00107541859997, -56.67628574690703, 13.931260938727968,
+  -1.2391658386738125,
 ] as const;
-const ACKLAM_B = [
-  -5.447609879822406e1, 1.615858368580409e2, -1.556989798598866e2, 6.680131188771972e1,
-  -1.328068155288572e1,
+const NDTRI_Q0 = [
+  1.9544885833814176, 4.676279128988815, 86.36024213908905, -225.46268785411937, 200.26021238006066,
+  -82.03722561683334, 15.90562251262117, -1.1833162112133,
 ] as const;
-const ACKLAM_C = [
-  -7.784894002430293e-3, -3.223964580411365e-1, -2.400758277161838, -2.549732539343734,
-  4.374664141464968, 2.938163982698783,
+const NDTRI_P1 = [
+  4.0554489230596245, 31.525109459989388, 57.16281922464213, 44.08050738932008, 14.684956192885803,
+  2.1866330685079025, -0.1402560791713545, -0.03504246268278482, -0.0008574567851546854,
 ] as const;
-const ACKLAM_D = [
-  7.784695709041462e-3, 3.224671290700398e-1, 2.445134137142996, 3.754408661907416,
+const NDTRI_Q1 = [
+  15.779988325646675, 45.39076351288792, 41.3172038254672, 15.04253856929075, 2.504649462083094,
+  -0.14218292285478779, -0.03808064076915783, -0.0009332594808954574,
 ] as const;
+const NDTRI_P2 = [
+  3.2377489177694603, 6.915228890689842, 3.9388102529247444, 1.3330346081580755,
+  0.20148538954917908, 0.012371663481782003, 0.00030158155350823543, 2.6580697468673755e-6,
+  6.239745391849833e-9,
+] as const;
+const NDTRI_Q2 = [
+  6.02427039364742, 3.6798356385616087, 1.3770209948908132, 0.21623699359449663,
+  0.013420400608854318, 0.00032801446468212774, 2.8924786474538068e-6, 6.790194080099813e-9,
+] as const;
+const EXP_MINUS_2 = 0.1353352832366127;
 
-/** Acklam's approximation to `Φ⁻¹(p)` for `p ≤ ½`, good to about 1e-9. */
-const acklamLower = (p: number): number => {
-  if (p < 0.02425) {
-    const q = Math.sqrt(-2 * Math.log(p));
-    return (
-      (((((ACKLAM_C[0] * q + ACKLAM_C[1]) * q + ACKLAM_C[2]) * q + ACKLAM_C[3]) * q + ACKLAM_C[4]) *
-        q +
-        ACKLAM_C[5]) /
-      ((((ACKLAM_D[0] * q + ACKLAM_D[1]) * q + ACKLAM_D[2]) * q + ACKLAM_D[3]) * q + 1)
-    );
-  }
-  const q = p - 0.5;
-  const r = q * q;
-  return (
-    ((((((ACKLAM_A[0] * r + ACKLAM_A[1]) * r + ACKLAM_A[2]) * r + ACKLAM_A[3]) * r + ACKLAM_A[4]) *
-      r +
-      ACKLAM_A[5]) *
-      q) /
-    (((((ACKLAM_B[0] * r + ACKLAM_B[1]) * r + ACKLAM_B[2]) * r + ACKLAM_B[3]) * r + ACKLAM_B[4]) *
-      r +
-      1)
-  );
-};
-
-/** `Φ⁻¹(p)` for `p ≤ ½`: Acklam, then two Halley steps against `erfc`. */
+/** `Φ⁻¹(p)` for `0 < p ≤ ½`, to a few ulps. */
 const normalQuantileLower = (p: number): number => {
-  let x = acklamLower(p);
-  for (let i = 0; i < 2; i++) {
-    const e = 0.5 * erfc(-x / SQRT2) - p;
-    const u = e * SQRT_2PI * Math.exp((x * x) / 2);
-    x -= u / (1 + (x * u) / 2);
+  if (p > EXP_MINUS_2) {
+    const y = p - 0.5;
+    const y2 = y * y;
+    return (y + y * ((y2 * poly4(y2, NDTRI_P0)) / monic8(y2, NDTRI_Q0))) * SQRT_2PI;
   }
-  return x;
+  const x = Math.sqrt(-2 * Math.log(p));
+  const z = 1 / x;
+  const tail =
+    x < 8
+      ? (z * poly8(z, NDTRI_P1)) / monic8(z, NDTRI_Q1)
+      : (z * poly8(z, NDTRI_P2)) / monic8(z, NDTRI_Q2);
+  return -(x - Math.log(x) / x - tail);
 };
 
 /** The standard normal quantile `Φ⁻¹(p)`. */
