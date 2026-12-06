@@ -28,9 +28,26 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
-        // Benchmark scripts are entry points, so they run their own Effect.
+        // Benchmark scripts are entry points, so they run their own Effect;
+        // their bodies are the hot loops they time, so a combinator's closure
+        // would be measured with them.
         files: ["packages/*/tests/bench/**"],
-        rules: { "effect/effect-run-in-body": "off" },
+        rules: {
+          "effect/effect-run-in-body": "off",
+          "effect/imperative-loops": "off",
+        },
+      },
+      {
+        // The CI comparison script, run by plain Node: effect ships no Node
+        // FileSystem, and @effect/platform-node isn't a dependency.
+        files: ["packages/*/tests/bench/compare.ts"],
+        rules: {
+          "effect/avoid-node-imports": "off",
+          "effect/avoid-sync-fs": "off",
+          "effect/use-filesystem-service": "off",
+          "effect/use-path-service": "off",
+          "effect/use-temp-file-scoped": "off",
+        },
       },
       {
         // The sampling kernels: rejection loops and per-element fills that run
@@ -77,6 +94,12 @@ export default defineConfig({
       },
       "test:unit": {
         command: "vp run -r test run",
+      },
+      // Every package's `tests/bench`; CI compares a PR against trunk with
+      // .github/workflows/bench.yml.
+      bench: {
+        command: "vp run -r bench",
+        cache: false,
       },
       fallow: {
         command: "vp exec fallow",

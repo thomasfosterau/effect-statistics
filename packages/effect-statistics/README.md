@@ -63,6 +63,6 @@ Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000))
 
 `Mcmc`'s samplers recover an exact logistic posterior (by quadrature) and the Pólya-Gamma Gibbs sampler with random intercepts matches rstanarm's `stan_glmer` with the same priors (`tests/fixtures/mcmc.json`), each within Monte Carlo error.
 
-`Summary` works on plain arrays and typed arrays. Its timings over a million rows are in `tests/bench/summary.ts` (`node --experimental-strip-types tests/bench/summary.ts`).
+`Summary` works on plain arrays and typed arrays. Its timings over a million rows are in `tests/bench/summary.bench.ts` (`vp run bench`).
 
 Each module is also importable by its own subpath, such as `@thomasfosterau/effect-statistics/Distribution`.
