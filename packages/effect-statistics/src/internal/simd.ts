@@ -29,7 +29,16 @@ interface Kernels {
     nbl: number,
   ) => void;
   readonly subtract: Subtract;
+  readonly reflect: Reflect;
 }
+
+/**
+ * Applies the Householder reflector `I − 2·v·vᵀ` to `cols` columns (an even
+ * number) of the row-major block at `w`, `rows` rows of stride `ld`: each
+ * column's dot product with `v` in order of row, then the update. Offsets
+ * and strides are in elements.
+ */
+export type Reflect = (v: number, w: number, ld: number, rows: number, cols: number) => void;
 
 /**
  * `c[i, j] -= Σₚ a[i, p] · b[p, j]` for `i < mb`, `j < nb` (multiples of
@@ -52,6 +61,11 @@ export type Subtract = (
 export interface Workspace {
   readonly data: Float64Array;
   readonly subtract: Subtract;
+}
+
+/** A WebAssembly workspace, which also applies reflectors. */
+export interface SimdWorkspace extends Workspace {
+  readonly reflect: Reflect;
 }
 
 /** A compiled `WebAssembly.Module`, opaque here. */
@@ -139,9 +153,10 @@ export const matmulBlocks = (
 };
 
 /** `doubles` of WebAssembly memory and its SIMD block update, or `None`. */
-export const workspace = (doubles: number): Option.Option<Workspace> =>
+export const workspace = (doubles: number): Option.Option<SimdWorkspace> =>
   Option.map(reserve(doubles), ([simd, data]) => ({
     data,
     subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) =>
       simd.subtract(8 * a, lda, 8 * b, ldb, 8 * c, ldc, mb, k, nb),
+    reflect: (v, w, ld, rows, cols) => simd.reflect(8 * v, 8 * w, ld, rows, cols),
   }));

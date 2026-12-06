@@ -2,12 +2,12 @@ import { assert } from "@effect/vitest";
 import * as Linalg from "../../src/Linalg.ts";
 import { assertSuccess } from "./result.ts";
 
-/** An `n × n` matrix of the peers harness's hashed entries: dense and well-conditioned. */
-const hashed = (n: number) =>
+/** A `rows × cols` matrix of the peers harness's hashed entries: dense and well-conditioned. */
+const hashed = (rows: number, cols = rows) =>
   Linalg.make(
-    n,
-    n,
-    Float64Array.from({ length: n * n }, (_, i) => {
+    rows,
+    cols,
+    Float64Array.from({ length: rows * cols }, (_, i) => {
       const x = Math.sin(i + 1) * 43758.5453;
       return x - Math.floor(x) - 0.5;
     }),
@@ -52,4 +52,25 @@ export const assertExactCholesky = (): void => {
     118.86418736875773,
   );
   assert.strictEqual(c.logDeterminant, 68.87666354776654);
+};
+
+const sum = (x: ArrayLike<number>) => Array.from(x).reduce((s, v) => s + v, 0);
+
+/**
+ * A 211 × 23 QR and least-squares fit (large enough for the SIMD path),
+ * against the exact bits trunk's JS reflections give.
+ */
+export const assertExactQr = (): void => {
+  const a = hashed(211, 23);
+  const fit = assertSuccess(
+    Linalg.leastSquares(
+      a,
+      Float64Array.from({ length: 211 }, (_, i) => Math.cos(i)),
+    ),
+  );
+  const { q, r } = Linalg.qr(a);
+  assert.deepStrictEqual(
+    [sum(fit.solution), fit.residualSumOfSquares, sum(q.data), sum(r.data)],
+    [0.9779548905260804, 91.98749894068787, 0.10705980554372578, -32.68418001792897],
+  );
 };
