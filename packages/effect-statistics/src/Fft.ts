@@ -40,9 +40,7 @@ export interface Complex {
  * @since 0.3.0
  */
 export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = Kernel.copy(re, im);
-  Kernel.forward(out.re, out.im);
-  return out;
+  return Kernel.transformed(re, im, Kernel.forward);
 };
 
 /**
@@ -60,10 +58,8 @@ export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @since 0.3.0
  */
 export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = Kernel.copy(re, im);
-  Kernel.inverse(out.re, out.im);
-  Kernel.scale(out.re, 1 / out.re.length);
-  Kernel.scale(out.im, 1 / out.im.length);
+  const out = Kernel.transformed(re, im, Kernel.inverse);
+  Kernel.scaleSplit(out, 1 / out.re.length);
   return out;
 };
 
@@ -84,8 +80,7 @@ export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
 export const realForward = (x: ArrayLike<number>): Complex => {
   const n = x.length;
   if (n >= 2 && n % 2 === 0) return Kernel.realForwardEven(x, n);
-  const full = Kernel.copy(x, []);
-  Kernel.forward(full.re, full.im);
+  const full = Kernel.transformed(x, [], Kernel.forward);
   const half = Math.floor(n / 2) + 1;
   return { re: full.re.slice(0, half), im: full.im.slice(0, half) };
 };
@@ -109,7 +104,7 @@ export const realInverse = (
   im: ArrayLike<number>,
   n = 2 * (re.length - 1),
 ): Float64Array => {
-  if (n >= 2 && n % 2 === 0) return Kernel.scale(Kernel.realInverseEven(re, im, n), 1 / n);
+  if (n >= 2 && n % 2 === 0) return Kernel.realInverseEven(re, im, n, 1 / n);
   const full = Kernel.hermitian(re, im, n);
   return inverse(full.re, full.im).re;
 };
@@ -130,11 +125,17 @@ export const realInverse = (
  */
 export const convolve = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
   const length = a.length + b.length - 1;
-  if (length <= 1)
+  if (length <= 1) {
     return Float64Array.of((a[0] ?? 0) * (b[0] ?? 0)).subarray(0, Math.max(length, 0));
-  const size = 2 ** Math.ceil(Math.log2(length));
+  }
+  // An even 2ᵃ3ᵇ5ᶜ: its real transform is a smooth complex one of half the length.
+  const size = 2 * Kernel.smooth(Math.ceil(length / 2));
+  // Measured costs in ns: about 1.9 per multiply-add, 3.5 · size · log₂ size for the three transforms.
+  if (1.9 * a.length * b.length < 3.5 * size * Math.log2(size) + 5000) {
+    return Kernel.convolveDirect(a, b);
+  }
   const fa = Kernel.realForwardEven(a, size);
   const fb = Kernel.realForwardEven(b, size);
   Kernel.multiply(fa, fb);
-  return Kernel.scale(Kernel.realInverseEven(fa.re, fa.im, size), 1 / size).slice(0, length);
+  return Kernel.realInverseEven(fa.re, fa.im, size, 1 / size, length);
 };
