@@ -1,4 +1,4 @@
-/** Kernels for quadrature, interpolation and the FFT. */
+/** Kernels for quadrature and interpolation. */
 import { upperBound } from "./summary.ts";
 
 const XGK = [
@@ -282,88 +282,4 @@ export const smoothingValues = (
     g[j + 2] = g[j + 2]! - lambda * iw(j + 2) * q2[j]! * gamma[j]!;
   }
   return g;
-};
-
-/** In-place iterative radix-2 FFT; `sign` is −1 forward, +1 inverse (unscaled). Length a power of two. */
-const radix2 = (re: Float64Array, im: Float64Array, sign: number): void => {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const tr = re[i]!;
-      re[i] = re[j]!;
-      re[j] = tr;
-      const ti = im[i]!;
-      im[i] = im[j]!;
-      im[j] = ti;
-    }
-  }
-  for (let size = 2; size <= n; size <<= 1) {
-    const angle = (sign * 2 * Math.PI) / size;
-    const half = size >> 1;
-    for (let start = 0; start < n; start += size) {
-      for (let k = 0; k < half; k++) {
-        const wr = Math.cos(angle * k);
-        const wi = Math.sin(angle * k);
-        const a = start + k;
-        const b = a + half;
-        const xr = re[b]! * wr - im[b]! * wi;
-        const xi = re[b]! * wi + im[b]! * wr;
-        re[b] = re[a]! - xr;
-        im[b] = im[a]! - xi;
-        re[a] = re[a]! + xr;
-        im[a] = im[a]! + xi;
-      }
-    }
-  }
-};
-
-/** In-place DFT of any length: radix-2 for powers of two, Bluestein's chirp-z otherwise. */
-export const transform = (re: Float64Array, im: Float64Array, sign: number): void => {
-  const n = re.length;
-  if (n <= 1) return;
-  if ((n & (n - 1)) === 0) {
-    radix2(re, im, sign);
-    return;
-  }
-  let m = 1;
-  while (m < 2 * n - 1) m <<= 1;
-  const cr = new Float64Array(n);
-  const ci = new Float64Array(n);
-  for (let k = 0; k < n; k++) {
-    // k² mod 2n keeps the chirp's angle small and exact.
-    const angle = (sign * Math.PI * ((k * k) % (2 * n))) / n;
-    cr[k] = Math.cos(angle);
-    ci[k] = Math.sin(angle);
-  }
-  const ar = new Float64Array(m);
-  const ai = new Float64Array(m);
-  const br = new Float64Array(m);
-  const bi = new Float64Array(m);
-  for (let k = 0; k < n; k++) {
-    ar[k] = re[k]! * cr[k]! - im[k]! * ci[k]!;
-    ai[k] = re[k]! * ci[k]! + im[k]! * cr[k]!;
-  }
-  br[0] = cr[0]!;
-  bi[0] = -ci[0]!;
-  for (let k = 1; k < n; k++) {
-    br[k] = br[m - k] = cr[k]!;
-    bi[k] = bi[m - k] = -ci[k]!;
-  }
-  radix2(ar, ai, -1);
-  radix2(br, bi, -1);
-  for (let k = 0; k < m; k++) {
-    const r = ar[k]! * br[k]! - ai[k]! * bi[k]!;
-    ai[k] = ar[k]! * bi[k]! + ai[k]! * br[k]!;
-    ar[k] = r;
-  }
-  radix2(ar, ai, 1);
-  for (let k = 0; k < n; k++) {
-    const r = ar[k]! / m;
-    const i = ai[k]! / m;
-    re[k] = r * cr[k]! - i * ci[k]!;
-    im[k] = r * ci[k]! + i * cr[k]!;
-  }
 };

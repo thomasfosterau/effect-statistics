@@ -1,0 +1,115 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Fft from "../src/Fft.ts";
+import { seeded } from "./helpers/source.ts";
+
+// The O(n²) definition, each term's angle reduced mod n so it stays exact.
+const direct = (re: ReadonlyArray<number>, im: ReadonlyArray<number>, sign: number) => {
+  const n = re.length;
+  const at = (k: number, part: (c: number, s: number, j: number) => number) =>
+    Arr.reduce(Arr.range(0, n - 1), 0, (sum, j) => {
+      const angle = (sign * 2 * Math.PI * ((j * k) % n)) / n;
+      return sum + part(Math.cos(angle), Math.sin(angle), j);
+    });
+  return {
+    re: Arr.makeBy(n, (k) => at(k, (c, s, j) => (re[j] ?? 0) * c - (im[j] ?? 0) * s)),
+    im: Arr.makeBy(n, (k) => at(k, (c, s, j) => (re[j] ?? 0) * s + (im[j] ?? 0) * c)),
+  };
+};
+
+const source = seeded(7);
+const signal = (n: number) => Arr.makeBy(n, () => source.nextDouble() - 0.5);
+
+// Relative to the transform's scale, √n for unit-variance input.
+const assertNear = (
+  actual: ArrayLike<number>,
+  expected: ReadonlyArray<number>,
+  scale: number,
+  label: string,
+) => {
+  assert.strictEqual(actual.length, expected.length, `${label} length`);
+  Arr.forEach(expected, (e, i) =>
+    assert.closeTo(actual[i] ?? Number.NaN, e, 1e-13 * scale, `${label} ${i}`),
+  );
+};
+
+// Every radix-4 path (log₂ n odd and even), Bluestein lengths, and the real
+// transforms' even lengths whose halves are powers of two or not.
+const sizes = [2, 3, 4, 5, 6, 8, 9, 14, 16, 30, 32, 64, 100, 128, 254, 256, 1024] as const;
+
+describe("Fft against the definition", () => {
+  it("forward and inverse", () =>
+    Arr.forEach(sizes, (n) => {
+      const re = signal(n);
+      const im = signal(n);
+      const want = direct(re, im, -1);
+      // Twice, so a cached plan gives the same answer as a fresh one.
+      Arr.forEach([0, 1], () => {
+        const got = Fft.forward(re, im);
+        assertNear(got.re, want.re, Math.sqrt(n), `fft ${n} re`);
+        assertNear(got.im, want.im, Math.sqrt(n), `fft ${n} im`);
+      });
+      const back = Fft.inverse(want.re, want.im);
+      assertNear(back.re, re, 1, `ifft ${n} re`);
+      assertNear(back.im, im, 1, `ifft ${n} im`);
+    }));
+
+  it("realForward and realInverse", () =>
+    Arr.forEach(sizes, (n) => {
+      const x = signal(n);
+      const want = direct(
+        x,
+        Arr.makeBy(n, () => 0),
+        -1,
+      );
+      const half = Math.floor(n / 2) + 1;
+      const got = Fft.realForward(x);
+      assertNear(got.re, want.re.slice(0, half), Math.sqrt(n), `rfft ${n} re`);
+      assertNear(got.im, want.im.slice(0, half), Math.sqrt(n), `rfft ${n} im`);
+      assertNear(Fft.realInverse(got.re, got.im, n), x, 1, `irfft ${n}`);
+    }));
+
+  it("realInverse ignores the imaginary parts at 0 and n/2, and pads or truncates", () => {
+    const re = signal(9);
+    const im = signal(9);
+    // NumPy's irfft builds the Hermitian spectrum of length n from the first n/2 + 1 values.
+    Arr.forEach([16, 12, 20, 2], (n) => {
+      const half = n / 2;
+      const spectrum = (k: number) =>
+        k <= half
+          ? { re: re[k] ?? 0, im: k === 0 || k === half ? 0 : (im[k] ?? 0) }
+          : { re: re[n - k] ?? 0, im: -(im[n - k] ?? 0) };
+      const full = Arr.makeBy(n, spectrum);
+      const want = direct(
+        Arr.map(full, (c) => c.re),
+        Arr.map(full, (c) => c.im),
+        1,
+      );
+      assertNear(
+        Fft.realInverse(re, im, n),
+        Arr.map(want.re, (v) => v / n),
+        1,
+        `irfft ${n}`,
+      );
+    });
+  });
+
+  it("convolve matches the direct sum", () =>
+    Arr.forEach(
+      [
+        [1, 1],
+        [1, 6],
+        [5, 3],
+        [100, 9],
+        [64, 65],
+      ] as const,
+      ([p, q]) => {
+        const a = signal(p);
+        const b = signal(q);
+        const want = Arr.makeBy(p + q - 1, (k) =>
+          Arr.reduce(Arr.range(0, p - 1), 0, (sum, i) => sum + (a[i] ?? 0) * (b[k - i] ?? 0)),
+        );
+        assertNear(Fft.convolve(a, b), want, Math.sqrt(p + q), `convolve ${p}×${q}`);
+      },
+    ));
+});

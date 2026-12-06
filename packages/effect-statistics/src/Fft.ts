@@ -13,7 +13,7 @@
  *
  * @since 0.3.0
  */
-import * as Kernel from "./internal/numerics.ts";
+import * as Kernel from "./internal/fft.ts";
 
 /**
  * Complex values as parallel real and imaginary arrays.
@@ -25,15 +25,6 @@ export interface Complex {
   readonly re: Float64Array;
   readonly im: Float64Array;
 }
-
-const transformed = (re: ArrayLike<number>, im: ArrayLike<number>, sign: number): Complex => {
-  const out = {
-    re: Float64Array.from(re),
-    im: Float64Array.from({ length: re.length }, (_, i) => im[i] ?? 0),
-  };
-  Kernel.transform(out.re, out.im, sign);
-  return out;
-};
 
 /**
  * The forward transform Xₖ = Σⱼ xⱼ e^(−2πijk/n), as NumPy's `fft`.
@@ -48,8 +39,11 @@ const transformed = (re: ArrayLike<number>, im: ArrayLike<number>, sign: number)
  * @category transforms
  * @since 0.3.0
  */
-export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =>
-  transformed(re, im, -1);
+export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
+  const out = Kernel.copy(re, im);
+  Kernel.forward(out.re, out.im);
+  return out;
+};
 
 /**
  * The inverse transform, scaled by 1/n, so `inverse(forward(x))` is `x`, as
@@ -66,9 +60,11 @@ export const forward = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @since 0.3.0
  */
 export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex => {
-  const out = transformed(re, im, 1);
-  const n = out.re.length;
-  return { re: out.re.map((v) => v / n), im: out.im.map((v) => v / n) };
+  const out = Kernel.copy(re, im);
+  Kernel.inverse(out.re, out.im);
+  Kernel.scale(out.re, 1 / out.re.length);
+  Kernel.scale(out.im, 1 / out.im.length);
+  return out;
 };
 
 /**
@@ -86,8 +82,11 @@ export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @since 0.3.0
  */
 export const realForward = (x: ArrayLike<number>): Complex => {
-  const full = transformed(x, new Float64Array(x.length), -1);
-  const half = Math.floor(x.length / 2) + 1;
+  const n = x.length;
+  if (n >= 2 && n % 2 === 0) return Kernel.realForwardEven(x, n);
+  const full = Kernel.copy(x, []);
+  Kernel.forward(full.re, full.im);
+  const half = Math.floor(n / 2) + 1;
   return { re: full.re.slice(0, half), im: full.im.slice(0, half) };
 };
 
@@ -110,14 +109,9 @@ export const realInverse = (
   im: ArrayLike<number>,
   n = 2 * (re.length - 1),
 ): Float64Array => {
-  // Rebuild the Hermitian spectrum; the imaginary parts at 0 (and n/2) drop out of a real signal.
-  const full = Float64Array.from({ length: n }, (_, k) =>
-    k < re.length && k <= n - k ? (re[k] ?? 0) : (re[n - k] ?? 0),
-  );
-  const fullIm = Float64Array.from({ length: n }, (_, k) =>
-    k === 0 || 2 * k === n ? 0 : k < re.length && k <= n - k ? (im[k] ?? 0) : -(im[n - k] ?? 0),
-  );
-  return inverse(full, fullIm).re;
+  if (n >= 2 && n % 2 === 0) return Kernel.scale(Kernel.realInverseEven(re, im, n), 1 / n);
+  const full = Kernel.hermitian(re, im, n);
+  return inverse(full.re, full.im).re;
 };
 
 /**
@@ -136,13 +130,11 @@ export const realInverse = (
  */
 export const convolve = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
   const length = a.length + b.length - 1;
-  const size = 2 ** Math.ceil(Math.log2(Math.max(length, 1)));
-  const pad = (x: ArrayLike<number>) => Float64Array.from({ length: size }, (_, i) => x[i] ?? 0);
-  const fa = forward(pad(a), new Float64Array(size));
-  const fb = forward(pad(b), new Float64Array(size));
-  const product = inverse(
-    fa.re.map((r, k) => r * (fb.re[k] ?? 0) - (fa.im[k] ?? 0) * (fb.im[k] ?? 0)),
-    fa.re.map((r, k) => r * (fb.im[k] ?? 0) + (fa.im[k] ?? 0) * (fb.re[k] ?? 0)),
-  );
-  return product.re.slice(0, length);
+  if (length <= 1)
+    return Float64Array.of((a[0] ?? 0) * (b[0] ?? 0)).subarray(0, Math.max(length, 0));
+  const size = 2 ** Math.ceil(Math.log2(length));
+  const fa = Kernel.realForwardEven(a, size);
+  const fb = Kernel.realForwardEven(b, size);
+  Kernel.multiply(fa, fb);
+  return Kernel.scale(Kernel.realInverseEven(fa.re, fa.im, size), 1 / size).slice(0, length);
 };
