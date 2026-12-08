@@ -13,10 +13,10 @@ catalog:
   # listed in its README; move it together with vite-plus and typescript.
   "@effect/tsgo": 0.76.0
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
-  "@effect/vitest": 4.2.0
+  "@effect/vitest": 4.2.1
   "@enfect/oxlint": ^0.10.1
   "@types/node": ^26.6.11
-  effect: 4.2.0
+  effect: 4.2.1
   fallow: 3.54.0
   typescript: 7.0.2
   vite-plus: 1.8.0
