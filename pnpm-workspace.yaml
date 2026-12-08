@@ -11,7 +11,7 @@ catalog:
   "@changesets/cli": ^3.1.0
   # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
   # listed in its README; move it together with vite-plus and typescript.
-  "@effect/tsgo": 0.74.4
+  "@effect/tsgo": 0.76.0
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
   "@effect/vitest": 4.2.0
   "@enfect/oxlint": ^0.10.1
