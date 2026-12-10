@@ -19,10 +19,11 @@ catalog:
   effect: 4.2.1
   fallow: 3.54.0
   typescript: 7.0.2
-  vite-plus: 1.8.0
-  vitest: 5.1.1
+  vite-plus: 1.9.0
+  vitest: 5.1.2
   # Assembles src/internal/wasm/kernels.wat (`vp run wasm`) and checks it in tests.
   wabt: 1.0.39
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
 
 catalogs:
   peers:
@@ -30,7 +31,8 @@ catalogs:
 
 overrides:
   # vite-plus ships its own build of Vite; keep every package on it.
-  vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001
+  vite@*: "catalog:"
+  vitest@*: "catalog:"
 
 onlyBuiltDependencies:
   - "@effect/tsgo"
@@ -40,3 +42,8 @@ onlyBuiltDependencies:
 # must not download or switch to its own.
 runtimeOnFail: ignore
 pmOnFail: ignore
+peerDependencyRules:
+  allowAny:
+    - vitest
+  allowedVersions:
+    vitest: "*"
