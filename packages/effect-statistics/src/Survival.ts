@@ -625,12 +625,10 @@ export const parametric = (
     },
     10,
   );
-  if (
-    !(
-      outcome.stop === "converged" ||
-      (outcome.stop === "lineSearch" && LinalgKernel.maxAbs(outcome.gradient) < 1e-5)
-    )
-  ) {
+  if (!(
+    outcome.stop === "converged" ||
+    (outcome.stop === "lineSearch" && LinalgKernel.maxAbs(outcome.gradient) < 1e-5)
+  )) {
     return Result.fail(
       new NotConvergedError({
         method: "Survival.parametric",
