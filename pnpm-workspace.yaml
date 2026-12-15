@@ -15,7 +15,7 @@ catalog:
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
   "@effect/vitest": 4.2.1
   "@enfect/oxlint": ^0.10.1
-  "@types/node": ^26.6.11
+  "@types/node": ^26.6.12
   effect: 4.2.1
   fallow: 3.58.0
   typescript: 7.0.2
