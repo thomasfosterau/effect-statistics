@@ -19,7 +19,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
@@ -129,10 +129,10 @@ export const make = (options: Options): Linearised => {
   if (!weights.every((w) => w >= 0 && Number.isFinite(w)))
     throw new RangeError("SurveyDesign.make: weights must be finite and non-negative");
   const stratumRow = Kernel.indices(
-    Array.from({ length: n }, (_, i) => String(options.strata?.[i] ?? "")),
+    globalThis.Array.from({ length: n }, (_, i) => String(options.strata?.[i] ?? "")),
   );
   const psu = Kernel.indices(
-    Array.from(
+    globalThis.Array.from(
       { length: n },
       (_, i) =>
         `${stratumRow[i]}\u0000${options.clusters === undefined ? i : String(options.clusters[i])}`,
@@ -285,7 +285,7 @@ export const fromReplicateWeights = (
   return {
     _tag: "Replicate",
     weights: Float64Array.from(weights),
-    replicates: Float64Array.from(replicates.flatMap((r) => Array.from(r))),
+    replicates: Float64Array.from(replicates.flatMap((r) => globalThis.Array.from(r))),
     count: replicates.length,
     scale: options.scale,
     rscales,
@@ -312,8 +312,8 @@ const evaluate = (design: Design, statistic: Statistic): Estimate => {
     Replicate: (d) =>
       Kernel.replicated(
         Float64Array.from(
-          Array.from({ length: d.count }, (_, r) =>
-            Array.from(statistic.estimate(replicateWeights(d, r))),
+          globalThis.Array.from({ length: d.count }, (_, r) =>
+            globalThis.Array.from(statistic.estimate(replicateWeights(d, r))),
           ).flat(),
         ),
         k,
@@ -331,7 +331,10 @@ const evaluate = (design: Design, statistic: Statistic): Estimate => {
 };
 
 const sum = (w: ArrayLike<number>, f: (i: number) => number) =>
-  Array.from({ length: w.length }, (_, i) => (w[i] ?? 0) * f(i)).reduce((a, b) => a + b, 0);
+  globalThis.Array.from({ length: w.length }, (_, i) => (w[i] ?? 0) * f(i)).reduce(
+    (a, b) => a + b,
+    0,
+  );
 
 const checkColumns = (
   design: Design,
@@ -495,8 +498,8 @@ export const quantile = (
   options: { readonly level?: number } = {},
 ): Quantiles => {
   checkColumns(design, [variable], "quantile");
-  const order = Arr.sort(
-    Array.from({ length: variable.length }, (_, i) => i),
+  const order = Array.sort(
+    globalThis.Array.from({ length: variable.length }, (_, i) => i),
     Order.mapInput(Order.Number, (i: number) => variable[i] ?? 0),
   );
   const w = design.weights;

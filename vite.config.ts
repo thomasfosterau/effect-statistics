@@ -28,6 +28,12 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
     overrides: [
       {
+        // `Linalg.make`, `Draws.make` and the tape's `make` allocate plain
+        // values; none is a service.
+        files: ["packages/*/src/**", "packages/*/tests/**"],
+        rules: { "effect/no-service-constructor-imports": "off" },
+      },
+      {
         // Benchmark scripts are entry points, so they run their own Effect;
         // their bodies are the hot loops they time, so a combinator's closure
         // would be measured with them.
@@ -69,8 +75,8 @@ export default defineConfig({
           "effect/imperative-loops": "off",
           "effect/avoid-non-null-assertion": "off",
           // Typed arrays sort natively in place, several times faster than a
-          // copying `Arr.sort` with a comparator.
-          "effect/prefer-arr-sort": "off",
+          // copying `Array.sort` with a comparator.
+          "effect/prefer-array-sort": "off",
         },
       },
       {

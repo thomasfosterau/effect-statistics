@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Autodiff from "../src/Autodiff.ts";
 import * as Distribution from "../src/Distribution.ts";
 import * as Linalg from "../src/Linalg.ts";
@@ -27,7 +27,7 @@ const assertGradient = (
   const { gradient, value } = Autodiff.gradient(recorded, at);
   const expected = reference(at);
   assert.closeTo(value, expected, 1e-12 * Math.max(1, Math.abs(expected)), `${label} value`);
-  Arr.forEach(finiteDifferences(reference, at), (d, i) =>
+  Array.forEach(finiteDifferences(reference, at), (d, i) =>
     assert.closeTo(gradient[i] ?? Number.NaN, d, 1e-6 * Math.max(1, Math.abs(d)), `${label} ∂${i}`),
   );
 };
@@ -69,7 +69,7 @@ describe("Autodiff", () => {
       ["scale", (t, a) => t.scale(a, -3), (x) => -3 * x, 1],
       ["powConstant", (t, a) => t.powConstant(a, 2.5), (x) => x ** 2.5, 1.7],
     ];
-    Arr.forEach(unary, ([name, op, f, x]) =>
+    Array.forEach(unary, ([name, op, f, x]) =>
       assertGradient(
         name,
         (t, v) => op(t, at(t, v, 0)),
@@ -91,7 +91,7 @@ describe("Autodiff", () => {
       ["pow", (t, a, b) => t.pow(a, b), (a, b) => a ** b],
       ["logBeta", (t, a, b) => t.logBeta(a, b), Special.logBeta],
     ];
-    Arr.forEach(binary, ([name, op, f]) =>
+    Array.forEach(binary, ([name, op, f]) =>
       assertGradient(
         name,
         (t, v) => op(t, at(t, v, 0), at(t, v, 1)),
@@ -199,7 +199,7 @@ describe("Autodiff", () => {
         [0.2, 1.1, -0.5],
       ],
     ];
-    Arr.forEach(families, ([name, recorded, reference, at]) =>
+    Array.forEach(families, ([name, recorded, reference, at]) =>
       assertGradient(name, recorded, reference, at),
     );
 
@@ -258,7 +258,7 @@ describe("Autodiff", () => {
     const run = (v: number) => {
       t.reset();
       const x = t.variable(v);
-      const y = t.sum(Arr.makeBy(1000, (k) => t.scale(t.sin(x), k)));
+      const y = t.sum(Array.makeBy(1000, (k) => t.scale(t.sin(x), k)));
       return t.gradient(y, [x])[0];
     };
     const first = run(0.3);

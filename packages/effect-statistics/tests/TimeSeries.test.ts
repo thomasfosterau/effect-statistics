@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Arima from "../src/Arima.ts";
 import * as Ets from "../src/Ets.ts";
 import * as Linalg from "../src/Linalg.ts";
@@ -79,8 +79,8 @@ describe("Arima", () => {
   arimaCases.forEach(({ future, name, options, reference, y }) =>
     it(`matches R's arima: ${name}`, () => {
       const fitted = assertSuccess(Arima.fit(y, options));
-      assertClose(fitted.coefficients, R.values(reference.coef), 2e-5, "coefficients");
-      assertClose(fitted.standardErrors, R.values(reference.se), 2e-3, "standard errors");
+      assertClose(fitted.coefficients, Record.values(reference.coef), 2e-5, "coefficients");
+      assertClose(fitted.standardErrors, Record.values(reference.se), 2e-3, "standard errors");
       assert.closeTo(fitted.logLikelihood, reference.loglik, 1e-8);
       assert.closeTo(fitted.aic, reference.aic, 1e-7);
       assert.closeTo(fitted.sigma2 / reference.sigma2, 1, 1e-6);
@@ -205,7 +205,7 @@ describe("Structural", () => {
       assert.isAtLeast(fitted.logLikelihood, reference.loglik - 1e-6);
       assert.closeTo(fitted.logLikelihood, reference.loglik, 1e-4);
       const expected: Readonly<Record<string, number>> = reference.coef;
-      const scale = R.values(expected).reduce((a, b) => Math.max(a, b), 0);
+      const scale = Record.values(expected).reduce((a, b) => Math.max(a, b), 0);
       const v = fitted.variances;
       [
         [v.level, expected["level"] ?? 0],

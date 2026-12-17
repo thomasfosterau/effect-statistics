@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Distribution from "../src/Distribution.ts";
 import * as Linalg from "../src/Linalg.ts";
 import fixture from "./fixtures/matrixVariate.json" with { type: "json" };
@@ -11,15 +11,15 @@ const X = Linalg.fromRows(fixture.X);
 /** Each entry's sample mean and variance over `n` draws. */
 const entryMoments = (d: Distribution.MatrixVariate, n: number, seed: number) => {
   const source = seeded(seed);
-  const draws = Arr.makeBy(n, () => d.sample(source).data);
-  return Arr.makeBy(d.rows * d.cols, (i) =>
+  const draws = Array.makeBy(n, () => d.sample(source).data);
+  return Array.makeBy(d.rows * d.cols, (i) =>
     moments(Float64Array.from(draws, (draw) => draw[i] ?? Number.NaN)),
   );
 };
 
 describe("Matrix-variate distributions", () => {
   it("match SciPy's log densities", () => {
-    Arr.forEach(fixture.wishart, ({ df, logDensity }) =>
+    Array.forEach(fixture.wishart, ({ df, logDensity }) =>
       assert.closeTo(
         Distribution.wishart(df, V).logDensity(X),
         logDensity,
@@ -27,7 +27,7 @@ describe("Matrix-variate distributions", () => {
         `wishart(${df})`,
       ),
     );
-    Arr.forEach(fixture.inverseWishart, ({ df, logDensity }) =>
+    Array.forEach(fixture.inverseWishart, ({ df, logDensity }) =>
       assert.closeTo(
         Distribution.inverseWishart(df, V).logDensity(X),
         logDensity,
@@ -57,7 +57,7 @@ describe("Matrix-variate distributions", () => {
     const n = 40_000;
     const df = 7;
     const wishart = entryMoments(Distribution.wishart(df, V), n, 11);
-    Arr.forEach(wishart, ({ mean, variance }, k) => {
+    Array.forEach(wishart, ({ mean, variance }, k) => {
       const i = Math.floor(k / 3);
       const j = k % 3;
       const vij = Linalg.get(V, i, j);
@@ -66,7 +66,7 @@ describe("Matrix-variate distributions", () => {
       assert.closeTo(variance, expected, 0.05 * expected, `W[${i}][${j}] variance`);
     });
     const inverse = Distribution.inverseWishart(12, V);
-    Arr.forEach(entryMoments(inverse, n, 12), ({ mean, variance }, k) =>
+    Array.forEach(entryMoments(inverse, n, 12), ({ mean, variance }, k) =>
       assert.isAtMost(
         Math.abs(mean - (inverse.mean.data[k] ?? Number.NaN)),
         5 * Math.sqrt(variance / n),
@@ -80,7 +80,7 @@ describe("Matrix-variate distributions", () => {
     const M = Linalg.fromRows(fixture.M);
     const d = Distribution.matrixNormal(M, U, V);
     const n = 50_000;
-    Arr.forEach(entryMoments(d, n, 13), ({ mean, variance }, k) => {
+    Array.forEach(entryMoments(d, n, 13), ({ mean, variance }, k) => {
       const i = Math.floor(k / 3);
       const j = k % 3;
       const expected = Linalg.get(U, i, i) * Linalg.get(V, j, j);
@@ -138,7 +138,7 @@ describe("Matrix-variate distributions", () => {
       -Infinity,
     );
 
-    Arr.forEach(
+    Array.forEach(
       [
         [4, 2],
         [6, 0.7],
@@ -146,7 +146,7 @@ describe("Matrix-variate distributions", () => {
       ([dimension, eta], i) => {
         const lkj = Distribution.lkj(dimension, eta);
         const b = eta - 1 + dimension / 2;
-        Arr.forEach(entryMoments(lkj, 40_000, 15 + i), ({ mean, variance }, k) => {
+        Array.forEach(entryMoments(lkj, 40_000, 15 + i), ({ mean, variance }, k) => {
           const row = Math.floor(k / dimension);
           const col = k % dimension;
           if (row === col) return assert.strictEqual(mean, 1);

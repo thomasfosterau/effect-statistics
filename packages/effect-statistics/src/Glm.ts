@@ -18,7 +18,7 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Distribution from "./Distribution.ts";
@@ -257,8 +257,8 @@ const problemOf = (
 };
 
 const hasIntercept = (design: Linalg.Matrix): boolean =>
-  Arr.some(Arr.range(0, design.cols - 1), (j) =>
-    Arr.every(Arr.range(0, design.rows - 1), (i) => design.data[i * design.cols + j] === 1),
+  Array.some(Array.range(0, design.cols - 1), (j) =>
+    Array.every(Array.range(0, design.rows - 1), (i) => design.data[i * design.cols + j] === 1),
   );
 
 const nullDeviance = (
@@ -277,8 +277,8 @@ const nullDeviance = (
           tolerance,
           maxIterations,
         ).mu;
-  return Arr.reduce(
-    Arr.range(0, problem.n - 1),
+  return Array.reduce(
+    Array.range(0, problem.n - 1),
     0,
     (d, i) =>
       d + problem.family.deviance(problem.y[i] ?? 0, means[i] ?? 0, problem.weights[i] ?? 0),
@@ -290,7 +290,7 @@ const boundaryObservations = (
   problem: Kernel.Problem,
   eta: Float64Array,
 ): Array<number> =>
-  Arr.filter(Arr.range(0, problem.n - 1), (i) => {
+  Array.filter(Array.range(0, problem.n - 1), (i) => {
     const e = eta[i] ?? 0;
     const yi = problem.y[i] ?? 0;
     return family === "binomial"
@@ -332,7 +332,7 @@ const logLikelihood = (
 };
 
 const rows = (data: Float64Array, p: number): Array<Array<number>> =>
-  Arr.makeBy(p, (i) => Array.from(data.subarray(i * p, (i + 1) * p)));
+  Array.makeBy(p, (i) => globalThis.Array.from(data.subarray(i * p, (i + 1) * p)));
 
 /**
  * Fits a generalised linear model to `y` by iteratively reweighted least
@@ -380,7 +380,7 @@ export const fit = (
     return Result.fail(new Linalg.SingularMatrixError({ operation: "Glm.fit" }));
   // At a boundary, keep iterating: separated estimates keep growing, finite ones stay put.
   const boundary = boundaryObservations(family, problem, state.eta);
-  if (Arr.isReadonlyArrayNonEmpty(boundary)) {
+  if (Array.isReadonlyArrayNonEmpty(boundary)) {
     const further = Kernel.irls(problem, 0, 10, state);
     if (Kernel.maxAbsEta(further.eta) > Kernel.maxAbsEta(state.eta) + 1) {
       return Result.fail(
@@ -410,10 +410,10 @@ export const fit = (
     state.mu,
     (m, i) => ((problem.y[i] ?? 0) - m) / problem.link.derivative(state.eta[i] ?? 0),
   );
-  const observed = Arr.filter(Arr.range(0, n - 1), (i) => (problem.weights[i] ?? 0) > 0).length;
+  const observed = Array.filter(Array.range(0, n - 1), (i) => (problem.weights[i] ?? 0) > 0).length;
   const residualDf = observed - p;
-  const pearson = Arr.reduce(
-    Arr.range(0, n - 1),
+  const pearson = Array.reduce(
+    Array.range(0, n - 1),
     0,
     (s, i) => s + (workingWeights[i] ?? 0) * (workingResiduals[i] ?? 0) ** 2,
   );
@@ -425,8 +425,8 @@ export const fit = (
   return Result.succeed({
     family,
     link,
-    coefficients: Array.from(state.coefficients),
-    standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i * p + i] ?? 0)),
+    coefficients: globalThis.Array.from(state.coefficients),
+    standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i * p + i] ?? 0)),
     covariance: rows(covariance, p),
     deviance: state.deviance,
     nullDeviance: nullDeviance(problem, intercept, tolerance, maxIterations),
@@ -485,8 +485,8 @@ export const robustCovariance = (
     (v, k) => v * Math.sqrt(model.workingWeights[Math.floor(k / p)] ?? 0),
   );
   const u = new Float64Array(p * p);
-  Arr.forEach(model.covariance, (row, i) =>
-    Arr.forEach(row, (v, j) => {
+  Array.forEach(model.covariance, (row, i) =>
+    Array.forEach(row, (v, j) => {
       u[i * p + j] = v / model.dispersion;
     }),
   );
@@ -494,7 +494,7 @@ export const robustCovariance = (
     model.workingResiduals,
     (r, i) => (r * (model.workingWeights[i] ?? 0)) ** 2,
   );
-  const observed = Arr.filter(Array.from(model.workingWeights), (w) => w > 0).length;
+  const observed = Array.filter(globalThis.Array.from(model.workingWeights), (w) => w > 0).length;
   const leverage = type === "HC3" ? Kernel.leverages(sx, n, p, u) : new Float64Array(n);
   const omega =
     type === "HC3"
@@ -528,7 +528,7 @@ export const robustStandardErrors = (
   type: RobustType = "HC0",
 ): Array<number> => {
   const v = robustCovariance(model, design, type);
-  return Arr.makeBy(v.cols, (i) => Math.sqrt(Linalg.get(v, i, i)));
+  return Array.makeBy(v.cols, (i) => Math.sqrt(Linalg.get(v, i, i)));
 };
 
 /**
@@ -619,34 +619,34 @@ const multinomialObjective =
     const probabilities = new Float64Array(k);
     g.fill(0);
     h.fill(0);
-    return Arr.reduce(Arr.range(0, n - 1), 0, (nll, i) => {
+    return Array.reduce(Array.range(0, n - 1), 0, (nll, i) => {
       const row = x.subarray(i * p, (i + 1) * p);
-      const etas = Arr.makeBy(k, (c) =>
+      const etas = Array.makeBy(k, (c) =>
         c === 0
           ? 0
-          : Arr.reduce(
-              Arr.range(0, p - 1),
+          : Array.reduce(
+              Array.range(0, p - 1),
               0,
               (s, j) => s + (row[j] ?? 0) * (beta[(c - 1) * p + j] ?? 0),
             ),
       );
       const total = Special.logSumExp(etas);
-      Arr.forEach(etas, (e, c) => {
+      Array.forEach(etas, (e, c) => {
         probabilities[c] = Math.exp(e - total);
       });
       const w = weights[i] ?? 0;
       const yi = y[i] ?? 0;
-      Arr.forEach(Arr.range(0, m - 1), (a) => {
+      Array.forEach(Array.range(0, m - 1), (a) => {
         const pa = probabilities[a + 1] ?? 0;
         const residual = pa - (yi === a + 1 ? 1 : 0);
-        Arr.forEach(Arr.range(0, p - 1), (j) => {
+        Array.forEach(Array.range(0, p - 1), (j) => {
           g[a * p + j] = (g[a * p + j] ?? 0) + w * residual * (row[j] ?? 0);
         });
-        Arr.forEach(Arr.range(0, m - 1), (b) => {
+        Array.forEach(Array.range(0, m - 1), (b) => {
           const pb = probabilities[b + 1] ?? 0;
           const curvature = w * pa * ((a === b ? 1 : 0) - pb);
-          Arr.forEach(Arr.range(0, p - 1), (j) =>
-            Arr.forEach(Arr.range(0, p - 1), (l) => {
+          Array.forEach(Array.range(0, p - 1), (j) =>
+            Array.forEach(Array.range(0, p - 1), (l) => {
               const at = (a * p + j) * (m * p) + b * p + l;
               h[at] = (h[at] ?? 0) + curvature * (row[j] ?? 0) * (row[l] ?? 0);
             }),
@@ -686,8 +686,8 @@ export const multinomialLogit = (
   require(y.length === n, `y needs ${n} entries, got ${y.length}`);
   const outcomes = Int32Array.from(y);
   const k = options.categories ?? Math.max(...outcomes) + 1;
-  require(Arr.every(
-    Array.from(outcomes),
+  require(Array.every(
+    globalThis.Array.from(outcomes),
     (c) => Number.isInteger(c) && c >= 0 && c < k,
   ), `outcomes must be integers in [0, ${k})`);
   const weights = column(n, 1, "weights", options.weights);
@@ -712,7 +712,7 @@ export const multinomialLogit = (
     ? inverse.success.data
     : new Float64Array(m * m).fill(Number.NaN);
   const shape = (values: Float64Array) =>
-    Arr.makeBy(k - 1, (c) => Array.from(values.subarray(c * p, (c + 1) * p)));
+    Array.makeBy(k - 1, (c) => globalThis.Array.from(values.subarray(c * p, (c + 1) * p)));
   return Result.succeed({
     coefficients: shape(outcome.x),
     standardErrors: shape(
@@ -867,8 +867,8 @@ export const predictInterval = (
   const standardError = Float64Array.from({ length: design.rows }, (_, i) => {
     const row = design.data.subarray(i * p, (i + 1) * p);
     return Math.sqrt(
-      Arr.reduce(model.covariance, 0, (s, cov, j) =>
-        Arr.reduce(cov, s, (t, c, k) => t + (row[j] ?? 0) * c * (row[k] ?? 0)),
+      Array.reduce(model.covariance, 0, (s, cov, j) =>
+        Array.reduce(cov, s, (t, c, k) => t + (row[j] ?? 0) * c * (row[k] ?? 0)),
       ),
     );
   });
@@ -932,9 +932,9 @@ export const influence = (
   const { n, p } = problem;
   require(model.fitted.length === n, "the design must be the one the model was fitted with");
   const { sx } = Kernel.whitened(problem, model.linearPredictor, model.fitted);
-  const unscaled = Float64Array.from(Arr.flatten(model.covariance), (v) => v / model.dispersion);
+  const unscaled = Float64Array.from(Array.flatten(model.covariance), (v) => v / model.dispersion);
   const hat = Kernel.leverages(sx, n, p, unscaled);
-  const indices = Arr.makeBy(n, (i) => i);
+  const indices = Array.makeBy(n, (i) => i);
   const deviance = Float64Array.from(indices, (i) => {
     const yi = problem.y[i] ?? 0;
     const mi = model.fitted[i] ?? 0;
@@ -950,7 +950,7 @@ export const influence = (
   });
   const phi = model.dispersion;
   const h = (i: number) => hat[i] ?? 0;
-  const totalSquares = Arr.reduce(Array.from(deviance), 0, (s, r) => s + r * r);
+  const totalSquares = Array.reduce(globalThis.Array.from(deviance), 0, (s, r) => s + r * r);
   const sigma = (i: number) =>
     problem.family.estimatesDispersion
       ? Math.sqrt((totalSquares - (deviance[i] ?? 0) ** 2 / (1 - h(i))) / (model.residualDf - 1))
@@ -1013,7 +1013,7 @@ export const generalisedLeastSquares = (
   return Result.flatMap(Linalg.cholesky(correlation), (factor) => {
     const l = factor.lower.data;
     const whitenedY = LinalgKernel.forwardSubstitute(l, n, Float64Array.from(y));
-    const whitenedColumns = Arr.makeBy(p, (j) =>
+    const whitenedColumns = Array.makeBy(p, (j) =>
       LinalgKernel.forwardSubstitute(
         l,
         n,
@@ -1033,8 +1033,8 @@ export const generalisedLeastSquares = (
         p,
       );
       return {
-        coefficients: Array.from(fit.solution),
-        standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? 0)),
+        coefficients: globalThis.Array.from(fit.solution),
+        standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? 0)),
         covariance,
         sigma,
         residualDf,

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/linalg.json" with { type: "json" };
@@ -16,7 +16,9 @@ const EPS = 2.220446049250313e-16;
 
 /** `max |a − b|` over two equal-length arrays. */
 const maxDiff = (a: ArrayLike<number>, b: ArrayLike<number>) =>
-  Arr.reduce(Array.from(a), 0, (m, x, i) => Math.max(m, Math.abs(x - (b[i] ?? Number.NaN))));
+  Array.reduce(globalThis.Array.from(a), 0, (m, x, i) =>
+    Math.max(m, Math.abs(x - (b[i] ?? Number.NaN))),
+  );
 
 const assertNear = (a: ArrayLike<number>, b: ArrayLike<number>, tolerance: number, label: string) =>
   assert.isAtMost(maxDiff(a, b), tolerance, label);
@@ -44,7 +46,7 @@ const symmetricPositiveDefinite = (n: number, seed: number) => {
 
 describe("Linalg", () => {
   it("solves, inverts and takes determinants as NumPy does, to the condition number", () =>
-    Arr.forEach(fixtures.square, (fixture) => {
+    Array.forEach(fixtures.square, (fixture) => {
       const a = Linalg.fromRows(fixture.a);
       const tolerance = 64 * EPS * fixture.cond;
       const x = assertSuccess(Linalg.solve(a, fixture.b));
@@ -73,7 +75,7 @@ describe("Linalg", () => {
     }));
 
   it("multiplies every shape the blocked kernel splits, summing in order", () =>
-    Arr.forEach(
+    Array.forEach(
       [
         [1, 1, 1],
         [3, 5, 1],
@@ -91,8 +93,8 @@ describe("Linalg", () => {
         const expected = Float64Array.from({ length: m * n }, (_, ij) => {
           const i = Math.floor(ij / n);
           const j = ij % n;
-          return Arr.reduce(
-            Arr.range(0, k - 1),
+          return Array.reduce(
+            Array.range(0, k - 1),
             0,
             (s, p) => s + (a.data[i * k + p] ?? 0) * (b.data[p * n + j] ?? 0),
           );
@@ -111,7 +113,7 @@ describe("Linalg", () => {
     assertExactEigen());
 
   it("decompositions reconstruct their input", () =>
-    Arr.forEach([2, 5, 17, 40], (n, i) => {
+    Array.forEach([2, 5, 17, 40], (n, i) => {
       const a = random(n, n, 100 + i);
       const f = assertSuccess(Linalg.lu(a));
       const pa = Linalg.make(
@@ -132,7 +134,7 @@ describe("Linalg", () => {
         1e3 * n * EPS,
         `Cholesky ${n}`,
       );
-      const b = Array.from({ length: n }, (_, k) => k - n / 2);
+      const b = globalThis.Array.from({ length: n }, (_, k) => k - n / 2);
       assertNear(Linalg.multiplyVector(spd, c.solve(b)), b, 1e6 * n * EPS, `Cholesky solve ${n}`);
 
       const tall = random(n + 3, n, 300 + i);
@@ -144,7 +146,9 @@ describe("Linalg", () => {
         1e3 * n * EPS,
         `QᵀQ ${n}`,
       );
-      assert.isTrue(Arr.every(Linalg.toRows(r), (row, k) => row.slice(0, k).every((v) => v === 0)));
+      assert.isTrue(
+        Array.every(Linalg.toRows(r), (row, k) => row.slice(0, k).every((v) => v === 0)),
+      );
 
       const e = Linalg.eigenSymmetric(spd);
       const v = e.vectors;
@@ -154,13 +158,16 @@ describe("Linalg", () => {
       );
       assertNear(vlvt.data, spd.data, 1e4 * n * EPS, `eigen ${n}`);
       assert.isTrue(
-        Arr.every(Array.from(e.values), (x, k) => k === 0 || x >= (e.values[k - 1] ?? -Infinity)),
+        Array.every(
+          globalThis.Array.from(e.values),
+          (x, k) => k === 0 || x >= (e.values[k - 1] ?? -Infinity),
+        ),
       );
       assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(spd), e.values, `eigenvalues ${n}`);
     }));
 
   it("decomposes already-tridiagonal, diagonal and repeated-eigenvalue matrices", () =>
-    Arr.forEach(
+    Array.forEach(
       [
         Linalg.fromRows([[5]]),
         Linalg.make(3, 3),
@@ -197,7 +204,7 @@ describe("Linalg", () => {
     ));
 
   it("symmetric factorisations match NumPy", () =>
-    Arr.forEach(fixtures.spd, (fixture) => {
+    Array.forEach(fixtures.spd, (fixture) => {
       const a = Linalg.fromRows(fixture.a);
       const c = assertSuccess(Linalg.cholesky(a));
       assertNear(c.lower.data, flat(fixture.cholesky), 1e-12, `${fixture.name} Cholesky`);
@@ -217,7 +224,7 @@ describe("Linalg", () => {
     }));
 
   it("least squares matches NumPy's lstsq", () =>
-    Arr.forEach(fixtures.leastSquares, (fixture) => {
+    Array.forEach(fixtures.leastSquares, (fixture) => {
       const fit = assertSuccess(Linalg.leastSquares(Linalg.fromRows(fixture.a), fixture.b));
       assertNear(fit.solution, fixture.x, 1e-12, `${fixture.name} solution`);
       assert.closeTo(fit.residualSumOfSquares, fixture.rss, 1e-10 * Math.max(1, fixture.rss));

@@ -6,7 +6,7 @@
  * @internal
  */
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** A module's linear memory. */
 export interface Memory {
@@ -41,7 +41,9 @@ const bytes = (hex: string): Uint8Array => {
 
 /** Whether `u` looks like the `WebAssembly` global; `compile` catches the rest. */
 const isWebAssembly = (u: unknown): u is WebAssemblyApi =>
-  P.isObject(u) && P.hasProperty(u, "Module") && P.hasProperty(u, "Instance");
+  Predicate.isObject(u) &&
+  Predicate.hasProperty(u, "Module") &&
+  Predicate.hasProperty(u, "Instance");
 
 /** Throws where the embedder forbids compiling WebAssembly from bytes. */
 const compile = Option.liftThrowable(

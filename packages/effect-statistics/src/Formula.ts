@@ -16,12 +16,12 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Kernel from "./internal/formula.ts";
@@ -90,7 +90,7 @@ const interning = () => {
   const names: Array<string> = [];
   const intern = (e: Kernel.Expr): number =>
     Option.getOrElse(
-      Arr.findFirstIndex(names, (n) => n === Kernel.deparse(e)),
+      Array.findFirstIndex(names, (n) => n === Kernel.deparse(e)),
       () => {
         variables.push(e);
         names.push(Kernel.deparse(e));
@@ -230,15 +230,15 @@ export interface Design {
 }
 
 const groupingOf = (group: Kernel.Expr, evaluate: (e: Kernel.Expr) => Kernel.Value, n: number) => {
-  const factors = Arr.map(Kernel.factorsOf(group), (e) => {
+  const factors = Array.map(Kernel.factorsOf(group), (e) => {
     const v = evaluate(e);
-    return P.isTagged(v, "Factor")
-      ? Arr.map(Array.from(v.codes), (c) => v.levels[c] ?? "")
-      : Arr.map(Array.from(v.values), String);
+    return Predicate.isTagged(v, "Factor")
+      ? Array.map(globalThis.Array.from(v.codes), (c) => v.levels[c] ?? "")
+      : Array.map(globalThis.Array.from(v.values), String);
   });
-  const labels = Arr.makeBy(n, (i) => Arr.map(factors, (f) => f[i] ?? "").join(":"));
-  const levels = Arr.dedupe(Arr.sort(labels, Order.String));
-  const index = MutableHashMap.make(...Arr.map(levels, (l, k) => [l, k] as const));
+  const labels = Array.makeBy(n, (i) => Array.map(factors, (f) => f[i] ?? "").join(":"));
+  const levels = Array.dedupe(Array.sort(labels, Order.String));
+  const index = MutableHashMap.make(...Array.map(levels, (l, k) => [l, k] as const));
   return {
     levels,
     codes: Int32Array.from(labels, (l) => Option.getOrElse(MutableHashMap.get(index, l), () => -1)),
@@ -270,17 +270,17 @@ export const design = (
   data: Data,
   options: DesignOptions = {},
 ): Result.Result<Design, FormulaError> =>
-  Result.flatMap(P.isString(formula) ? parse(formula) : Result.succeed(formula), (f) =>
+  Result.flatMap(Predicate.isString(formula) ? parse(formula) : Result.succeed(formula), (f) =>
     Result.try({
       try: (): Design => {
         const settings: Kernel.Settings = {
           levels: options.levels ?? {},
           contrasts: options.contrasts ?? {},
         };
-        const n = Arr.reduce(R.values(data), -1, (m, c) => Math.max(m, c.length));
+        const n = Array.reduce(Record.values(data), -1, (m, c) => Math.max(m, c.length));
         const fixed = expandSide(f.parsed.rhs);
         const bars = randomTerms(fixed.bars);
-        const sides = Arr.map(bars, (b) => expandSide(b.lhs));
+        const sides = Array.map(bars, (b) => expandSide(b.lhs));
         const all = (e: Kernel.Expr) => Kernel.evaluate(e, data, n, settings);
         const used = [
           ...Option.toArray(f.parsed.response),
@@ -288,17 +288,17 @@ export const design = (
           ...sides.flatMap((s) => s.variables),
           ...bars.flatMap((b) => Kernel.factorsOf(b.group)),
         ];
-        const missing = Arr.reduce(used, new Uint8Array(n), (mask, e) => {
+        const missing = Array.reduce(used, new Uint8Array(n), (mask, e) => {
           const v = all(e);
-          if (P.isTagged(v, "Numeric"))
-            Arr.forEach(Array.from(v.values), (x, i) =>
+          if (Predicate.isTagged(v, "Numeric"))
+            Array.forEach(globalThis.Array.from(v.values), (x, i) =>
               Number.isNaN(x) ? mask.set([1], i) : undefined,
             );
           return mask;
         });
         const rows = Int32Array.from(
-          Arr.filter(
-            Arr.makeBy(Math.max(n, 0), (i) => i),
+          Array.filter(
+            Array.makeBy(Math.max(n, 0), (i) => i),
             (i) => missing[i] === 0,
           ),
         );
@@ -308,13 +308,13 @@ export const design = (
           Kernel.modelMatrix(
             side.terms,
             side.intercept,
-            Arr.map(side.variables, evaluate),
+            Array.map(side.variables, evaluate),
             side.names,
             m,
             settings,
           );
         const x = matrix(fixed);
-        const random = Arr.map(bars, (bar, k): RandomTerm => {
+        const random = Array.map(bars, (bar, k): RandomTerm => {
           const z = matrix(sides[k] ?? expandSide(bar.lhs));
           const grouping = groupingOf(bar.group, evaluate, m);
           return {
@@ -328,7 +328,7 @@ export const design = (
         });
         const response = Option.map(f.parsed.response, (e) => {
           const v = evaluate(e);
-          if (P.isTagged(v, "Factor")) {
+          if (Predicate.isTagged(v, "Factor")) {
             if (v.levels.length !== 2)
               throw new Kernel.ParseError("a categorical response needs two levels", 0);
             return Float64Array.from(v.codes);
@@ -341,7 +341,7 @@ export const design = (
           x: Linalg.make(m, x.names.length, x.data),
           columns: x.names,
           assign: x.assign,
-          random: Arr.sort(
+          random: Array.sort(
             random,
             Order.mapInput(Order.flip(Order.Number), (r: RandomTerm) => r.count),
           ),

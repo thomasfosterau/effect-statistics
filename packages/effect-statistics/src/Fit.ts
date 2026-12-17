@@ -7,9 +7,9 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Distribution from "./Distribution.ts";
@@ -58,10 +58,10 @@ export class FitError extends Schema.TaggedError<FitError, { readonly brand: uni
 
 type Fitting = Result.Result<Fitted, FitError | Optimise.NotConvergedError>;
 
-const values = (xs: ArrayLike<number>) => Array.from(xs);
-const mean = (xs: ReadonlyArray<number>) => Arr.reduce(xs, 0, (s, x) => s + x) / xs.length;
+const values = (xs: ArrayLike<number>) => globalThis.Array.from(xs);
+const mean = (xs: ReadonlyArray<number>) => Array.reduce(xs, 0, (s, x) => s + x) / xs.length;
 const centralMoment = (xs: ReadonlyArray<number>, m: number, k: number) =>
-  Arr.reduce(xs, 0, (s, x) => s + (x - m) ** k) / xs.length;
+  Array.reduce(xs, 0, (s, x) => s + (x - m) ** k) / xs.length;
 
 const fitted = (
   distribution: Distribution.Univariate,
@@ -70,7 +70,7 @@ const fitted = (
 ): Fitted => ({
   distribution,
   parameters,
-  logLikelihood: Arr.reduce(xs, 0, (s, x) => s + distribution.logDensity(x)),
+  logLikelihood: Array.reduce(xs, 0, (s, x) => s + distribution.logDensity(x)),
 });
 
 /** The data, after checking there are at least `least` values, each satisfying `ok`. */
@@ -85,7 +85,7 @@ const checked = (
   if (xs.length < least) {
     return Result.fail(new FitError({ family, reason: `needs at least ${least} values` }));
   }
-  if (!Arr.every(xs, ok)) {
+  if (!Array.every(xs, ok)) {
     return Result.fail(new FitError({ family, reason: `every value must be ${support}` }));
   }
   return Result.succeed(xs);
@@ -131,7 +131,7 @@ export const normal = (data: ArrayLike<number>): Fitting =>
  */
 export const lognormal = (data: ArrayLike<number>): Fitting =>
   Result.map(checked("Lognormal", data, 2, isPositive, "positive"), (xs) => {
-    const logs = Arr.map(xs, Math.log);
+    const logs = Array.map(xs, Math.log);
     const mu = mean(logs);
     const sigma = Math.sqrt(centralMoment(logs, mu, 2));
     return fitted(Distribution.lognormal(mu, sigma), { mu, sigma }, xs);
@@ -198,7 +198,7 @@ export const uniform = (data: ArrayLike<number>): Fitting =>
 export const pareto = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Pareto", data, 2, isPositive, "positive"), (xs) => {
     const scale = Math.min(...xs);
-    const spread = Arr.reduce(xs, 0, (s, x) => s + Math.log(x / scale));
+    const spread = Array.reduce(xs, 0, (s, x) => s + Math.log(x / scale));
     return spread > 0
       ? Result.succeed(
           fitted(
@@ -267,22 +267,22 @@ const logNewton = (
   Result.map(
     Optimise.newton(
       (u, gradient, hessian) => {
-        const theta = Arr.map(Array.from(u), Math.exp);
+        const theta = Array.map(globalThis.Array.from(u), Math.exp);
         const { gradient: g, hessian: h, value } = f(theta);
         const k = theta.length;
-        Arr.forEach(theta, (ti, i) => {
+        Array.forEach(theta, (ti, i) => {
           gradient[i] = ti * (g[i] ?? 0);
-          Arr.forEach(theta, (tj, j) => {
+          Array.forEach(theta, (tj, j) => {
             const diagonal = i === j ? ti * (g[i] ?? 0) : 0;
             hessian[i * k + j] = ti * tj * (h[i]?.[j] ?? 0) + diagonal;
           });
         });
         return value;
       },
-      Arr.map(start, Math.log),
+      Array.map(start, Math.log),
       { gradientTolerance: 1e-12, maxIterations: 200 },
     ),
-    (m) => Arr.map(Array.from(m.x), Math.exp),
+    (m) => Array.map(globalThis.Array.from(m.x), Math.exp),
   );
 
 /**
@@ -303,7 +303,7 @@ export const gamma = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Gamma", data, 2, isPositive, "positive"), (xs): Fitting => {
     const m = mean(xs);
     const logMean = Math.log(m);
-    const meanLog = mean(Arr.map(xs, Math.log));
+    const meanLog = mean(Array.map(xs, Math.log));
     const s = logMean - meanLog;
     if (!(s > 0)) {
       return Result.fail(new FitError({ family: "Gamma", reason: "every value is the same" }));
@@ -337,8 +337,8 @@ export const gamma = (data: ArrayLike<number>): Fitting =>
 export const beta = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(betaMoments(data), (start) => {
     const xs = values(data);
-    const l1 = mean(Arr.map(xs, Math.log));
-    const l2 = mean(Arr.map(xs, (x) => Math.log1p(-x)));
+    const l1 = mean(Array.map(xs, Math.log));
+    const l2 = mean(Array.map(xs, (x) => Math.log1p(-x)));
     return Result.map(
       logNewton([start.parameters["a"] ?? 1, start.parameters["b"] ?? 1], ([a = 1, b = 1]) => {
         const both = Special.trigamma(a + b);
@@ -386,18 +386,22 @@ export const maximumLikelihood = (
 ): Result.Result<Fitted, Optimise.NotConvergedError> => {
   const xs = values(data);
   const negative = (theta: Float64Array) => {
-    const ll = Arr.reduce(xs, 0, (s, x) => s + build(theta).logDensity(x));
+    const ll = Array.reduce(xs, 0, (s, x) => s + build(theta).logDensity(x));
     return Number.isFinite(ll) ? -ll / xs.length : Number.POSITIVE_INFINITY;
   };
   return Result.map(
     Optimise.nelderMead(negative, start, { tolerance: 1e-12, maxIterations: 4000 }),
     (m) =>
-      fitted(build(m.x), R.fromEntries(Array.from(m.x, (v, i) => [String(i), v] as const)), xs),
+      fitted(
+        build(m.x),
+        Record.fromEntries(globalThis.Array.from(m.x, (v, i) => [String(i), v] as const)),
+        xs,
+      ),
   );
 };
 
 const median = (xs: ReadonlyArray<number>) => {
-  const sorted = Arr.sort(xs, Order.Number);
+  const sorted = Array.sort(xs, Order.Number);
   const n = sorted.length;
   return ((sorted[Math.floor((n - 1) / 2)] ?? 0) + (sorted[Math.ceil((n - 1) / 2)] ?? 0)) / 2;
 };
@@ -419,7 +423,7 @@ const median = (xs: ReadonlyArray<number>) => {
 export const studentT = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("StudentT", data, 3, isFinite, "finite"), (xs) => {
     const location = median(xs);
-    const mad = 1.4826 * median(Arr.map(xs, (x) => Math.abs(x - location)));
+    const mad = 1.4826 * median(Array.map(xs, (x) => Math.abs(x - location)));
     return Result.map(
       maximumLikelihood(
         xs,
@@ -463,7 +467,7 @@ export const negativeBinomial = (data: ArrayLike<number>): Fitting =>
     const profile = (logR: number) => {
       const r = Math.exp(logR);
       const p = r / (r + m);
-      return -Arr.reduce(
+      return -Array.reduce(
         xs,
         0,
         (s, x) =>

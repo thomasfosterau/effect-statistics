@@ -14,7 +14,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Kernel from "./internal/numerics.ts";
 
@@ -61,8 +61,8 @@ const check = (xs: ArrayLike<number>, ys: ArrayLike<number>, minimum: number): v
     throw new KnotError({ reason: `${xs.length} knots but ${ys.length} values` });
   }
   if (xs.length < minimum) throw new KnotError({ reason: `needs at least ${minimum} knots` });
-  const knots = Array.from(xs);
-  if (!Arr.every(Arr.drop(knots, 1), (x, i) => x > (knots[i] ?? x))) {
+  const knots = globalThis.Array.from(xs);
+  if (!Array.every(Array.drop(knots, 1), (x, i) => x > (knots[i] ?? x))) {
     throw new KnotError({ reason: "knots must be strictly increasing" });
   }
 };

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Glm from "../src/Glm.ts";
@@ -18,7 +18,7 @@ const assertRelative = (
   tolerance: number,
   label: string,
 ) =>
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.isAtMost(
       Math.abs((actual[i] ?? Number.NaN) - e),
       tolerance * Math.max(1, Math.abs(e)),
@@ -82,7 +82,7 @@ describe("Glm", () => {
   });
 
   it("probit and complementary log-log links match R", () => {
-    Arr.forEach([fixtures.probit, fixtures.cloglog] as const, (expected) => {
+    Array.forEach([fixtures.probit, fixtures.cloglog] as const, (expected) => {
       const link = expected.link === "probit" ? "probit" : "cloglog";
       assertMatchesR(
         assertSuccess(Glm.fit(design, expected.y, { family: "binomial", link, tolerance })),
@@ -96,7 +96,12 @@ describe("Glm", () => {
     const fit = assertSuccess(Glm.fit(design, y, { family: "poisson", offset, tolerance }));
     assertMatchesR(fit, fixtures.poisson);
     // Predicting with the same offset reproduces the fitted means.
-    assertRelative(Glm.predict(fit, design, offset), Array.from(fit.fitted), 1e-12, "predict");
+    assertRelative(
+      Glm.predict(fit, design, offset),
+      globalThis.Array.from(fit.fitted),
+      1e-12,
+      "predict",
+    );
   });
 
   it("the summary round-trips through its schema", () => {
@@ -107,12 +112,12 @@ describe("Glm", () => {
   });
 
   it("separation is a typed error, quasi-complete included", () => {
-    const x = Linalg.fromRows(Arr.map([1, 2, 3, 4, 5, 6], (v) => [1, v]));
+    const x = Linalg.fromRows(Array.map([1, 2, 3, 4, 5, 6], (v) => [1, v]));
     const complete = Glm.fit(x, [0, 0, 0, 1, 1, 1], { family: "binomial" });
     assert.isTrue(Result.isFailure(complete));
     if (Result.isFailure(complete)) assert.strictEqual(complete.failure._tag, "SeparationError");
     // Ties at the boundary: x = 3 has both outcomes.
-    const xq = Linalg.fromRows(Arr.map([1, 2, 3, 3, 4, 5], (v) => [1, v]));
+    const xq = Linalg.fromRows(Array.map([1, 2, 3, 3, 4, 5], (v) => [1, v]));
     const quasi = Glm.fit(xq, [0, 0, 0, 1, 1, 1], { family: "binomial" });
     assert.isTrue(Result.isFailure(quasi));
     // A Poisson group with only zero counts.

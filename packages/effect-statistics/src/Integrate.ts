@@ -14,7 +14,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Kernel from "./internal/numerics.ts";
 import { NotConvergedError } from "./Optimise.ts";
@@ -198,8 +198,8 @@ export const legendre = (f: (x: number) => number, a: number, b: number, n = 20)
   const centre = (a + b) / 2;
   return (
     half *
-    Arr.reduce(
-      Array.from(rule.nodes),
+    Array.reduce(
+      globalThis.Array.from(rule.nodes),
       0,
       (s, x, i) => s + (rule.weights[i] ?? 0) * f(centre + half * x),
     )
@@ -223,8 +223,8 @@ export const legendre = (f: (x: number) => number, a: number, b: number, n = 20)
 export const normalExpectation = (f: (x: number) => number, mean = 0, sd = 1, n = 20): number => {
   const rule = gaussHermite(n);
   return (
-    Arr.reduce(
-      Array.from(rule.nodes),
+    Array.reduce(
+      globalThis.Array.from(rule.nodes),
       0,
       (s, x, i) => s + (rule.weights[i] ?? 0) * f(mean + Math.SQRT2 * sd * x),
     ) / Math.sqrt(Math.PI)

@@ -6,7 +6,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Special from "./special.ts";
@@ -21,7 +21,7 @@ export interface Table {
 
 /** Indices sorted by time ascending. */
 export const byTime = (time: ArrayLike<number>, indices: ReadonlyArray<number>): Array<number> =>
-  Arr.sort(
+  Array.sort(
     indices,
     Order.mapInput(Order.Number, (i: number) => time[i]!),
   );

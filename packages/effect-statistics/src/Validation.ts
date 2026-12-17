@@ -17,8 +17,8 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Draws from "./Draws.ts";
 import * as Kernel from "./internal/psis.ts";
 import * as Special from "./internal/special.ts";
@@ -56,14 +56,17 @@ export interface Loo extends Elpd {
 }
 
 const columns = (logLik: Draws.Draws): Array<Float64Array> =>
-  Arr.map(logLik.parameters, (_, j) => Draws.values(logLik, j));
+  Array.map(logLik.parameters, (_, j) => Draws.values(logLik, j));
 
-const total = (xs: ArrayLike<number>) => Arr.reduce(Array.from(xs), 0, (s, x) => s + x);
+const total = (xs: ArrayLike<number>) =>
+  Array.reduce(globalThis.Array.from(xs), 0, (s, x) => s + x);
 
 const standardError = (xs: Float64Array): number => {
   const n = xs.length;
   const mean = total(xs) / n;
-  return Math.sqrt((n * Arr.reduce(Array.from(xs), 0, (s, x) => s + (x - mean) ** 2)) / (n - 1));
+  return Math.sqrt(
+    (n * Array.reduce(globalThis.Array.from(xs), 0, (s, x) => s + (x - mean) ** 2)) / (n - 1),
+  );
 };
 
 const elpd = (pointwise: Float64Array, parametersPointwise: Float64Array): Elpd => ({
@@ -104,7 +107,7 @@ export interface LooOptions {
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  * import * as Validation from "@thomasfosterau/effect-statistics/Validation"
  *
- * const rows = Array.from({ length: 100 }, (_, s) => {
+ * const rows = globalThis.Array.from({ length: 100 }, (_, s) => {
  *   const mu = 0.1 * Math.sin(s)
  *   return [0.2, -0.4, 1.1].map((y) => -0.5 * (y - mu) ** 2 - 0.9189385332046728)
  * })
@@ -118,9 +121,9 @@ export const loo = (logLik: Draws.Draws, options: LooOptions = {}): Loo => {
   const cols = columns(logLik);
   const efficiency = (j: number) => {
     const r = options.relativeEfficiency ?? 1;
-    return P.isNumber(r) ? r : (r[j] ?? 1);
+    return Predicate.isNumber(r) ? r : (r[j] ?? 1);
   };
-  const fits = Arr.map(cols, (column, j) => {
+  const fits = Array.map(cols, (column, j) => {
     const smoothed = Kernel.psis(
       column.map((v) => -v),
       efficiency(j),
@@ -158,7 +161,7 @@ export interface Psis {
  * ```ts
  * import * as Validation from "@thomasfosterau/effect-statistics/Validation"
  *
- * const ratios = Array.from({ length: 200 }, (_, i) => Math.log1p(i / 50))
+ * const ratios = globalThis.Array.from({ length: 200 }, (_, i) => Math.log1p(i / 50))
  * Validation.psis(ratios).paretoK
  * ```
  *
@@ -189,10 +192,11 @@ export const psis = (logRatios: ArrayLike<number>, relativeEfficiency = 1): Psis
  * @since 0.3.0
  */
 export const waic = (logLik: Draws.Draws): Elpd => {
-  const fits = Arr.map(columns(logLik), (column) => {
+  const fits = Array.map(columns(logLik), (column) => {
     const n = column.length;
     const mean = total(column) / n;
-    const variance = Arr.reduce(Array.from(column), 0, (s, v) => s + (v - mean) ** 2) / (n - 1);
+    const variance =
+      Array.reduce(globalThis.Array.from(column), 0, (s, v) => s + (v - mean) ** 2) / (n - 1);
     return { value: logPredictive(column) - variance, p: variance };
   });
   return elpd(
@@ -277,8 +281,8 @@ export interface CrossValidation {
  * const y = [1.2, 0.8, 1.9, 1.4, 0.6, 1.1]
  * // A normal with unit variance and the training mean.
  * Validation.crossValidate(Validation.systematicFolds(y.length, 3), (train, test) => {
- *   const mean = Array.from(train, (i) => y[i] ?? 0).reduce((s, v) => s + v, 0) / train.length
- *   return Array.from(test, (i) => -0.5 * ((y[i] ?? 0) - mean) ** 2 - 0.9189385332046728)
+ *   const mean = globalThis.Array.from(train, (i) => y[i] ?? 0).reduce((s, v) => s + v, 0) / train.length
+ *   return globalThis.Array.from(test, (i) => -0.5 * ((y[i] ?? 0) - mean) ** 2 - 0.9189385332046728)
  * }).elpd
  * ```
  *
@@ -289,12 +293,12 @@ export const crossValidate = (
   folds: ArrayLike<number>,
   fit: (train: Int32Array, test: Int32Array) => ArrayLike<number>,
 ): CrossValidation => {
-  const labels = Array.from(folds);
-  const indices = Arr.makeBy(labels.length, (i) => i);
+  const labels = globalThis.Array.from(folds);
+  const indices = Array.makeBy(labels.length, (i) => i);
   const pointwise = new Float64Array(labels.length);
-  Arr.forEach(Arr.dedupe(labels), (label) => {
-    const test = Int32Array.from(Arr.filter(indices, (i) => labels[i] === label));
-    const train = Int32Array.from(Arr.filter(indices, (i) => labels[i] !== label));
+  Array.forEach(Array.dedupe(labels), (label) => {
+    const test = Int32Array.from(Array.filter(indices, (i) => labels[i] === label));
+    const train = Int32Array.from(Array.filter(indices, (i) => labels[i] !== label));
     const values = fit(train, test);
     test.forEach((i, j) => {
       pointwise[i] = values[j] ?? Number.NaN;
@@ -319,4 +323,5 @@ export const crossValidate = (
  * @since 0.3.0
  */
 export const posteriorPredictiveP = (observed: number, replicated: ArrayLike<number>): number =>
-  Arr.reduce(Array.from(replicated), 0, (s, v) => (v >= observed ? s + 1 : s)) / replicated.length;
+  Array.reduce(globalThis.Array.from(replicated), 0, (s, v) => (v >= observed ? s + 1 : s)) /
+  replicated.length;

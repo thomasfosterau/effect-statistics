@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Formula from "../src/Formula.ts";
@@ -17,13 +17,13 @@ const assertMatrix = (
 ) => {
   assert.deepStrictEqual(
     Linalg.toRows(actual),
-    Arr.map(expected, (row) => [...row]),
+    Array.map(expected, (row) => [...row]),
     label,
   );
 };
 
 describe("Formula.design", () => {
-  Arr.forEach(fixtures.models, (model) =>
+  Array.forEach(fixtures.models, (model) =>
     it(`matches model.matrix for ${model.formula}`, () => {
       const design = assertSuccess(Formula.design(model.formula, data));
       assert.deepStrictEqual(design.columns, model.columns);
@@ -41,7 +41,9 @@ describe("Formula.design", () => {
       Option.match(design.response, {
         onNone: () => assert.isNull(model.response),
         onSome: (y) =>
-          Arr.forEach(model.response ?? [], (v, i) => assert.closeTo(y[i] ?? Number.NaN, v, 1e-12)),
+          Array.forEach(model.response ?? [], (v, i) =>
+            assert.closeTo(y[i] ?? Number.NaN, v, 1e-12),
+          ),
       });
     }),
   );
@@ -70,23 +72,23 @@ describe("Formula.design", () => {
         a: ["p", "q", "p", "q"],
       }),
     );
-    assert.deepStrictEqual(Array.from(design.rows), [0, 3]);
+    assert.deepStrictEqual(globalThis.Array.from(design.rows), [0, 3]);
     assert.strictEqual(design.x.rows, 2);
   });
 });
 
 describe("Formula random terms", () => {
-  Arr.forEach(fixtures.random, (model) =>
+  Array.forEach(fixtures.random, (model) =>
     it(`match lme4's lFormula for ${model.formula}`, () => {
       const design = assertSuccess(Formula.design(model.formula, data));
       assert.deepStrictEqual(design.columns, model.fixedColumns);
       assertMatrix(design.x, model.fixed, "fixed");
       assert.deepStrictEqual(
-        Arr.map(design.random, (r) => [r.name, [...r.terms], [...r.labels]]),
-        Arr.map(model.groups, (g) => [g.name, [...g.terms], [...g.levels]]),
+        Array.map(design.random, (r) => [r.name, [...r.terms], [...r.labels]]),
+        Array.map(model.groups, (g) => [g.name, [...g.terms], [...g.levels]]),
       );
-      Arr.forEach(model.groups, (g, k) =>
-        assert.deepStrictEqual(Array.from(design.random[k]?.levels ?? []), g.index),
+      Array.forEach(model.groups, (g, k) =>
+        assert.deepStrictEqual(globalThis.Array.from(design.random[k]?.levels ?? []), g.index),
       );
     }),
   );
@@ -114,7 +116,7 @@ describe("Formula.parse", () => {
   });
 
   it("fails on bad syntax and bad data", () => {
-    Arr.forEach(["y ~ x +", "y ~ (x", "y ~ x $ z", "y ~ x + 2"], (text) =>
+    Array.forEach(["y ~ x +", "y ~ (x", "y ~ x $ z", "y ~ x + 2"], (text) =>
       assert.isTrue(Result.isFailure(Formula.parse(text)), text),
     );
     assert.isTrue(Result.isFailure(Formula.design("y ~ missing", data)));

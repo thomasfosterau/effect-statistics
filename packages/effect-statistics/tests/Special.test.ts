@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Special from "../src/Special.ts";
 import fixtures from "./fixtures/special.json" with { type: "json" };
 
@@ -19,7 +19,7 @@ const assertRows = <Row extends object>(
   tolerance: number,
   floor = 1e-300,
 ) =>
-  Arr.forEach(rows, (row) => {
+  Array.forEach(rows, (row) => {
     const want = expected(row);
     if (want !== 0 && Math.abs(want) < 1e-290) return;
     const got = actual(row);
@@ -56,10 +56,10 @@ describe("Special", () => {
 
   it("interleaving shapes gives the same incomplete gamma and beta values", () => {
     const xs = [0.05, 0.3, 0.7, 0.95];
-    const beta = Arr.map(xs, (x) => Special.betaI(2, 3, x));
-    const gamma = Arr.map(xs, (x) => Special.gammaP(5, 10 * x));
+    const beta = Array.map(xs, (x) => Special.betaI(2, 3, x));
+    const gamma = Array.map(xs, (x) => Special.gammaP(5, 10 * x));
     // Each call switches shape, so a remembered ln B or ln Γ must never leak between them.
-    Arr.forEach(xs, (x, i) => {
+    Array.forEach(xs, (x, i) => {
       assert.closeTo(Special.betaI(3, 2, x), 1 - Special.betaI(2, 3, 1 - x, x), 1e-15);
       assert.strictEqual(Special.betaI(2, 3, x), beta[i]);
       assert.isAbove(Special.betaI(2, 4, x), Special.betaI(2, 3, x));
@@ -115,8 +115,8 @@ describe("Special", () => {
   });
 
   it("inverses round-trip", () => {
-    Arr.forEach([0.3, 2, 40, 5000], (a) =>
-      Arr.forEach([1e-9, 0.2, 0.5, 0.9, 1 - 1e-6], (p) =>
+    Array.forEach([0.3, 2, 40, 5000], (a) =>
+      Array.forEach([1e-9, 0.2, 0.5, 0.9, 1 - 1e-6], (p) =>
         assert.closeTo(
           Special.gammaP(a, Special.gammaPInverse(a, p)),
           p,
@@ -124,14 +124,14 @@ describe("Special", () => {
         ),
       ),
     );
-    Arr.forEach(
+    Array.forEach(
       [
         [0.3, 0.4],
         [2, 9],
         [400, 30],
       ] as const,
       ([a, b]) =>
-        Arr.forEach([1e-9, 0.2, 0.5, 0.9, 1 - 1e-6], (p) => {
+        Array.forEach([1e-9, 0.2, 0.5, 0.9, 1 - 1e-6], (p) => {
           if (p <= 0.5)
             assert.closeTo(
               Special.betaI(a, b, Special.betaIInverse(a, b, p)),

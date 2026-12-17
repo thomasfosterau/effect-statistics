@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Distribution from "../src/Distribution.ts";
 import * as Linalg from "../src/Linalg.ts";
 import * as Special from "../src/Special.ts";
@@ -42,7 +42,7 @@ type Fixture = (typeof fixtures)[number];
 type Raw = Fixture["mean"] | Fixture["points"][number]["cdf"];
 
 const fixtureValue = (v: Raw): Option.Option<number> =>
-  P.isNumber(v)
+  Predicate.isNumber(v)
     ? Option.some(v)
     : v === "Infinity"
       ? Option.some(Infinity)
@@ -76,16 +76,16 @@ const simpson = (f: (x: number) => number, a: number, b: number, n = 20_000) => 
   const h = (b - a) / n;
   return (
     (h / 3) *
-    Arr.makeBy(n + 1, (i) => (i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2) * f(a + i * h)).reduce(
-      (s, x) => s + x,
-      0,
-    )
+    Array.makeBy(
+      n + 1,
+      (i) => (i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2) * f(a + i * h),
+    ).reduce((s, x) => s + x, 0)
   );
 };
 
 describe("Distribution families (long tail)", () => {
   it("match SciPy on every family, tails included", () =>
-    Arr.forEach(fixtures, (fixture) => {
+    Array.forEach(fixtures, (fixture) => {
       if (!isFamily(fixture.name)) return assert.fail(`unknown family ${fixture.name}`);
       const d = constructors[fixture.name](fixture.params);
       const label = `${fixture.name}(${fixture.params.join(", ")})`;
@@ -94,12 +94,12 @@ describe("Distribution families (long tail)", () => {
       assertMoment(d.skewness, fixture.skewness, 1e-9, `${label} skewness`);
       assertMoment(d.kurtosis, fixture.kurtosis, 1e-8, `${label} kurtosis`);
       assertMoment(d.entropy, fixture.entropy, 1e-9, `${label} entropy`);
-      Arr.forEach(fixture.points, ({ cdf, logDensity, survival, x }) => {
+      Array.forEach(fixture.points, ({ cdf, logDensity, survival, x }) => {
         assertClose(d.logDensity(x), value(logDensity), 1e-11, `${label} logDensity(${x})`);
         assertClose(d.cdf(x), value(cdf), 1e-10, `${label} cdf(${x})`);
         assertClose(d.survival(x), value(survival), 1e-10, `${label} survival(${x})`);
       });
-      Arr.forEach(fixture.quantiles, ({ inverseSurvival, p, quantile }) => {
+      Array.forEach(fixture.quantiles, ({ inverseSurvival, p, quantile }) => {
         assertClose(d.quantile(p), value(quantile), 1e-10, `${label} quantile(${p})`);
         assertClose(
           d.inverseSurvival(p),
@@ -125,9 +125,9 @@ describe("Distribution families (long tail)", () => {
       [Distribution.skewNormal(0, 1.5, -3), -20, 10],
       [Distribution.triangular(-1, 2, 3), -1, 3],
     ] as const;
-    Arr.forEach(cases, ([d, lo, hi]) => {
+    Array.forEach(cases, ([d, lo, hi]) => {
       assert.closeTo(simpson(d.density, lo, hi, 200_000), 1, 2e-5, `${d._tag} integrates to one`);
-      Arr.forEach([1e-8, 0.01, 0.3, 0.5, 0.8, 0.999], (p) =>
+      Array.forEach([1e-8, 0.01, 0.3, 0.5, 0.8, 0.999], (p) =>
         assert.closeTo(
           d.cdf(d.quantile(p)),
           p,
@@ -142,15 +142,15 @@ describe("Distribution families (long tail)", () => {
       Distribution.zeroInflated(Distribution.negativeBinomial(3, 0.4), 0.2),
       Distribution.hurdle(Distribution.poisson(0.4), 0.5),
     ];
-    Arr.forEach(counts, (d) => {
-      const ks = Arr.range(0, 300);
+    Array.forEach(counts, (d) => {
+      const ks = Array.range(0, 300);
       assert.closeTo(
-        Arr.reduce(ks, 0, (s, k) => s + d.density(k)),
+        Array.reduce(ks, 0, (s, k) => s + d.density(k)),
         1,
         1e-12,
         `${d._tag} sums to one`,
       );
-      Arr.forEach(ks.slice(0, 30), (k) => {
+      Array.forEach(ks.slice(0, 30), (k) => {
         const p = d.cdf(k);
         if (p > 0 && p < 1 - 1e-10 && d.density(k) > 0)
           assert.strictEqual(d.quantile(p), k, `${d._tag} quantile(cdf(${k}))`);
@@ -182,14 +182,14 @@ describe("Distribution families (long tail)", () => {
       Distribution.hurdle(Distribution.poisson(3), 0.4),
       Distribution.hurdle(Distribution.poisson(0.2), 0.4),
     ];
-    Arr.forEach(cases, (d, i) => {
+    Array.forEach(cases, (d, i) => {
       const n = 100_000;
       const { mean, variance } = moments(d.fill(seeded(900 + i), new Float64Array(n)));
       assert.isAtMost(Math.abs(mean - d.mean), 5 * Math.sqrt(d.variance / n), `${d._tag} mean`);
       assert.isAtMost(Math.abs(variance - d.variance), 0.05 * d.variance, `${d._tag} variance`);
     });
     const draws = Distribution.cauchy(2, 1).fill(seeded(5), new Float64Array(20_001));
-    const sorted = Arr.sort(Array.from(draws), Order.Number);
+    const sorted = Array.sort(globalThis.Array.from(draws), Order.Number);
     assert.closeTo(sorted[10_000] ?? Number.NaN, 2, 0.05);
   });
 
@@ -232,7 +232,7 @@ describe("Distribution families (long tail)", () => {
   });
 
   it("reject parameters outside the domain", () =>
-    Arr.forEach(
+    Array.forEach(
       [
         () => Distribution.weibull(0, 1),
         () => Distribution.gumbel(0, -1),

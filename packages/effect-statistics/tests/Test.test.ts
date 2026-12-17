@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Distribution from "../src/Distribution.ts";
 import * as Scoring from "../src/Scoring.ts";
 import * as Test from "../src/Test.ts";
@@ -18,7 +18,7 @@ const assertTTest = (
   expected: { [K in "statistic" | "df" | "pValue" | "lower" | "upper"]: number | string },
   label: string,
 ) =>
-  Arr.forEach(["statistic", "df", "pValue", "lower", "upper"] as const, (key) =>
+  Array.forEach(["statistic", "df", "pValue", "lower", "upper"] as const, (key) =>
     assertRelative(actual[key], toNumber(expected[key]), 1e-10, `${label} ${key}`),
   );
 
@@ -94,7 +94,7 @@ describe("Test", () => {
   });
 
   it("Wilson and Clopper–Pearson intervals match prop.test and binom.test, at the edges too", () =>
-    Arr.forEach(fixtures.props, (p) => {
+    Array.forEach(fixtures.props, (p) => {
       const label = `${p.x}/${p.n}`;
       const wilson = Test.wilson(p.x, p.n);
       const corrected = Test.wilson(p.x, p.n, { level: 0.9, correct: true });
@@ -128,7 +128,7 @@ describe("Scoring", () => {
   });
 
   it("CRPS in closed form for the normal, and from draws", () => {
-    Arr.forEach(scores.crpsNormal, (expected, i) =>
+    Array.forEach(scores.crpsNormal, (expected, i) =>
       assertRelative(
         Scoring.crpsNormal(scores.mean[i] ?? 0, scores.sd[i] ?? 1, scores.observed[i] ?? 0),
         expected,
@@ -143,7 +143,9 @@ describe("Scoring", () => {
       "draws",
     );
     // Many draws from the normal approach its closed form.
-    const quantiles = Arr.makeBy(4000, (i) => Distribution.normal(1, 2).quantile((i + 0.5) / 4000));
+    const quantiles = Array.makeBy(4000, (i) =>
+      Distribution.normal(1, 2).quantile((i + 0.5) / 4000),
+    );
     assert.closeTo(Scoring.crpsDraws(quantiles, 0.3), Scoring.crpsNormal(1, 2, 0.3), 1e-3);
   });
 
@@ -152,7 +154,7 @@ describe("Scoring", () => {
     assert.strictEqual(Scoring.intervalScore(46, 54, 55, 0.1), 28);
     const table = Scoring.calibration([0.05, 0.1, 0.55, 0.95, 1], [0, 1, 1, 1, 1], 4);
     assert.deepStrictEqual(
-      Arr.map(table, (b) => b.count),
+      Array.map(table, (b) => b.count),
       [2, 0, 1, 2],
     );
     assert.strictEqual(table[0]?.observedRate, 0.5);

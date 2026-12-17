@@ -6,7 +6,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Linalg from "./linalg.ts";
 import * as Special from "./special.ts";
 
@@ -491,7 +491,7 @@ const binomialLogMass = (k: number, n: number, p: number): number =>
 
 /** Whether binomial trials are all 1, when R counts prior weights as trials instead. */
 export const isBinary = (family: keyof typeof families, n: number, trials: Float64Array): boolean =>
-  family === "binomial" && Arr.every(Arr.range(0, n - 1), (i) => trials[i] === 1);
+  family === "binomial" && Array.every(Array.range(0, n - 1), (i) => trials[i] === 1);
 
 /** Observation `i`'s log-likelihood at mean `mu`, for the binomial and Poisson families. */
 export const observationLogLikelihood = (
@@ -523,21 +523,21 @@ export const logLikelihood = (
   trials: Float64Array,
 ): number => {
   const { n, weights, y } = problem;
-  const indices = Arr.range(0, n - 1);
+  const indices = Array.range(0, n - 1);
   if (family === "gaussian") {
-    const logWeights = Arr.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
+    const logWeights = Array.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
     return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
   }
   if (family === "gamma" || family === "inverseGaussian") {
     // R's aic: the dispersion is the deviance over the total weight.
-    const totalWeight = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0));
+    const totalWeight = Array.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0));
     const dispersion = deviance / totalWeight;
     if (family === "inverseGaussian") {
-      const logY = Arr.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0) * Math.log(y[i] ?? 1));
+      const logY = Array.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0) * Math.log(y[i] ?? 1));
       return -0.5 * (totalWeight * (Math.log(dispersion * 2 * Math.PI) + 1) + 3 * logY);
     }
     const shape = 1 / dispersion;
-    return Arr.reduce(indices, 0, (s, i) => {
+    return Array.reduce(indices, 0, (s, i) => {
       const yi = y[i] ?? 0;
       const scale = (mu[i] ?? 0) * dispersion;
       return (
@@ -551,7 +551,7 @@ export const logLikelihood = (
     });
   }
   const binary = isBinary(family, n, trials);
-  return Arr.reduce(
+  return Array.reduce(
     indices,
     0,
     (s, i) =>

@@ -15,7 +15,7 @@
  *
  * const x = [2.1, 0.4, 1.7, 3.9, 0.8, 1.2, 5.6, 0.9, 1.4, 2.6]
  * const mean = (indices: ArrayLike<number>) =>
- *   Array.from(indices, (i) => x[i] ?? 0).reduce((s, v) => s + v, 0) / indices.length
+ *   globalThis.Array.from(indices, (i) => x[i] ?? 0).reduce((s, v) => s + v, 0) / indices.length
  *
  * const result = Resample.bootstrap({
  *   size: x.length,
@@ -28,7 +28,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import type { Source } from "./Distribution.ts";
 import * as Kernel from "./internal/resample.ts";
@@ -80,7 +80,7 @@ export interface ReplicateOptions {
  * import * as Resample from "@thomasfosterau/effect-statistics/Resample"
  *
  * const x = [3, 1, 4, 1, 5, 9, 2, 6]
- * const max = (indices: Int32Array) => Math.max(...Array.from(indices, (i) => x[i] ?? 0))
+ * const max = (indices: Int32Array) => Math.max(...globalThis.Array.from(indices, (i) => x[i] ?? 0))
  * const stream = (i: number) => Random.philox(1, { stream: i })
  * // Two slices of 500 equal one run of 1000.
  * Resample.replicates({ size: 8, statistic: max, resamples: 500, from: 500, stream })
@@ -119,7 +119,7 @@ export interface Jackknife {
  *
  * const x = [2.1, 0.4, 1.7, 3.9, 0.8]
  * const mean = (indices: ArrayLike<number>) =>
- *   Array.from(indices, (i) => x[i] ?? 0).reduce((s, v) => s + v, 0) / indices.length
+ *   globalThis.Array.from(indices, (i) => x[i] ?? 0).reduce((s, v) => s + v, 0) / indices.length
  * Resample.jackknife(x.length, mean).bias // 0: the mean is unbiased
  * ```
  *
@@ -129,9 +129,9 @@ export interface Jackknife {
 export const jackknife = (size: number, statistic: Statistic): Jackknife => {
   const values = Kernel.leaveOneOut(size, statistic);
   const n = size;
-  const mean = Arr.reduce(values, 0, (s, v) => s + v) / n;
+  const mean = Array.reduce(values, 0, (s, v) => s + v) / n;
   const full = statistic(Int32Array.from({ length: n }, (_, i) => i));
-  const spread = Arr.reduce(values, 0, (s, v) => s + (v - mean) ** 2);
+  const spread = Array.reduce(values, 0, (s, v) => s + (v - mean) ** 2);
   return {
     values,
     bias: (n - 1) * (mean - full),
@@ -189,7 +189,7 @@ export const interval = (
   const level = options.level ?? 0.95;
   const alternative = options.alternative ?? "twoSided";
   const alpha = alternative === "twoSided" ? (1 - level) / 2 : 1 - level;
-  const sorted = Float64Array.from(Arr.sort(Array.from(replicates), Order.Number));
+  const sorted = Float64Array.from(Array.sort(globalThis.Array.from(replicates), Order.Number));
   const at = (p: number) => Summary.quantileSorted(sorted, p, 7);
   const [p1, p2] =
     method.method === "bca"
@@ -259,7 +259,7 @@ export interface BootstrapOptions extends IntervalOptions {
  *
  * const x = [2.1, 0.4, 1.7, 3.9, 0.8, 1.2, 5.6, 0.9, 1.4, 2.6]
  * const median = (indices: ArrayLike<number>) => {
- *   const v = Array.from(indices, (i) => x[i] ?? 0).sort((a, b) => a - b)
+ *   const v = globalThis.Array.from(indices, (i) => x[i] ?? 0).sort((a, b) => a - b)
  *   return (v[4]! + v[5]!) / 2
  * }
  * Resample.bootstrap({
@@ -368,7 +368,7 @@ export interface PermutationOptions {
  *
  * const pooled = [4.1, 5.2, 3.9, 4.8, 6.0, 6.3, 5.9, 7.1]
  * const meanOf = (ix: Int32Array, from: number, to: number) =>
- *   Array.from(ix.subarray(from, to), (i) => pooled[i] ?? 0).reduce((s, v) => s + v, 0) / (to - from)
+ *   globalThis.Array.from(ix.subarray(from, to), (i) => pooled[i] ?? 0).reduce((s, v) => s + v, 0) / (to - from)
  * Resample.permutationTest({
  *   groups: [4, 4],
  *   statistic: (ix) => meanOf(ix, 0, 4) - meanOf(ix, 4, 8),
@@ -380,7 +380,7 @@ export interface PermutationOptions {
  * @since 0.3.0
  */
 export const permutationTest = (options: PermutationOptions): ResamplingTest => {
-  const total = Arr.reduce(options.groups, 0, (s, g) => s + g);
+  const total = Array.reduce(options.groups, 0, (s, g) => s + g);
   const identity = Int32Array.from({ length: total }, (_, i) => i);
   const observed = options.statistic(identity);
   const permutations = options.permutations ?? 9999;
@@ -481,7 +481,7 @@ export interface MonteCarloTestOptions {
  * // Is a maximum of 0.99 out of 5 uniforms surprising?
  * Resample.monteCarloTest({
  *   observed: 0.99,
- *   simulate: (source) => Math.max(...Array.from({ length: 5 }, () => source.nextDouble())),
+ *   simulate: (source) => Math.max(...globalThis.Array.from({ length: 5 }, () => source.nextDouble())),
  *   alternative: "greater",
  *   stream: (i) => Random.philox(9, { stream: i }),
  * }).pValue // ≈ 0.049

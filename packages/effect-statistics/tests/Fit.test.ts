@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Distribution from "../src/Distribution.ts";
 import * as Fit from "../src/Fit.ts";
@@ -39,14 +39,14 @@ const assertShape = (
   tolerance: number,
   label: string,
 ) =>
-  Arr.forEach(["mean", "variance", "skewness", "kurtosis", "entropy"] as const, (key) =>
+  Array.forEach(["mean", "variance", "skewness", "kurtosis", "entropy"] as const, (key) =>
     close(d[key], expected[key], tolerance, `${label} ${key}`),
   );
 
 describe("Distribution descriptors", () => {
   it("moments, entropy and median match SciPy for every family", () =>
-    Arr.forEach(R.toEntries(fixtures.describe), ([name, expected]) => {
-      const d = Option.match(R.get(families, name), {
+    Array.forEach(Record.toEntries(fixtures.describe), ([name, expected]) => {
+      const d = Option.match(Record.get(families, name), {
         onNone: () => assert.fail(`no family ${name}`),
         onSome: (build) => build(expected.args),
       });
@@ -92,7 +92,7 @@ describe("Distribution descriptors", () => {
 
     // a + bX for a gamma, both ways round.
     const g = Distribution.gamma(3.5, 2);
-    Arr.forEach([2.5, -2.5], (b) => {
+    Array.forEach([2.5, -2.5], (b) => {
       const y = Distribution.affine(g, 1, b);
       close(y.mean, 1 + b * g.mean, 1e-14, "mean");
       close(y.variance, b * b * g.variance, 1e-14, "variance");
@@ -133,7 +133,7 @@ describe("Distribution descriptors", () => {
       1e-15,
       "log density",
     );
-    assert.deepStrictEqual(Array.from(joint.mean), [0, 1 / 1.5]);
+    assert.deepStrictEqual(globalThis.Array.from(joint.mean), [0, 1 / 1.5]);
   });
 });
 
@@ -145,7 +145,7 @@ describe("Fit", () => {
     expected: ReadonlyArray<number>,
     tolerance: number,
   ) =>
-    Arr.forEach(keys, (k, i) =>
+    Array.forEach(keys, (k, i) =>
       close(f.parameters[k] ?? Number.NaN, expected[i] ?? 0, tolerance, k),
     );
 
@@ -190,7 +190,7 @@ describe("Fit", () => {
     const [df = 1, loc = 0, scale = 1] = fits.studentT.params;
     const t = assertSuccess(Fit.studentT(fits.studentT.data));
     expectParams(t, ["df", "location", "scale"], [df, loc, scale], 1e-3);
-    const theirs = Arr.reduce(
+    const theirs = Array.reduce(
       fits.studentT.data,
       0,
       (s, x) => s + Distribution.studentT(df, loc, scale).logDensity(x),
@@ -207,12 +207,12 @@ describe("Fit", () => {
   it("the method of moments recovers the sample moments", () => {
     const data = fits.gamma.data;
     const f = assertSuccess(Fit.gammaMoments(data));
-    const m = Arr.reduce(data, 0, (s, x) => s + x) / data.length;
+    const m = Array.reduce(data, 0, (s, x) => s + x) / data.length;
     close(f.distribution.mean, m, 1e-12, "mean");
     const b = assertSuccess(Fit.betaMoments(fits.beta.data));
     close(
       b.distribution.mean,
-      Arr.reduce(fits.beta.data, 0, (s, x) => s + x) / fits.beta.data.length,
+      Array.reduce(fits.beta.data, 0, (s, x) => s + x) / fits.beta.data.length,
       1e-12,
       "beta mean",
     );

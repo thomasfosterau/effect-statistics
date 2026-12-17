@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Fft from "../src/Fft.ts";
 import * as Integrate from "../src/Integrate.ts";
@@ -17,7 +17,7 @@ const assertAll = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assertClose(actual[i] ?? Number.NaN, e, tolerance, `${label} ${i}`),
   );
 };
@@ -35,7 +35,7 @@ describe("Integrate", () => {
       ["lower", (x) => 1 / (1 + x * x), -Infinity, 0],
       ["osc", (x) => Math.cos(20 * x) * Math.exp(-x), 0, 3],
     ];
-    Arr.forEach(cases, ([key, f, a, b]) =>
+    Array.forEach(cases, ([key, f, a, b]) =>
       assertClose(assertSuccess(Integrate.quad(f, a, b, tight)).value, fx.quad[key], 1e-11, key),
     );
   });
@@ -46,15 +46,15 @@ describe("Integrate", () => {
   });
 
   it("Gauss–Legendre and Gauss–Hermite rules match NumPy", () => {
-    Arr.forEach(["1", "2", "5", "20", "64"] as const, (n) => {
+    Array.forEach(["1", "2", "5", "20", "64"] as const, (n) => {
       const rule = Integrate.gaussLegendre(Number(n));
       assertAll(rule.nodes, fx.legendre[n][0] ?? [], 1e-14, `legendre ${n} nodes`);
       assertAll(rule.weights, fx.legendre[n][1] ?? [], 1e-13, `legendre ${n} weights`);
     });
-    Arr.forEach(["1", "2", "5", "20", "60"] as const, (n) => {
+    Array.forEach(["1", "2", "5", "20", "60"] as const, (n) => {
       const rule = Integrate.gaussHermite(Number(n));
       assertAll(rule.nodes, fx.hermite[n][0] ?? [], 1e-13, `hermite ${n} nodes`);
-      Arr.forEach(fx.hermite[n][1] ?? [], (w, i) =>
+      Array.forEach(fx.hermite[n][1] ?? [], (w, i) =>
         assert.closeTo(rule.weights[i] ?? 0, w, 1e-12 * w, `hermite ${n} weight ${i}`),
       );
     });
@@ -77,7 +77,7 @@ describe("Integrate", () => {
 });
 
 describe("Interpolate", () => {
-  const evaluate = (f: Interpolate.Interpolant) => Arr.map(fx.xq, f.at);
+  const evaluate = (f: Interpolate.Interpolant) => Array.map(fx.xq, f.at);
   it("linear matches np.interp", () =>
     assertAll(evaluate(Interpolate.linear(fx.x, fx.y)), fx.linear, 1e-14, "linear"));
 
@@ -89,11 +89,11 @@ describe("Interpolate", () => {
   it("the natural cubic spline matches SciPy, with its derivative", () => {
     const spline = Interpolate.naturalCubic(fx.x, fx.y);
     assertAll(evaluate(spline), fx.natural, 1e-11, "values");
-    assertAll(Arr.map(fx.xq, spline.derivative), fx.naturalD1, 1e-10, "derivative");
+    assertAll(Array.map(fx.xq, spline.derivative), fx.naturalD1, 1e-10, "derivative");
   });
 
   it("the smoothing spline matches make_smoothing_spline", () =>
-    Arr.forEach(["0.01", "1.0", "100.0"] as const, (lambda) =>
+    Array.forEach(["0.01", "1.0", "100.0"] as const, (lambda) =>
       assertAll(
         evaluate(Interpolate.smoothingSpline(fx.x, fx.ys, { lambda: Number(lambda) })),
         fx.smooth[lambda],
@@ -108,7 +108,7 @@ describe("Interpolate", () => {
 
 describe("Fft", () => {
   it("matches NumPy for powers of two and other lengths", () =>
-    Arr.forEach(["fft1", "fft8", "fft12", "fft17", "fft64"] as const, (key) => {
+    Array.forEach(["fft1", "fft8", "fft12", "fft17", "fft64"] as const, (key) => {
       const c = fx[key];
       const f = Fft.forward(c.re, c.im);
       assertAll(f.re, c.Fre, 1e-12, `${key} re`);
@@ -119,7 +119,7 @@ describe("Fft", () => {
     }));
 
   it("real transforms match rfft and round-trip", () =>
-    Arr.forEach(["rfft10", "rfft16", "rfft7"] as const, (key) => {
+    Array.forEach(["rfft10", "rfft16", "rfft7"] as const, (key) => {
       const c = fx[key];
       const f = Fft.realForward(c.x);
       assertAll(f.re, c.re, 1e-12, `${key} re`);

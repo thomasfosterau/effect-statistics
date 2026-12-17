@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Linalg from "../src/Linalg.ts";
 import * as Survival from "../src/Survival.ts";
 import fixtures from "./fixtures/survival.json" with { type: "json" };
@@ -12,7 +12,7 @@ const { lung } = fixtures;
 
 /** R writes `NA` as a string; read it as `NaN`. */
 const numbers = (values: ReadonlyArray<number | string>): Array<number> =>
-  Arr.map(values, (v) => (P.isNumber(v) ? v : Number.NaN));
+  Array.map(values, (v) => (Predicate.isNumber(v) ? v : Number.NaN));
 
 /** Like `assertClose`, but `NaN` must meet `NaN`. */
 const assertCloseOrMissing = (
@@ -22,23 +22,23 @@ const assertCloseOrMissing = (
   label: string,
 ) => {
   const wanted = numbers(expected);
-  Arr.forEach(wanted, (e, i) =>
+  Array.forEach(wanted, (e, i) =>
     assert.strictEqual(Number.isNaN(actual[i] ?? 0), Number.isNaN(e), `${label}[${i}] missing`),
   );
-  const present = Arr.filter(
-    Arr.makeBy(wanted.length, (i) => i),
+  const present = Array.filter(
+    Array.makeBy(wanted.length, (i) => i),
     (i) => !Number.isNaN(wanted[i] ?? 0),
   );
   assertClose(
-    Arr.map(present, (i) => actual[i] ?? Number.NaN),
-    Arr.map(present, (i) => wanted[i] ?? Number.NaN),
+    Array.map(present, (i) => actual[i] ?? Number.NaN),
+    Array.map(present, (i) => wanted[i] ?? Number.NaN),
     tolerance,
     label,
   );
 };
 
 const design = Linalg.fromRows(
-  Arr.makeBy(lung.time.length, (i) => [lung.age[i] ?? 0, lung.sex[i] ?? 0, lung.ecog[i] ?? 0]),
+  Array.makeBy(lung.time.length, (i) => [lung.age[i] ?? 0, lung.sex[i] ?? 0, lung.ecog[i] ?? 0]),
 );
 
 describe("Survival.kaplanMeier", () => {
@@ -81,7 +81,7 @@ describe("Survival.logRank", () => {
       Survival.logRank(
         lung.time,
         lung.status,
-        Arr.map(lung.sex, (s) => s - 1),
+        Array.map(lung.sex, (s) => s - 1),
       ),
     );
     const expected = fixtures.logrank;
@@ -92,15 +92,15 @@ describe("Survival.logRank", () => {
   });
 
   it("matches survdiff across three groups", () => {
-    const keep = Arr.filter(
-      Arr.makeBy(lung.time.length, (i) => i),
+    const keep = Array.filter(
+      Array.makeBy(lung.time.length, (i) => i),
       (i) => (lung.ecog[i] ?? 3) < 3,
     );
     const test = assertSuccess(
       Survival.logRank(
-        Arr.map(keep, (i) => lung.time[i] ?? 0),
-        Arr.map(keep, (i) => lung.status[i] ?? 0),
-        Arr.map(keep, (i) => lung.ecog[i] ?? 0),
+        Array.map(keep, (i) => lung.time[i] ?? 0),
+        Array.map(keep, (i) => lung.status[i] ?? 0),
+        Array.map(keep, (i) => lung.ecog[i] ?? 0),
       ),
     );
     assertClose(test.expected, fixtures.logrank3.expected, 1e-12, "expected");
@@ -113,7 +113,7 @@ describe("Survival.logRank", () => {
       Survival.logRank(
         lung.time,
         lung.status,
-        Arr.map(lung.sex, (s) => s - 1),
+        Array.map(lung.sex, (s) => s - 1),
         { rho: 1 },
       ),
     );
@@ -164,10 +164,10 @@ describe("Survival.cox", () => {
 
   it("matches coxph with strata", () => {
     const x = Linalg.fromRows(
-      Arr.makeBy(lung.time.length, (i) => [lung.age[i] ?? 0, lung.ecog[i] ?? 0]),
+      Array.makeBy(lung.time.length, (i) => [lung.age[i] ?? 0, lung.ecog[i] ?? 0]),
     );
     const fit = assertSuccess(
-      Survival.cox(x, lung.time, lung.status, { strata: Arr.map(lung.sex, (s) => s - 1) }),
+      Survival.cox(x, lung.time, lung.status, { strata: Array.map(lung.sex, (s) => s - 1) }),
     );
     const expected = fixtures.coxStrata;
     assertClose(fit.coefficients, expected.coefficients, 1e-6, "coefficients");
@@ -179,9 +179,14 @@ describe("Survival.cox", () => {
 
 describe("Survival.parametric", () => {
   const withIntercept = Linalg.fromRows(
-    Arr.makeBy(lung.time.length, (i) => [1, lung.age[i] ?? 0, lung.sex[i] ?? 0, lung.ecog[i] ?? 0]),
+    Array.makeBy(lung.time.length, (i) => [
+      1,
+      lung.age[i] ?? 0,
+      lung.sex[i] ?? 0,
+      lung.ecog[i] ?? 0,
+    ]),
   );
-  Arr.forEach(["weibull", "exponential", "lognormal", "loglogistic"] as const, (distribution) =>
+  Array.forEach(["weibull", "exponential", "lognormal", "loglogistic"] as const, (distribution) =>
     it(`matches survreg's ${distribution}`, () => {
       const fit = assertSuccess(
         Survival.parametric(withIntercept, lung.time, lung.status, { distribution }),

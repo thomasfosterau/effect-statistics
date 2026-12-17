@@ -23,7 +23,7 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
@@ -90,7 +90,7 @@ export const run = (options: RunOptions): Draws.Draws => {
   const k = options.parameters.length;
   const from = options.from ?? 0;
   const out = Draws.make(1, options.draws, options.parameters);
-  Arr.forEach(Arr.range(0, options.draws - 1), (i) => {
+  Array.forEach(Array.range(0, options.draws - 1), (i) => {
     if (i >= options.draws) return;
     const draw = from + i;
     options.step(options.stream(draw), out.data.subarray(i * k, (i + 1) * k), draw);
@@ -268,13 +268,13 @@ export const controlVariate = (
   const n = values.length;
   const y = Summary.accumulate(values);
   const c = Summary.accumulate(controls);
-  const covariance = Arr.reduce(
-    Arr.range(0, n - 1),
+  const covariance = Array.reduce(
+    Array.range(0, n - 1),
     0,
     (s, i) => s + ((values[i] ?? 0) - y.mean) * ((controls[i] ?? 0) - c.mean),
   );
   const b = covariance / c.m2;
-  const adjusted = Arr.reduce(Arr.range(0, n - 1), 0, (s, i) => {
+  const adjusted = Array.reduce(Array.range(0, n - 1), 0, (s, i) => {
     const r = (values[i] ?? 0) - y.mean - b * ((controls[i] ?? 0) - c.mean);
     return s + r * r;
   });
@@ -318,22 +318,22 @@ export const importance = (
   options: { readonly selfNormalised?: boolean } = {},
 ): ImportanceEstimate => {
   const n = values.length;
-  const indices = Arr.range(0, n - 1);
+  const indices = Array.range(0, n - 1);
   const shift =
     options.selfNormalised === false
       ? 0
-      : Arr.reduce(indices, Number.NEGATIVE_INFINITY, (m, i) => Math.max(m, logWeights[i] ?? 0));
+      : Array.reduce(indices, Number.NEGATIVE_INFINITY, (m, i) => Math.max(m, logWeights[i] ?? 0));
   const w = Float64Array.from(logWeights, (l) => Math.exp(l - shift));
-  const total = Arr.reduce(Array.from(w), 0, (s, v) => s + v);
-  const squares = Arr.reduce(Array.from(w), 0, (s, v) => s + v * v);
+  const total = Array.reduce(globalThis.Array.from(w), 0, (s, v) => s + v);
+  const squares = Array.reduce(globalThis.Array.from(w), 0, (s, v) => s + v * v);
   const effectiveSampleSize = (total * total) / squares;
   if (options.selfNormalised === false) {
     const terms = Float64Array.from(w, (wi, i) => wi * (values[i] ?? 0));
     const m = Summary.accumulate(terms);
     return { estimate: m.mean, standardError: Math.sqrt(m.m2 / (n - 1) / n), effectiveSampleSize };
   }
-  const estimate = Arr.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * (values[i] ?? 0)) / total;
-  const variance = Arr.reduce(
+  const estimate = Array.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * (values[i] ?? 0)) / total;
+  const variance = Array.reduce(
     indices,
     0,
     (s, i) => s + ((w[i] ?? 0) / total) ** 2 * ((values[i] ?? 0) - estimate) ** 2,

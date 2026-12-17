@@ -27,7 +27,7 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Kernel from "./internal/stateSpace.ts";
@@ -139,15 +139,15 @@ const compileObservations = (
   steps: number,
   observations: ReadonlyArray<Observation>,
 ): Kernel.Observations => {
-  const sorted = Arr.sort(observations, byStep);
+  const sorted = Array.sort(observations, byStep);
   const count = sorted.length;
   const loading = new Float64Array(count * m);
-  Arr.forEach(sorted, (o, k) => {
+  Array.forEach(sorted, (o, k) => {
     if (!Number.isInteger(o.step) || o.step < 0 || o.step >= steps) {
       fail(`observation step ${o.step} outside [0, ${steps})`);
     }
     if (o.loading.length !== m) fail(`an observation's loading must have ${m} entries`);
-    loading.set(Array.from(o.loading), k * m);
+    loading.set(globalThis.Array.from(o.loading), k * m);
   });
   return {
     count,
@@ -440,7 +440,7 @@ export interface Fit extends Filtered {
  *   values.length,
  *   [0, 0],
  * )
- * Result.map(fitted, (f) => Array.from(f.parameters, Math.exp)) // the two variances
+ * Result.map(fitted, (f) => globalThis.Array.from(f.parameters, Math.exp)) // the two variances
  * ```
  *
  * @category fitting

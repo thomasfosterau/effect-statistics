@@ -18,7 +18,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Optimise from "./internal/optimise.ts";
@@ -98,11 +98,11 @@ export const fit = (
 ): Result.Result<Fit, NotConvergedError | Linalg.SingularMatrixError> => {
   const { rows: n, cols: p } = design;
   require(y.length === n, `y needs ${n} entries, got ${y.length}`);
-  require(Arr.every(
-    Array.from(y),
+  require(Array.every(
+    globalThis.Array.from(y),
     (v) => Number.isInteger(v) && v >= 0,
   ), "categories must be integers from 0");
-  const k = options.categories ?? Math.max(...Array.from(y)) + 1;
+  const k = options.categories ?? Math.max(...globalThis.Array.from(y)) + 1;
   require(k >= 2, "needs at least two categories");
   const weights = Float64Array.from({ length: n }, (_, i) => options.weights?.[i] ?? 1);
   require(options.weights === undefined ||
@@ -120,7 +120,7 @@ export const fit = (
   // Optimise over ζ₁ and the logs of the gaps, so the thresholds stay ordered.
   const toTheta = (t: Float64Array) => {
     const theta = Float64Array.from(t);
-    Arr.forEach(Arr.range(p + 1, m - 1), (j) => {
+    Array.forEach(Array.range(p + 1, m - 1), (j) => {
       if (j < m) theta[j] = (theta[j - 1] ?? 0) + Math.exp(t[j] ?? 0);
     });
     return theta;
@@ -129,26 +129,27 @@ export const fit = (
   const objective = (t: Float64Array, g: Float64Array): number => {
     const theta = toTheta(t);
     const value = -Kernel.logLikelihood(data, theta, gradient);
-    Arr.forEach(Arr.range(0, m - 1), (j) => {
-      const tail = Arr.reduce(Arr.range(Math.max(j, p), m - 1), 0, (s, a) =>
+    Array.forEach(Array.range(0, m - 1), (j) => {
+      const tail = Array.reduce(Array.range(Math.max(j, p), m - 1), 0, (s, a) =>
         a >= j ? s + (gradient[a] ?? 0) : s,
       );
       g[j] = j < p ? -(gradient[j] ?? 0) : j === p ? -tail : -tail * Math.exp(t[j] ?? 0);
     });
     return value;
   };
-  const total = Arr.reduce(Array.from(weights), 0, (s, w) => s + w);
-  const cumulative = Arr.makeBy(
+  const total = Array.reduce(globalThis.Array.from(weights), 0, (s, w) => s + w);
+  const cumulative = Array.makeBy(
     k - 1,
     (c) =>
-      Arr.reduce(Arr.range(0, n - 1), 0, (s, i) => ((y[i] ?? 0) <= c ? s + (weights[i] ?? 0) : s)) /
-      total,
+      Array.reduce(Array.range(0, n - 1), 0, (s, i) =>
+        (y[i] ?? 0) <= c ? s + (weights[i] ?? 0) : s,
+      ) / total,
   );
   const inverse = (q: number) =>
     Special.normalQuantile(Math.min(Math.max(q, 1e-6), 1 - 1e-6)) *
     (options.link === "probit" ? 1 : 1.7);
   const start = new Float64Array(m);
-  Arr.forEach(cumulative, (q, c) => {
+  Array.forEach(cumulative, (q, c) => {
     const z = inverse(q);
     start[p + c] = c === 0 ? z : Math.log(Math.max(z - inverse(cumulative[c - 1] ?? 0), 1e-3));
   });
@@ -180,7 +181,7 @@ export const fit = (
   const plus = new Float64Array(m);
   const minus = new Float64Array(m);
   const hessian = new Float64Array(m * m);
-  Arr.forEach(Arr.range(0, m - 1), (a) => {
+  Array.forEach(Array.range(0, m - 1), (a) => {
     const h = 1e-5 * Math.max(1, Math.abs(theta[a] ?? 0));
     const up = Float64Array.from(theta);
     const down = Float64Array.from(theta);
@@ -188,7 +189,7 @@ export const fit = (
     down[a] = (down[a] ?? 0) - h;
     Kernel.logLikelihood(data, up, plus);
     Kernel.logLikelihood(data, down, minus);
-    Arr.forEach(Arr.range(0, m - 1), (b) => {
+    Array.forEach(Array.range(0, m - 1), (b) => {
       hessian[a * m + b] = -((plus[b] ?? 0) - (minus[b] ?? 0)) / (2 * h);
     });
   });

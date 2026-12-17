@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
 import * as Multivariate from "../src/Multivariate.ts";
 import fixtures from "./fixtures/multivariate.json" with { type: "json" };
@@ -14,10 +14,10 @@ const aligned = (
   reference: ReadonlyArray<ReadonlyArray<number>>,
 ): Array<number> => {
   const cols = reference[0]?.length ?? 0;
-  const signs = Arr.makeBy(cols, (j) =>
-    Arr.reduce(rows, 0, (s, row, i) => s + (row[j] ?? 0) * (reference[i]?.[j] ?? 0)) < 0 ? -1 : 1,
+  const signs = Array.makeBy(cols, (j) =>
+    Array.reduce(rows, 0, (s, row, i) => s + (row[j] ?? 0) * (reference[i]?.[j] ?? 0)) < 0 ? -1 : 1,
   );
-  return rows.flatMap((row) => Arr.map(row, (v, j) => v * (signs[j] ?? 1)));
+  return rows.flatMap((row) => Array.map(row, (v, j) => v * (signs[j] ?? 1)));
 };
 
 describe("Multivariate.pca", () => {
@@ -39,7 +39,12 @@ describe("Multivariate.pca", () => {
 
   it("matches R's prcomp(scale. = TRUE) on USArrests up to sign", () => {
     const pca = Multivariate.pca(Linalg.fromRows(r.prcomp.x), { scale: true });
-    assertClose(Arr.map(Array.from(pca.variances), Math.sqrt), r.prcomp.sdev, 1e-10, "sdev");
+    assertClose(
+      Array.map(globalThis.Array.from(pca.variances), Math.sqrt),
+      r.prcomp.sdev,
+      1e-10,
+      "sdev",
+    );
     const rotation = Linalg.toRows(Linalg.transpose(pca.components));
     assertClose(aligned(rotation, r.prcomp.rotation), r.prcomp.rotation.flat(), 1e-10, "rotation");
   });

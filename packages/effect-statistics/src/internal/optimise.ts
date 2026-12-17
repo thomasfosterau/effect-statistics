@@ -6,7 +6,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Linalg from "./linalg.ts";
 
@@ -175,7 +175,7 @@ export const nelderMead = (
   maxIterations: number,
 ): Outcome => {
   const n = x0.length;
-  const simplex = Array.from({ length: n + 1 }, (_, k) => {
+  const simplex = globalThis.Array.from({ length: n + 1 }, (_, k) => {
     const s = Float64Array.from(x0);
     if (k > 0) s[k - 1] = s[k - 1]! === 0 ? 0.00025 : 1.05 * s[k - 1]!;
     return s;
@@ -442,7 +442,7 @@ export const lbfgs = (
       lastAlpha = alpha;
       return { alpha, value: v, slope: dot(trialGradient, direction) };
     };
-    const alpha0 = Arr.isReadonlyArrayEmpty(s) ? Math.min(1, 1 / Math.max(maxAbs(g), EPS)) : 1;
+    const alpha0 = Array.isReadonlyArrayEmpty(s) ? Math.min(1, 1 / Math.max(maxAbs(g), EPS)) : 1;
     const step = wolfe(phi, { alpha: 0, value, slope }, alpha0);
     if (Option.isNone(step)) return finish(it, "lineSearch");
     if (lastAlpha !== step.value.alpha) phi(step.value.alpha);
