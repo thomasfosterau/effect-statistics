@@ -152,9 +152,21 @@ export default defineConfig({
         dependsOn: ["build"],
         cache: false,
       },
-      // The single CI command.
+      // The single CI command, in order, stopping at the first failure.
       ci: {
-        command: ["vp check", "vp run check", "vp run test:unit", "vp run build"],
+        command: [
+          "vp check",
+          "vp run check",
+          "vp run test:unit",
+          "vp run build",
+          "pnpm audit --audit-level high",
+        ],
+        cache: false,
+      },
+      // The `latest` CI leg: only what depends on Node, so the Node-independent
+      // gates run once.
+      "ci:node": {
+        command: ["vp run test:unit", "vp run build"],
         cache: false,
       },
     },

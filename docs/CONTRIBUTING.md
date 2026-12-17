@@ -36,7 +36,7 @@ Dependabot ([dependabot.yml](../.github/dependabot.yml)) opens every update week
 
 Every external version lives in the catalog in [pnpm-workspace.yaml](../pnpm-workspace.yaml) (`catalogMode: strict`); `package.json` files reference only `catalog:` (or `catalog:peers` for peer ranges). `effect-tsgo patch` supports only specific TypeScript, Oxlint and tsrs versions, so move `vite-plus`, `typescript` and `@effect/tsgo` together.
 
-Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both.
+CI ([ci.yml](../.github/workflows/ci.yml)) runs `vp run ci`, which ends with `pnpm audit --audit-level high`, on Node `lts`, and `vp run ci:node` (the suites and builds) on `latest`. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 
 Every package must run on every runtime (Node, Bun, Deno, browsers, Cloudflare Workers): no Node built-ins and no DOM types in `src`.
 
