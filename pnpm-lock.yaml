@@ -19,8 +19,8 @@ catalogs:
       specifier: 4.2.1
       version: 4.2.1
     '@enfect/oxlint':
-      specifier: ^0.10.1
-      version: 0.10.1
+      specifier: ^0.11.0
+      version: 0.11.0
     '@types/node':
       specifier: ^26.6.12
       version: 26.6.12
@@ -59,7 +59,7 @@ importers:
         version: 0.78.0
       '@enfect/oxlint':
         specifier: 'catalog:'
-        version: 0.10.1
+        version: 0.11.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -236,8 +236,8 @@ packages:
       effect: ^4.2.1
       vitest: 5.1.2
 
-  '@enfect/oxlint@0.10.1':
-    resolution: {integrity: sha512-UuhRFRoPQ/LRp4JxqAG85qN0H+DKMiA7ThS2nbE3mCkMPyUCznqhgDn8y8WvfKy5Kbst96tjfAVMZk63pqM1zg==}
+  '@enfect/oxlint@0.11.0':
+    resolution: {integrity: sha512-mOtoF9Op3isRQTGGu/Sw5KpBoZX2jNqb2qRRwLt8fRT8rh2Uxoh/5zSxcteucwkO44K7+JPUX8clZcPoBdhXJw==}
 
   '@fallow-cli/darwin-arm64@3.58.0':
     resolution: {integrity: sha512-a4HKoPGBUKqrLRLeUUR7SErPDVk01V7FMobn/q4MMEZ262p2t3PBkXKHb2gFWxBs0T5Y0emUvLBhep3rR0xXEA==}
@@ -555,10 +555,6 @@ packages:
     engines: {node: ^20.19.0 || >=22.12.0}
     cpu: [x64]
     os: [win32]
-
-  '@oxlint/plugins@1.96.0':
-    resolution: {integrity: sha512-BeFxs0TMVwJgHRbGGRsnTqgCgs3nst0VcCirPJAlxxezvJekrL321ZIpyQ5TwP3QomZtYzeL494gys/kmeM1ZQ==}
-    engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
 
   '@oxlint/plugins@1.97.0':
     resolution: {integrity: sha512-8gNwgIg89/v9asupdwKOOapwDbDBDsLO9h9YYGCbg7oUe6UECENHST/4r92L5kwOOR+y853P2SI190gWru4K4g==}
@@ -1555,9 +1551,9 @@ snapshots:
       effect: 4.2.1
       vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(typescript@7.0.2)(yaml@2.9.1))
 
-  '@enfect/oxlint@0.10.1':
+  '@enfect/oxlint@0.11.0':
     dependencies:
-      '@oxlint/plugins': 1.96.0
+      '@oxlint/plugins': 1.97.0
       effect: 4.1.7
       effect-oxlint: 0.4.0(effect@4.1.7)
 
@@ -1726,8 +1722,6 @@ snapshots:
 
   '@oxlint/binding-win32-x64-msvc@1.97.0':
     optional: true
-
-  '@oxlint/plugins@1.96.0': {}
 
   '@oxlint/plugins@1.97.0': {}
 
@@ -2010,7 +2004,7 @@ snapshots:
 
   effect-oxlint@0.4.0(effect@4.1.7):
     dependencies:
-      '@oxlint/plugins': 1.96.0
+      '@oxlint/plugins': 1.97.0
       effect: 4.1.7
 
   effect@4.1.7: {}
