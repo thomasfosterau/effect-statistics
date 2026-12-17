@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
 import * as StateSpace from "../src/StateSpace.ts";
 import fixtures from "./fixtures/statespace.json" with { type: "json" };
@@ -13,7 +13,7 @@ const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.closeTo(
       actual[i] ?? Number.NaN,
       e,
@@ -40,8 +40,8 @@ const seriesOf = [
   { loading: [1, 0, 1], offset: 0.5, variance: 2 },
 ];
 // Missing values are left out, except at step 3, which is given as NaN.
-const observations = Arr.flatMap(fixtures.y, (row, step) =>
-  Arr.flatMap(row, (value, k): Array<StateSpace.Observation> => {
+const observations = Array.flatMap(fixtures.y, (row, step) =>
+  Array.flatMap(row, (value, k): Array<StateSpace.Observation> => {
     const s = seriesOf[k] ?? { loading: [], offset: 0, variance: 0 };
     if (value === null && step !== 3) return [];
     return [{ step, value: value ?? Number.NaN, ...s }];
@@ -53,18 +53,18 @@ describe("StateSpace", () => {
   it("the filter and smoother match statsmodels, with missing observations", () => {
     const result = StateSpace.smooth(trend, steps, observations);
     assert.closeTo(result.logLikelihood, fixtures.logLikelihood, 1e-10 * steps);
-    assertClose(result.predicted.mean, Arr.flatten(fixtures.predictedMean), 1e-10, "predicted");
-    assertClose(result.filtered.mean, Arr.flatten(fixtures.filteredMean), 1e-10, "filtered");
+    assertClose(result.predicted.mean, Array.flatten(fixtures.predictedMean), 1e-10, "predicted");
+    assertClose(result.filtered.mean, Array.flatten(fixtures.filteredMean), 1e-10, "filtered");
     assertClose(
       result.filtered.covariance,
-      Arr.flatten(fixtures.filteredCovariance),
+      Array.flatten(fixtures.filteredCovariance),
       1e-10,
       "filtered covariance",
     );
-    assertClose(result.smoothed.mean, Arr.flatten(fixtures.smoothedMean), 1e-9, "smoothed");
+    assertClose(result.smoothed.mean, Array.flatten(fixtures.smoothedMean), 1e-9, "smoothed");
     assertClose(
       result.smoothed.covariance,
-      Arr.flatten(fixtures.smoothedCovariance),
+      Array.flatten(fixtures.smoothedCovariance),
       1e-9,
       "smoothed covariance",
     );
@@ -72,15 +72,15 @@ describe("StateSpace", () => {
 
   it("observation order within a step doesn't matter", () => {
     const a = StateSpace.smooth(trend, steps, observations);
-    const b = StateSpace.smooth(trend, steps, Arr.reverse(observations));
+    const b = StateSpace.smooth(trend, steps, Array.reverse(observations));
     assert.closeTo(a.logLikelihood, b.logLikelihood, 1e-9);
-    assertClose(b.smoothed.mean, Array.from(a.smoothed.mean), 1e-9, "smoothed");
+    assertClose(b.smoothed.mean, globalThis.Array.from(a.smoothed.mean), 1e-9, "smoothed");
   });
 
   it("forecasts continue the last prediction", () => {
     const filtered = StateSpace.filter(trend, steps, observations);
     const ahead = StateSpace.forecast(trend, filtered, 3);
-    const last = Array.from(filtered.predicted.mean.subarray(steps * 3, steps * 3 + 3));
+    const last = globalThis.Array.from(filtered.predicted.mean.subarray(steps * 3, steps * 3 + 3));
     assertClose(ahead.mean.subarray(0, 3), last, 1e-12, "first");
     // Level and slope move on by T; the slope and house effect stay.
     const [level = 0, slope = 0, house = 0] = last;
@@ -101,7 +101,7 @@ describe("StateSpace", () => {
           });
           return {
             model,
-            observations: Arr.map(local.y, (value, step) =>
+            observations: Array.map(local.y, (value, step) =>
               StateSpace.poll(model, {
                 step,
                 value: value ?? Number.NaN,
@@ -127,7 +127,7 @@ describe("StateSpace", () => {
       houseVariance: 9,
     });
     // House 1 reads 3 points high; the level is flat at 40.
-    const polls = Arr.flatMap(Arr.range(0, 59), (step) => [
+    const polls = Array.flatMap(Array.range(0, 59), (step) => [
       StateSpace.poll(model, { step, value: 40 + Math.sin(step) * 0.5, variance: 1, house: 0 }),
       StateSpace.poll(model, { step, value: 43 + Math.cos(step) * 0.5, variance: 1, house: 1 }),
     ]);

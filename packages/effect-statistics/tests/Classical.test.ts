@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Test from "../src/Test.ts";
@@ -49,7 +49,7 @@ describe("rank tests", () => {
     assertOutcome(kw, fx.kw, "kw");
     assert.strictEqual(kw.df, 2);
     assertOutcome(
-      Test.kruskalWallis(Arr.map(fx.groups, (g) => Arr.map(g, Math.round))),
+      Test.kruskalWallis(Array.map(fx.groups, (g) => Array.map(g, Math.round))),
       fx.kwTies,
       "ties",
     );
@@ -68,7 +68,7 @@ const assertAnova = (
   },
   label: string,
 ) => {
-  Arr.forEach(actual.terms, (term, i) => {
+  Array.forEach(actual.terms, (term, i) => {
     assert.strictEqual(term.df, expected.df[i], `${label} ${term.term} df`);
     assertClose(term.sumSq, expected.sumSq[i] ?? 0, 1e-9, `${label} ${term.term} SS`);
     assertClose(term.statistic, num(expected.F[i] ?? 0), 1e-9, `${label} ${term.term} F`);
@@ -146,10 +146,12 @@ describe("proportions and exact tests", () => {
 
 describe("normality", () => {
   it("Anderson–Darling matches nortest", () =>
-    Arr.forEach(fx.ad, (c) => assertOutcome(Test.andersonDarling(c.x), c, `n = ${c.x.length}`)));
+    Array.forEach(fx.ad, (c) => assertOutcome(Test.andersonDarling(c.x), c, `n = ${c.x.length}`)));
 
   it("Shapiro–Wilk matches R across its p-value regimes", () =>
-    Arr.forEach(fx.sw, (c) => assertOutcome(Test.shapiroWilk(c.x), c, `n = ${c.x.length}`, 1e-6)));
+    Array.forEach(fx.sw, (c) =>
+      assertOutcome(Test.shapiroWilk(c.x), c, `n = ${c.x.length}`, 1e-6),
+    ));
 });
 
 describe("correlation", () => {
@@ -187,8 +189,8 @@ describe("corrections", () => {
       BH: "benjaminiHochberg",
       BY: "benjaminiYekutieli",
     } as const;
-    Arr.forEach(R.keys(methods), (key) =>
-      Arr.forEach(Array.from(Test.adjust(fx.p, methods[key])), (v, i) =>
+    Array.forEach(Record.keys(methods), (key) =>
+      Array.forEach(globalThis.Array.from(Test.adjust(fx.p, methods[key])), (v, i) =>
         assertClose(v, fx.adjust[key][i] ?? 0, 1e-12, `${key} ${i}`),
       ),
     );

@@ -1,5 +1,5 @@
 import { assert, describe, it, vi } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
 import {
   assertExactCholesky,
@@ -14,7 +14,7 @@ describe("Linalg without WebAssembly", () => {
   vi.stubGlobal("WebAssembly", undefined);
 
   it("multiplies with the JS kernels, summing in order as the SIMD ones do", () =>
-    Arr.forEach(
+    Array.forEach(
       [
         [4, 4, 4],
         [5, 3, 7],
@@ -31,8 +31,8 @@ describe("Linalg without WebAssembly", () => {
         const a = entries(m, k, m);
         const b = entries(k, n, n);
         const expected = Float64Array.from({ length: m * n }, (_, ij) =>
-          Arr.reduce(
-            Arr.range(0, k - 1),
+          Array.reduce(
+            Array.range(0, k - 1),
             0,
             (s, p) =>
               s + (a.data[Math.floor(ij / n) * k + p] ?? 0) * (b.data[p * n + (ij % n)] ?? 0),

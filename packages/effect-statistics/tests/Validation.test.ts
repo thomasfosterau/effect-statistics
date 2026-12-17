@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Draws from "../src/Draws.ts";
 import * as Special from "../src/Special.ts";
 import * as Validation from "../src/Validation.ts";
@@ -14,23 +14,23 @@ const assertAll = (
   tolerance: number,
   label: string,
 ) =>
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assertClose(actual[i] ?? Number.NaN, e, tolerance, `${label} ${i}`),
   );
 
 // The fixture's deterministic posterior: the same draws R used.
 const logLik = (() => {
-  const rows = Arr.makeBy(fx.S, (index) => {
+  const rows = Array.makeBy(fx.S, (index) => {
     const s = index + 1;
     const mu = 1 + 0.25 * Special.normalQuantile((s * 0.6180339887498949) % 1);
     const sigma = Math.exp(0.15 * Special.normalQuantile((s * 0.41421356237309515) % 1));
-    return Arr.map(
+    return Array.map(
       fx.y,
       (y) => -0.5 * ((y - mu) / sigma) ** 2 - Math.log(sigma) - 0.9189385332046728,
     );
   });
   return Draws.fromRows(
-    Arr.map(fx.y, (_, i) => `y${i}`),
+    Array.map(fx.y, (_, i) => `y${i}`),
     rows,
   );
 })();
@@ -89,20 +89,24 @@ it("a model compared with itself differs by nothing", () => {
 describe("cross-validation", () => {
   const y = fx.y;
   const normalFit = (train: Int32Array, test: Int32Array) => {
-    const mean = Arr.reduce(Array.from(train), 0, (s, i) => s + (y[i] ?? 0)) / train.length;
-    return Array.from(test, (i) => -0.5 * ((y[i] ?? 0) - mean) ** 2 - 0.9189385332046728);
+    const mean =
+      Array.reduce(globalThis.Array.from(train), 0, (s, i) => s + (y[i] ?? 0)) / train.length;
+    return globalThis.Array.from(
+      test,
+      (i) => -0.5 * ((y[i] ?? 0) - mean) ** 2 - 0.9189385332046728,
+    );
   };
 
   it("leave-one-out by labels equals the closed form", () => {
     const n = y.length;
-    const total = Arr.reduce(y, 0, (s, v) => s + v);
-    const expected = Arr.reduce(
+    const total = Array.reduce(y, 0, (s, v) => s + v);
+    const expected = Array.reduce(
       y,
       0,
       (s, v) => s - 0.5 * (v - (total - v) / (n - 1)) ** 2 - 0.9189385332046728,
     );
     const result = Validation.crossValidate(
-      Arr.makeBy(n, (i) => i),
+      Array.makeBy(n, (i) => i),
       normalFit,
     );
     assertClose(result.elpd, expected, 1e-12, "elpd");
@@ -118,8 +122,8 @@ describe("cross-validation", () => {
       return normalFit(train, test);
     });
     assert.deepStrictEqual(
-      Array.from(seen),
-      Arr.makeBy(y.length, () => 1),
+      globalThis.Array.from(seen),
+      Array.makeBy(y.length, () => 1),
     );
   });
 });

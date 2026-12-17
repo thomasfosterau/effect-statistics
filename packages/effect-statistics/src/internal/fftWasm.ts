@@ -9,7 +9,7 @@
  */
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { hex } from "./wasm/fft.ts";
 import * as Load from "./wasm/load.ts";
 
@@ -78,14 +78,15 @@ interface Halves {
   readonly im: Float64Array;
 }
 
-const isModule = (u: unknown): u is Module => P.isObject(u) && P.hasProperty(u, "memory");
+const isModule = (u: unknown): u is Module =>
+  Predicate.isObject(u) && Predicate.hasProperty(u, "memory");
 
 /** A WebAssembly export that is a function; its signature is what `fft.wat` declares. */
-const isFunction = <F>(u: unknown): u is F => P.isFunction(u);
+const isFunction = <F>(u: unknown): u is F => Predicate.isFunction(u);
 
 /** The export `name`, if it is a function. */
 const exported = <F>(module: Module, name: string): Option.Option<F> =>
-  P.hasProperty(module, name) && isFunction<F>(module[name])
+  Predicate.hasProperty(module, name) && isFunction<F>(module[name])
     ? Option.some(module[name])
     : Option.none();
 

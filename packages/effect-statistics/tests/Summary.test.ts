@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Linalg from "../src/Linalg.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary.json" with { type: "json" };
@@ -23,10 +23,10 @@ const assertRelativeClose = (actual: number, expected: number, tolerance: number
 
 describe("Summary", () => {
   it("quantiles of all nine Hyndman–Fan types match NumPy's methods", () =>
-    Arr.forEach(fixtures.quantiles, ({ sample, type, values }) => {
+    Array.forEach(fixtures.quantiles, ({ sample, type, values }) => {
       if (!isQuantileType(type)) return assert.fail(`bad type ${type}`);
       const xs = samples[sample] ?? [];
-      Arr.forEach(fixtures.ps, (p, k) => {
+      Array.forEach(fixtures.ps, (p, k) => {
         const expected = values[k] ?? Number.NaN;
         assertRelativeClose(
           Summary.quantile(xs, p, type),
@@ -36,7 +36,7 @@ describe("Summary", () => {
         );
       });
       const all = Summary.quantiles(xs, fixtures.ps, type);
-      Arr.forEach(fixtures.ps, (p, k) =>
+      Array.forEach(fixtures.ps, (p, k) =>
         assertRelativeClose(
           all[k] ?? Number.NaN,
           values[k] ?? Number.NaN,
@@ -50,22 +50,22 @@ describe("Summary", () => {
     const source = seeded(1);
     const xs = Float64Array.from({ length: 10_001 }, () => source.nextDouble());
     const copy = xs.slice();
-    const sorted = Arr.sort(Array.from(xs), Order.Number);
+    const sorted = Array.sort(globalThis.Array.from(xs), Order.Number);
     assert.strictEqual(Summary.median(xs), sorted[5000]);
-    assert.deepStrictEqual(Array.from(xs), Array.from(copy));
+    assert.deepStrictEqual(globalThis.Array.from(xs), globalThis.Array.from(copy));
     assert.strictEqual(Summary.quantile([2, 2, 2, 2], 0.3), 2);
   });
 
   it("several quantiles by selection equal those of the sorted sample", () => {
     const source = seeded(3);
     // Large enough for Floyd–Rivest's sampling step, with ties and odd lengths.
-    Arr.forEach([100_003, 50_000], (n) => {
+    Array.forEach([100_003, 50_000], (n) => {
       const xs = Float64Array.from({ length: n }, () => Math.floor(source.nextDouble() * 5000));
-      const sorted = Float64Array.from(Arr.sort(Array.from(xs), Order.Number));
+      const sorted = Float64Array.from(Array.sort(globalThis.Array.from(xs), Order.Number));
       const ps = [0.9, 0, 0.1, 0.5, 0.50001, 1, 0.1];
-      Arr.forEach([1, 3, 6, 7, 9] as const, (type) => {
-        const expected = Arr.map(ps, (p) => Summary.quantiles(sorted, [p], type)[0]);
-        assert.deepStrictEqual(Array.from(Summary.quantiles(xs, ps, type)), expected);
+      Array.forEach([1, 3, 6, 7, 9] as const, (type) => {
+        const expected = Array.map(ps, (p) => Summary.quantiles(sorted, [p], type)[0]);
+        assert.deepStrictEqual(globalThis.Array.from(Summary.quantiles(xs, ps, type)), expected);
         assert.strictEqual(
           Summary.quantile(xs, 0.37, type),
           Summary.quantiles(sorted, [0.37], type)[0],
@@ -82,7 +82,12 @@ describe("Summary", () => {
     const reference = Summary.moments(xs.map((x) => x - 1e9));
     const plain = Summary.moments(xs);
     assertRelativeClose(plain.mean - 1e9, reference.mean, 1e-6, "mean");
-    assertRelativeClose(Summary.mean(Array.from(xs)), plain.mean, 1e-15, "mean of a plain array");
+    assertRelativeClose(
+      Summary.mean(globalThis.Array.from(xs)),
+      plain.mean,
+      1e-15,
+      "mean of a plain array",
+    );
     assertRelativeClose(plain.m2, reference.m2, 1e-12, "m2");
     assertRelativeClose(Summary.skewness(plain), Summary.skewness(reference), 1e-9, "skewness");
     assertRelativeClose(Summary.kurtosis(plain), Summary.kurtosis(reference), 1e-9, "kurtosis");
@@ -90,8 +95,8 @@ describe("Summary", () => {
   });
 
   it("weighted quantiles match NumPy's inverted CDF, and the ECDF", () => {
-    Arr.forEach(fixtures.weighted, ({ quantiles, values, weights }) =>
-      Arr.forEach(fixtures.ps.slice(1), (p, k) =>
+    Array.forEach(fixtures.weighted, ({ quantiles, values, weights }) =>
+      Array.forEach(fixtures.ps.slice(1), (p, k) =>
         assert.strictEqual(
           Summary.weightedQuantile(values, weights, p),
           quantiles[k + 1],
@@ -100,7 +105,7 @@ describe("Summary", () => {
       ),
     );
     const F = Summary.ecdf([3, 1, 2, 2]);
-    assert.deepStrictEqual(Arr.map([0, 1, 1.5, 2, 3, 9], F), [0, 0.25, 0.25, 0.75, 1, 1]);
+    assert.deepStrictEqual(Array.map([0, 1, 1.5, 2, 3, 9], F), [0, 0.25, 0.25, 0.75, 1, 1]);
     assert.strictEqual(Summary.ecdf([1, 2], [3, 1])(1), 0.75);
   });
 
@@ -137,13 +142,16 @@ describe("Summary", () => {
 
   it("merging summaries equals summarising the concatenation, at a large offset too", () => {
     const source = seeded(2);
-    Arr.forEach([0, 1e9], (offset) => {
+    Array.forEach([0, 1e9], (offset) => {
       const xs = Float64Array.from({ length: 3000 }, () => offset + source.nextDouble() * 10);
       const ws = Float64Array.from({ length: 3000 }, () => source.nextDouble() * 2);
       const whole = Summary.moments(xs, ws);
       const chunks = [0, 17, 1000, 1001, 2500, 3000];
-      const merged = Arr.reduce(Arr.zip(chunks, chunks.slice(1)), Summary.empty, (acc, [a, b]) =>
-        Summary.combine(acc, Summary.moments(xs.subarray(a, b), ws.subarray(a, b))),
+      const merged = Array.reduce(
+        Array.zip(chunks, chunks.slice(1)),
+        Summary.empty,
+        (acc, [a, b]) =>
+          Summary.combine(acc, Summary.moments(xs.subarray(a, b), ws.subarray(a, b))),
       );
       assertRelativeClose(merged.mean, whole.mean, 1e-15, `mean at ${offset}`);
       assertRelativeClose(merged.m2, whole.m2, 1e-9, `m2 at ${offset}`);
@@ -167,7 +175,7 @@ describe("Summary", () => {
         `variance at ${offset}`,
       );
     });
-    const one = Arr.reduce([4, 8, 15, 16, 23, 42], Summary.empty, (m, x) => Summary.add(m, x));
+    const one = Array.reduce([4, 8, 15, 16, 23, 42], Summary.empty, (m, x) => Summary.add(m, x));
     assertRelativeClose(one.mean, 18, 1e-15, "streamed mean");
     assertRelativeClose(
       Summary.variance(one),
@@ -178,18 +186,18 @@ describe("Summary", () => {
   });
 
   it("histograms match NumPy's bin rules", () => {
-    Arr.forEach(fixtures.histograms, ({ bins, counts, edges }) => {
+    Array.forEach(fixtures.histograms, ({ bins, counts, edges }) => {
       const h = Summary.histogram(fixtures.moments.values, {
-        bins: P.isNumber(bins) ? bins : (rules.find((rule) => rule === bins) ?? "auto"),
+        bins: Predicate.isNumber(bins) ? bins : (rules.find((rule) => rule === bins) ?? "auto"),
       });
       assert.strictEqual(h.counts.length, counts.length, `${bins} bin count`);
-      Arr.forEach(edges, (e, i) =>
+      Array.forEach(edges, (e, i) =>
         assertRelativeClose(h.edges[i] ?? Number.NaN, e, 1e-12, `${bins} edge ${i}`),
       );
-      assert.deepStrictEqual(Array.from(h.counts), counts, `${bins} counts`);
+      assert.deepStrictEqual(globalThis.Array.from(h.counts), counts, `${bins} counts`);
     });
     const weighted = Summary.histogram([0, 0.5, 1], { bins: [0, 0.5, 1], weights: [2, 3, 4] });
-    assert.deepStrictEqual(Array.from(weighted.counts), [2, 7]);
+    assert.deepStrictEqual(globalThis.Array.from(weighted.counts), [2, 7]);
     assert.throws(() => Summary.histogram([1], { bins: [1, 0] }), Summary.SummaryError);
   });
 
@@ -216,19 +224,25 @@ describe("Summary", () => {
       1e-15,
     );
     const curve = Summary.lorenz([1, 1, 2]);
-    assert.deepStrictEqual(Array.from(curve.share), [0, 0.25, 0.5, 1]);
+    assert.deepStrictEqual(globalThis.Array.from(curve.share), [0, 0.25, 0.5, 1]);
   });
 
   it("grouped reductions over an integer key column", () => {
     const keys = new Int32Array([2, 0, 1, 1, 0, 2, 2, 5]);
     const values = [9, 1, 4, 6, 3, 7, 8, 100];
-    assert.deepStrictEqual(Array.from(Summary.groupCount(keys, 3)), [2, 2, 3]);
-    assert.deepStrictEqual(Array.from(Summary.groupSum(keys, values, 3)), [4, 10, 24]);
-    assert.deepStrictEqual(Array.from(Summary.groupMean(keys, values, 4)).slice(0, 3), [2, 5, 8]);
-    assert.isTrue(Number.isNaN(Summary.groupMean(keys, values, 4)[3] ?? 0));
-    assert.deepStrictEqual(Array.from(Summary.groupQuantile(keys, values, 3, 0.5)), [2, 5, 8]);
+    assert.deepStrictEqual(globalThis.Array.from(Summary.groupCount(keys, 3)), [2, 2, 3]);
+    assert.deepStrictEqual(globalThis.Array.from(Summary.groupSum(keys, values, 3)), [4, 10, 24]);
     assert.deepStrictEqual(
-      Array.from(Summary.groupMean(keys, values, 3, [1, 3, 1, 1, 1, 1, 1, 1])),
+      globalThis.Array.from(Summary.groupMean(keys, values, 4)).slice(0, 3),
+      [2, 5, 8],
+    );
+    assert.isTrue(Number.isNaN(Summary.groupMean(keys, values, 4)[3] ?? 0));
+    assert.deepStrictEqual(
+      globalThis.Array.from(Summary.groupQuantile(keys, values, 3, 0.5)),
+      [2, 5, 8],
+    );
+    assert.deepStrictEqual(
+      globalThis.Array.from(Summary.groupMean(keys, values, 3, [1, 3, 1, 1, 1, 1, 1, 1])),
       [(1 * 3 + 3) / 4, 5, 8],
     );
   });

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Glm from "../src/Glm.ts";
 import * as Kernel from "../src/internal/glm.ts";
 import * as Linalg from "../src/Linalg.ts";
@@ -15,7 +15,7 @@ const assertNear = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.isAtMost(
       Math.abs((actual[i] ?? Number.NaN) - e),
       tolerance * Math.max(1, Math.abs(e)),
@@ -27,7 +27,7 @@ const assertNear = (
 describe("Ordinal.fit", () => {
   const { housing } = fixtures;
   const x = Linalg.fromRows(housing.x);
-  Arr.forEach(["logistic", "probit", "cloglog"] as const, (method) =>
+  Array.forEach(["logistic", "probit", "cloglog"] as const, (method) =>
     it(`matches polr's ${method} fit on housing`, () => {
       const link = method === "logistic" ? "logit" : method;
       const fit = assertSuccess(Ordinal.fit(x, housing.y, { link, weights: housing.weights }));
@@ -43,9 +43,9 @@ describe("Ordinal.fit", () => {
 
   it("gives each row a probability distribution over the categories", () => {
     const fit = assertSuccess(Ordinal.fit(x, housing.y, { weights: housing.weights }));
-    Arr.forEach(Linalg.toRows(fit.probabilities), (row) =>
+    Array.forEach(Linalg.toRows(fit.probabilities), (row) =>
       assert.closeTo(
-        Arr.reduce(row, 0, (s, v) => s + v),
+        Array.reduce(row, 0, (s, v) => s + v),
         1,
         1e-12,
       ),
@@ -56,7 +56,7 @@ describe("Ordinal.fit", () => {
 describe("Glm Tweedie family", () => {
   const { tweedie } = fixtures;
   const design = Linalg.fromRows(
-    Arr.makeBy(tweedie.y.length, (i) => [1, tweedie.x1[i] ?? 0, tweedie.x2[i] ?? 0]),
+    Array.makeBy(tweedie.y.length, (i) => [1, tweedie.x1[i] ?? 0, tweedie.x2[i] ?? 0]),
   );
 
   it("matches glm with statmod's tweedie(1.5, log)", () => {
@@ -79,8 +79,8 @@ describe("Glm Tweedie family", () => {
     const fit = assertSuccess(
       Glm.fit(design, tweedie.y, { family: "tweedie", variancePower: 1.5 }),
     );
-    const atReference = Arr.reduce(
-      Arr.fromIterable(fit.fitted),
+    const atReference = Array.reduce(
+      Array.fromIterable(fit.fitted),
       0,
       (sum, mu, i) =>
         sum + Kernel.tweedieLogDensity(tweedie.y[i] ?? 0, mu, tweedie.dispersion, 1.5),
@@ -90,7 +90,7 @@ describe("Glm Tweedie family", () => {
   });
 
   it("sums Dunn and Smyth's series to the direct compound sum", () => {
-    Arr.forEach(fixtures.tweedieDensity, ({ y, mu, phi, logDensity }) =>
+    Array.forEach(fixtures.tweedieDensity, ({ y, mu, phi, logDensity }) =>
       assertNear([Kernel.tweedieLogDensity(y, mu, phi, 1.5)], [logDensity], 1e-11, `y = ${y}`),
     );
   });
@@ -98,7 +98,7 @@ describe("Glm Tweedie family", () => {
 
 describe("QuantileRegression.fit", () => {
   const { stackloss, hetero } = fixtures;
-  const stack = Linalg.fromRows(Arr.map(stackloss.x, (row) => [1, ...row]));
+  const stack = Linalg.fromRows(Array.map(stackloss.x, (row) => [1, ...row]));
 
   it("matches the exact LP solution for the stackloss median", () => {
     const fit = assertSuccess(QuantileRegression.fit(stack, stackloss.y, { tau: 0.5 }));
@@ -108,7 +108,7 @@ describe("QuantileRegression.fit", () => {
   });
 
   it("reaches the LP optimum at other quantiles, where the solution may not be unique", () => {
-    Arr.forEach(["0.25", "0.75"] as const, (tau) => {
+    Array.forEach(["0.25", "0.75"] as const, (tau) => {
       const fit = assertSuccess(QuantileRegression.fit(stack, stackloss.y, { tau: Number(tau) }));
       assertNear(
         [fit.objective],
@@ -120,8 +120,8 @@ describe("QuantileRegression.fit", () => {
   });
 
   it("matches the exact LP solution on heteroskedastic data", () => {
-    const x = Linalg.fromRows(Arr.map(hetero.x, (z) => [1, z]));
-    Arr.forEach(["0.1", "0.5", "0.9"] as const, (tau) => {
+    const x = Linalg.fromRows(Array.map(hetero.x, (z) => [1, z]));
+    Array.forEach(["0.1", "0.5", "0.9"] as const, (tau) => {
       const fit = assertSuccess(QuantileRegression.fit(x, hetero.y, { tau: Number(tau) }));
       const expected = fixtures.quantile.hetero[tau];
       assertNear(fit.coefficients, expected.coefficients, 1e-9, `tau ${tau} coefficients`);

@@ -5,7 +5,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Kernel from "./internal/kde.ts";
@@ -115,8 +115,8 @@ export const sheatherJones = (
   const equation = (h: number) => (c1 / sdh(alpha2 * h ** (5 / 7))) ** 0.2 - h;
   const hmax = 1.144 * scale * n ** -0.2;
   // Widen the bracket as R does, alternately up and down.
-  const [lower, upper] = Arr.reduce(
-    Arr.range(1, 99),
+  const [lower, upper] = Array.reduce(
+    Array.range(1, 99),
     [0.1 * hmax, hmax] as const,
     ([lo, hi], i): readonly [number, number] =>
       equation(lo) * equation(hi) > 0 ? (i % 2 === 1 ? [lo, hi * 1.2] : [lo / 1.2, hi]) : [lo, hi],
@@ -179,6 +179,6 @@ export const density2 = (
     vx * f2,
     cxy * f2,
     vy * f2,
-    Float64Array.from(Arr.flatten(Arr.map(points, ([x, y]) => [x, y]))),
+    Float64Array.from(Array.flatten(Array.map(points, ([x, y]) => [x, y]))),
   );
 };

@@ -5,7 +5,7 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -54,12 +54,14 @@ export interface TTest {
   readonly upper: number;
 }
 
-const sum = (xs: ArrayLike<number>): number => Arr.reduce(Array.from(xs), 0, (s, x) => s + x);
+const sum = (xs: ArrayLike<number>): number =>
+  Array.reduce(globalThis.Array.from(xs), 0, (s, x) => s + x);
 
 const meanVariance = (xs: ArrayLike<number>) => {
   const n = xs.length;
   const mean = sum(xs) / n;
-  const variance = Arr.reduce(Array.from(xs), 0, (s, x) => s + (x - mean) ** 2) / (n - 1);
+  const variance =
+    Array.reduce(globalThis.Array.from(xs), 0, (s, x) => s + (x - mean) ** 2) / (n - 1);
   return { n, mean, variance };
 };
 
@@ -218,8 +220,8 @@ export const chiSquaredGoodnessOfFit = (
   const weights = probabilities ?? new Float64Array(k).fill(1);
   const scale = sum(weights);
   const expected = Float64Array.from(weights, (p) => (total * p) / scale);
-  const statistic = Arr.reduce(
-    Array.from(observed),
+  const statistic = Array.reduce(
+    globalThis.Array.from(observed),
     0,
     (s, o, i) => s + (o - (expected[i] ?? 0)) ** 2 / (expected[i] ?? 1),
   );
@@ -245,21 +247,21 @@ export const chiSquaredIndependence = (
   table: ReadonlyArray<ArrayLike<number>>,
   options: { readonly correct?: boolean } = {},
 ): ChiSquared => {
-  const rows = Arr.map(table, (row) => Array.from(row));
+  const rows = Array.map(table, (row) => globalThis.Array.from(row));
   const r = rows.length;
   const c = rows[0]?.length ?? 0;
-  const rowSums = Arr.map(rows, sum);
-  const colSums = Arr.makeBy(Math.max(c, 1), (j) => sum(Arr.map(rows, (row) => row[j] ?? 0)));
+  const rowSums = Array.map(rows, sum);
+  const colSums = Array.makeBy(Math.max(c, 1), (j) => sum(Array.map(rows, (row) => row[j] ?? 0)));
   const total = sum(rowSums);
   const expected = Float64Array.from(
-    Arr.flatMap(rows, (_, i) => Arr.map(colSums, (cs) => ((rowSums[i] ?? 0) * cs) / total)),
+    Array.flatMap(rows, (_, i) => Array.map(colSums, (cs) => ((rowSums[i] ?? 0) * cs) / total)),
   );
-  const observed = Arr.flatten(rows);
+  const observed = Array.flatten(rows);
   const yates =
     r === 2 && c === 2 && options.correct !== false
-      ? Math.min(0.5, ...Arr.map(observed, (o, i) => Math.abs(o - (expected[i] ?? 0))))
+      ? Math.min(0.5, ...Array.map(observed, (o, i) => Math.abs(o - (expected[i] ?? 0))))
       : 0;
-  const statistic = Arr.reduce(
+  const statistic = Array.reduce(
     observed,
     0,
     (s, o, i) => s + (Math.abs(o - (expected[i] ?? 0)) - yates) ** 2 / (expected[i] ?? 1),
@@ -282,7 +284,7 @@ export interface KolmogorovSmirnov {
 }
 
 const sorted = (xs: ArrayLike<number>): Float64Array =>
-  Float64Array.from(Arr.sort(Array.from(xs), Order.Number));
+  Float64Array.from(Array.sort(globalThis.Array.from(xs), Order.Number));
 
 const clampP = (p: number): number => Math.min(1, Math.max(0, p));
 
@@ -515,7 +517,7 @@ const exactTail = (
   return Math.min(1, 2 * p);
 };
 
-const hasTies = (x: ArrayLike<number>): boolean => Arr.some(Kernel.tieSizes(x), (t) => t > 1);
+const hasTies = (x: ArrayLike<number>): boolean => Array.some(Kernel.tieSizes(x), (t) => t > 1);
 
 /**
  * The Mann–Whitney U (Wilcoxon rank-sum) test of a location shift between
@@ -541,7 +543,10 @@ export const mannWhitney = (
   const m = x.length;
   const n = y.length;
   const mu = options.mu ?? 0;
-  const pooled = Float64Array.from([...Array.from(x, (v) => v - mu), ...Array.from(y)]);
+  const pooled = Float64Array.from([
+    ...globalThis.Array.from(x, (v) => v - mu),
+    ...globalThis.Array.from(y),
+  ]);
   const r = Kernel.ranks(pooled);
   const statistic = sum(r.subarray(0, m)) - (m * (m + 1)) / 2;
   const alternative = options.alternative ?? "twoSided";
@@ -577,11 +582,11 @@ export const wilcoxonSignedRank = (
   options: RankTestOptions = {},
 ): Outcome => {
   const mu = options.mu ?? 0;
-  const shifted = Arr.map(Array.from(x), (v) => v - mu);
-  const d = Arr.filter(shifted, (v) => v !== 0);
+  const shifted = Array.map(globalThis.Array.from(x), (v) => v - mu);
+  const d = Array.filter(shifted, (v) => v !== 0);
   const n = d.length;
-  const r = Kernel.ranks(Arr.map(d, Math.abs));
-  const statistic = Arr.reduce(d, 0, (s, v, i) => (v > 0 ? s + (r[i] ?? 0) : s));
+  const r = Kernel.ranks(Array.map(d, Math.abs));
+  const statistic = Array.reduce(d, 0, (s, v, i) => (v > 0 ? s + (r[i] ?? 0) : s));
   const alternative = options.alternative ?? "twoSided";
   const centre = (n * (n + 1)) / 4;
   if ((options.exact ?? n < 50) && !hasTies(r) && d.length === shifted.length) {
@@ -615,7 +620,7 @@ export const pairedWilcoxon = (
   options: RankTestOptions = {},
 ): Outcome =>
   wilcoxonSignedRank(
-    Arr.map(Array.from(x), (v, i) => v - (y[i] ?? 0)),
+    Array.map(globalThis.Array.from(x), (v, i) => v - (y[i] ?? 0)),
     options,
   );
 
@@ -634,10 +639,10 @@ export const pairedWilcoxon = (
  * @since 0.3.0
  */
 export const kruskalWallis = (groups: ReadonlyArray<ArrayLike<number>>): OutcomeWithDf => {
-  const pooled = Arr.flatMap(groups, (g) => Array.from(g));
+  const pooled = Array.flatMap(groups, (g) => globalThis.Array.from(g));
   const total = pooled.length;
   const r = Kernel.ranks(pooled);
-  const { h } = Arr.reduce(groups, { h: 0, start: 0 }, (acc, g) => ({
+  const { h } = Array.reduce(groups, { h: 0, start: 0 }, (acc, g) => ({
     h: acc.h + sum(r.subarray(acc.start, acc.start + g.length)) ** 2 / g.length,
     start: acc.start + g.length,
   }));
@@ -696,7 +701,7 @@ const anovaTable = (
 ): Anova => {
   const meanSq = sumSq / df;
   return {
-    terms: Arr.map(terms, (t) => {
+    terms: Array.map(terms, (t) => {
       const statistic = t.sumSq / t.df / meanSq;
       return { ...t, meanSq: t.sumSq / t.df, statistic, pValue: fSurvival(statistic, t.df, df) };
     }),
@@ -718,10 +723,14 @@ const anovaTable = (
  * @since 0.3.0
  */
 export const oneWayAnova = (groups: ReadonlyArray<ArrayLike<number>>): Anova => {
-  const pooled = Arr.flatMap(groups, (g) => Array.from(g));
+  const pooled = Array.flatMap(groups, (g) => globalThis.Array.from(g));
   const grand = sum(pooled) / pooled.length;
-  const between = Arr.reduce(groups, 0, (s, g) => s + g.length * (sum(g) / g.length - grand) ** 2);
-  const total = Arr.reduce(pooled, 0, (s, v) => s + (v - grand) ** 2);
+  const between = Array.reduce(
+    groups,
+    0,
+    (s, g) => s + g.length * (sum(g) / g.length - grand) ** 2,
+  );
+  const total = Array.reduce(pooled, 0, (s, v) => s + (v - grand) ** 2);
   return anovaTable(
     [{ term: "group", df: groups.length - 1, sumSq: between }],
     pooled.length - groups.length,
@@ -730,8 +739,8 @@ export const oneWayAnova = (groups: ReadonlyArray<ArrayLike<number>>): Anova => 
 };
 
 const dummies = (factor: ReadonlyArray<string | number>) => {
-  const levels = Arr.dedupe(factor);
-  return Arr.map(factor, (v) => Arr.map(levels.slice(1), (l) => (v === l ? 1 : 0)));
+  const levels = Array.dedupe(factor);
+  return Array.map(factor, (v) => Array.map(levels.slice(1), (l) => (v === l ? 1 : 0)));
 };
 
 const residualSumOfSquares = (
@@ -780,20 +789,21 @@ export const twoWayAnova = (
       : [
           {
             term: "a:b",
-            row: (i: number) => Arr.flatMap(da[i] ?? [], (u) => Arr.map(db[i] ?? [], (v) => u * v)),
+            row: (i: number) =>
+              Array.flatMap(da[i] ?? [], (u) => Array.map(db[i] ?? [], (v) => u * v)),
           },
         ]),
   ];
   const n = y.length;
-  const design = Arr.scan(
+  const design = Array.scan(
     steps,
-    Arr.makeBy(n, (): ReadonlyArray<number> => [1]),
-    (rows, step) => Arr.map(rows, (row, i) => [...row, ...step.row(i)]),
+    Array.makeBy(n, (): ReadonlyArray<number> => [1]),
+    (rows, step) => Array.map(rows, (row, i) => [...row, ...step.row(i)]),
   );
   return Result.map(
-    Result.all(Arr.map(design, (columns) => residualSumOfSquares(y, columns))),
+    Result.all(Array.map(design, (columns) => residualSumOfSquares(y, columns))),
     (fits) => {
-      const terms = Arr.map(steps, (step, k) => ({
+      const terms = Array.map(steps, (step, k) => ({
         term: step.term,
         df: (fits[k + 1]?.params ?? 0) - (fits[k]?.params ?? 0),
         sumSq: (fits[k]?.rss ?? 0) - (fits[k + 1]?.rss ?? 0),
@@ -829,7 +839,7 @@ const yatesCorrection = (
   if (x.length === 1) return Math.min(0.5, Math.abs((x[0] ?? 0) - (n[0] ?? 0) * (p[0] ?? 0)));
   if (given) return 0.5;
   const delta = (x[0] ?? 0) / (n[0] ?? 1) - (x[1] ?? 0) / (n[1] ?? 1);
-  return Math.min(0.5, Math.abs(delta) / sum(Arr.map(n, (ni) => 1 / ni)));
+  return Math.min(0.5, Math.abs(delta) / sum(Array.map(n, (ni) => 1 / ni)));
 };
 
 /**
@@ -852,15 +862,17 @@ export const proportionTest = (
   trials: ArrayLike<number>,
   options: ProportionTestOptions = {},
 ): OutcomeWithDf => {
-  const x = Array.from(successes);
-  const n = Array.from(trials);
+  const x = globalThis.Array.from(successes);
+  const n = globalThis.Array.from(trials);
   const k = x.length;
-  const estimate = Arr.map(x, (xi, i) => xi / (n[i] ?? 1));
+  const estimate = Array.map(x, (xi, i) => xi / (n[i] ?? 1));
   const delta = (estimate[0] ?? 0) - (estimate[1] ?? 0);
   const given = options.p !== undefined || k === 1;
-  const p = given ? Array.from(options.p ?? [0.5]) : Arr.makeBy(k, () => sum(x) / sum(n));
+  const p = given
+    ? globalThis.Array.from(options.p ?? [0.5])
+    : Array.makeBy(k, () => sum(x) / sum(n));
   const yates = options.correct === false || k > 2 ? 0 : yatesCorrection(x, n, p, given);
-  const statistic = Arr.reduce(x, 0, (s, xi, i) => {
+  const statistic = Array.reduce(x, 0, (s, xi, i) => {
     const ni = n[i] ?? 0;
     const pi = p[i] ?? 0;
     const cell = (o: number, e: number) => (Math.abs(o - e) - yates) ** 2 / e;
@@ -910,13 +922,13 @@ export const fisherExact = (
   const n = b + d;
   const k = a + b;
   const lo = Math.max(0, k - n);
-  const support = Arr.range(lo, Math.min(k, m));
+  const support = Array.range(lo, Math.min(k, m));
   const logDensity = (x: number) =>
     Special.logChoose(m, x) + Special.logChoose(n, k - x) - Special.logChoose(m + n, k);
-  const density = Arr.map(support, (x) => Math.exp(logDensity(x)));
+  const density = Array.map(support, (x) => Math.exp(logDensity(x)));
   const at = (pick: (x: number, dx: number) => boolean) =>
     clampP(
-      Arr.reduce(support, 0, (s, x, i) => (pick(x, density[i] ?? 0) ? s + (density[i] ?? 0) : s)),
+      Array.reduce(support, 0, (s, x, i) => (pick(x, density[i] ?? 0) ? s + (density[i] ?? 0) : s)),
     );
   const observed = Math.exp(logDensity(a));
   const alternative = options.alternative ?? "twoSided";
@@ -1004,11 +1016,11 @@ export type PearsonCorrelation = typeof PearsonCorrelation.Type;
 const pearson = (x: ArrayLike<number>, y: ArrayLike<number>): number => {
   const mx = sum(x) / x.length;
   const my = sum(y) / y.length;
-  const xs = Array.from(x, (v) => v - mx);
-  const ys = Array.from(y, (v) => v - my);
-  const sxy = Arr.reduce(xs, 0, (s, v, i) => s + v * (ys[i] ?? 0));
-  const sxx = Arr.reduce(xs, 0, (s, v) => s + v * v);
-  const syy = Arr.reduce(ys, 0, (s, v) => s + v * v);
+  const xs = globalThis.Array.from(x, (v) => v - mx);
+  const ys = globalThis.Array.from(y, (v) => v - my);
+  const sxy = Array.reduce(xs, 0, (s, v, i) => s + v * (ys[i] ?? 0));
+  const sxx = Array.reduce(xs, 0, (s, v) => s + v * v);
+  const syy = Array.reduce(ys, 0, (s, v) => s + v * v);
   return sxy / Math.sqrt(sxx * syy);
 };
 
@@ -1129,8 +1141,8 @@ export const kendallTest = (
   const pairs = (n * (n - 1)) / 2;
   const tx = Kernel.tieSizes(x);
   const ty = Kernel.tieSizes(y);
-  const t1 = sum(Arr.map(tx, (t) => (t * (t - 1)) / 2));
-  const t2 = sum(Arr.map(ty, (t) => (t * (t - 1)) / 2));
+  const t1 = sum(Array.map(tx, (t) => (t * (t - 1)) / 2));
+  const t2 = sum(Array.map(ty, (t) => (t * (t - 1)) / 2));
   const estimate = s / Math.sqrt((pairs - t1) * (pairs - t2));
   const alternative = options.alternative ?? "twoSided";
   if ((options.exact ?? n < 50) && t1 === 0 && t2 === 0) {
@@ -1138,7 +1150,7 @@ export const kendallTest = (
     const pValue = exactTail(Kernel.inversionCounts(n), statistic, pairs / 2, alternative);
     return { statistic, estimate, pValue };
   }
-  const moment = (ts: ReadonlyArray<number>, f: (t: number) => number) => sum(Arr.map(ts, f));
+  const moment = (ts: ReadonlyArray<number>, f: (t: number) => number) => sum(Array.map(ts, f));
   const variance =
     (n * (n - 1) * (2 * n + 5) -
       moment(tx, (t) => t * (t - 1) * (2 * t + 5)) -

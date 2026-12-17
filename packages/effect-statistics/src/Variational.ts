@@ -7,7 +7,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
@@ -115,7 +115,7 @@ const approximation = (
   const n = options.draws ?? 1000;
   const z = new Float64Array(d);
   const data = new Float64Array(n * d);
-  Arr.forEach(Arr.range(0, n - 1), (i) =>
+  Array.forEach(Array.range(0, n - 1), (i) =>
     Kernel.drawNormal(q, options.source, z, data.subarray(i * d, (i + 1) * d)),
   );
   const factor = Linalg.make(d, d, q.factor);
@@ -253,7 +253,7 @@ export const pathfinder = (
     },
     options.source,
   );
-  const best = Arr.reduce(points, Option.none<Kernel.PathPoint>(), (b, p) =>
+  const best = Array.reduce(points, Option.none<Kernel.PathPoint>(), (b, p) =>
     Option.isSome(b) && !(p.elbo > b.value.elbo) ? b : Option.some(p),
   );
   if (Option.isNone(best)) throw new VariationalError({ reason: "L-BFGS formed no approximation" });

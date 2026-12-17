@@ -20,7 +20,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Kernel from "./internal/penalised.ts";
 import * as Linalg from "./Linalg.ts";
@@ -80,17 +80,17 @@ const prepare = (
   standardize: boolean,
 ): Prepared => {
   const { cols: p, rows: n } = design;
-  const column = (j: number) => Arr.makeBy(n, (i) => design.data[i * p + j] ?? 0);
+  const column = (j: number) => Array.makeBy(n, (i) => design.data[i * p + j] ?? 0);
   const mean = (xs: ReadonlyArray<number>) =>
-    intercept ? Arr.reduce(xs, 0, (s, v) => s + v) / xs.length : 0;
+    intercept ? Array.reduce(xs, 0, (s, v) => s + v) / xs.length : 0;
   const xMeans = Float64Array.from({ length: p }, (_, j) => mean(column(j)));
   const scales = Float64Array.from({ length: p }, (_, j) => {
     if (!standardize) return 1;
     const m = xMeans[j] ?? 0;
-    const sd = Math.sqrt(Arr.reduce(column(j), 0, (s, v) => s + (v - m) ** 2) / n);
+    const sd = Math.sqrt(Array.reduce(column(j), 0, (s, v) => s + (v - m) ** 2) / n);
     return sd > 0 ? sd : 1;
   });
-  const yMean = mean(Array.from(y));
+  const yMean = mean(globalThis.Array.from(y));
   return {
     x: Float64Array.from(design.data, (v, k) => (v - (xMeans[k % p] ?? 0)) / (scales[k % p] ?? 1)),
     n,
@@ -115,7 +115,11 @@ const finish = (
     l1Ratio,
     intercept:
       prepared.yMean -
-      Arr.reduce(Array.from(coefficients), 0, (s, c, j) => s + c * (prepared.xMeans[j] ?? 0)),
+      Array.reduce(
+        globalThis.Array.from(coefficients),
+        0,
+        (s, c, j) => s + c * (prepared.xMeans[j] ?? 0),
+      ),
     coefficients,
     sweeps,
   };
@@ -130,10 +134,14 @@ const descend = (
 ): Result.Result<Penalised, NotConvergedError> => {
   const { n, p, x, yc } = prepared;
   const r = Float64Array.from(yc);
-  Arr.forEach(
-    Arr.makeBy(n, (i) => i),
+  Array.forEach(
+    Array.makeBy(n, (i) => i),
     (i) => {
-      r[i] = Arr.reduce(Array.from(w), r[i] ?? 0, (s, wj, j) => s - (x[i * p + j] ?? 0) * wj);
+      r[i] = Array.reduce(
+        globalThis.Array.from(w),
+        r[i] ?? 0,
+        (s, wj, j) => s - (x[i * p + j] ?? 0) * wj,
+      );
     },
   );
   const sweeps = Kernel.coordinateDescent(
@@ -270,13 +278,13 @@ export const path = (
   const l1Ratio = options.l1Ratio ?? 0.5;
   const correlations = Kernel.correlations(prepared.x, prepared.n, prepared.p, prepared.yc);
   const alphaMax =
-    Arr.reduce(Array.from(correlations), 0, (m, c) => Math.max(m, Math.abs(c))) /
+    Array.reduce(globalThis.Array.from(correlations), 0, (m, c) => Math.max(m, Math.abs(c))) /
     Math.max(l1Ratio, 1e-3);
   const count = options.count ?? 100;
   const eps = options.eps ?? 1e-3;
   const alphas =
     options.alphas ??
-    Arr.makeBy(count, (k) => alphaMax * eps ** (count === 1 ? 0 : k / (count - 1)));
+    Array.makeBy(count, (k) => alphaMax * eps ** (count === 1 ? 0 : k / (count - 1)));
   const w = new Float64Array(prepared.p);
-  return Result.all(Arr.map(alphas, (alpha) => descend(prepared, w, alpha, l1Ratio, options)));
+  return Result.all(Array.map(alphas, (alpha) => descend(prepared, w, alpha, l1Ratio, options)));
 };

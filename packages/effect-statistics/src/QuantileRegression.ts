@@ -16,7 +16,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Kernel from "./internal/quantreg.ts";
@@ -146,4 +146,4 @@ export const fitMany = (
   y: ArrayLike<number>,
   taus: ReadonlyArray<number>,
 ): Array<Result.Result<Fit, Linalg.SingularMatrixError | NotConvergedError>> =>
-  Arr.map(taus, (tau) => fit(design, y, { tau }));
+  Array.map(taus, (tau) => fit(design, y, { tau }));

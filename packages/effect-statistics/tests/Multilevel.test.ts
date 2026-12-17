@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Draws from "../src/Draws.ts";
 import * as Linalg from "../src/Linalg.ts";
 import * as Multilevel from "../src/Multilevel.ts";
@@ -10,11 +10,11 @@ import { seeded } from "./helpers/source.ts";
 
 /** R's JSON writer unboxes length-one vectors; box them again. */
 const list = (v: number | ReadonlyArray<number>): ReadonlyArray<number> =>
-  P.isNumber(v) ? [v] : v;
+  Predicate.isNumber(v) ? [v] : v;
 
 const rowsOf = (
   v: ReadonlyArray<number | ReadonlyArray<number>>,
-): ReadonlyArray<ReadonlyArray<number>> => Arr.map(v, list);
+): ReadonlyArray<ReadonlyArray<number>> => Array.map(v, list);
 
 const assertRelative = (
   actual: ReadonlyArray<number>,
@@ -22,7 +22,7 @@ const assertRelative = (
   tolerance: number,
   label: string,
 ) =>
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.isAtMost(
       Math.abs((actual[i] ?? Number.NaN) - e),
       tolerance * Math.max(1, Math.abs(e)),
@@ -50,7 +50,7 @@ const assertMatchesLme4 = (fit: Multilevel.Fit, expected: Expected, label: strin
     1e-8,
     `${label} log-likelihood`,
   );
-  Arr.forEach(fit.random, (r, k) => {
+  Array.forEach(fit.random, (r, k) => {
     assertRelative(r.standardDeviations, list(expected.sds[k] ?? []), 1e-4, `${label} sd ${k}`);
     assertRelative(
       r.modes.flat(),
@@ -78,7 +78,7 @@ describe("Multilevel", () => {
   it("correlated random slopes match glmer", () => {
     const { slopes } = fixtures;
     const n = slopes.y.length;
-    const z = Linalg.fromRows(Arr.makeBy(n, (i) => [1, slopes.x[i] ?? 0]));
+    const z = Linalg.fromRows(Array.makeBy(n, (i) => [1, slopes.x[i] ?? 0]));
     const fit = assertSuccess(
       Multilevel.fit(
         Linalg.fromRows(slopes.design),
@@ -134,8 +134,8 @@ describe("Multilevel", () => {
     const levels = poissonLevels;
     // Predicting the fitted rows reproduces the fitted means.
     assertRelative(
-      Array.from(Multilevel.predict(fit, design, [{ levels }], poisson.offset)),
-      Array.from(fit.fitted),
+      globalThis.Array.from(Multilevel.predict(fit, design, [{ levels }], poisson.offset)),
+      globalThis.Array.from(fit.fitted),
       1e-10,
       "predict",
     );

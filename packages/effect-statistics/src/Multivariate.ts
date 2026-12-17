@@ -14,7 +14,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Kernel from "./internal/multivariate.ts";
 import * as Optimise from "./internal/optimise.ts";
@@ -32,13 +32,13 @@ const centring = (x: Linalg.Matrix, scale: boolean) => {
   const { rows: n, cols: d } = x;
   const mean = Float64Array.from(
     { length: d },
-    (_, j) => Arr.reduce(Arr.range(0, n - 1), 0, (s, i) => s + Linalg.get(x, i, j)) / n,
+    (_, j) => Array.reduce(Array.range(0, n - 1), 0, (s, i) => s + Linalg.get(x, i, j)) / n,
   );
   const sd = Float64Array.from({ length: d }, (_, j) =>
     scale
       ? Math.sqrt(
-          Arr.reduce(
-            Arr.range(0, n - 1),
+          Array.reduce(
+            Array.range(0, n - 1),
             0,
             (s, i) => s + (Linalg.get(x, i, j) - (mean[j] ?? 0)) ** 2,
           ) /
@@ -129,14 +129,14 @@ export const pca = (x: Linalg.Matrix, options: PcaOptions = {}): Pca => {
   const { mean, sd, centred } = centring(x, options.scale ?? false);
   const eigen = Linalg.eigenSymmetric(crossProduct(centred));
   const all = Float64Array.from(eigen.values).reverse();
-  const total = Arr.reduce(all, 0, (s, v) => s + Math.max(v, 0));
+  const total = Array.reduce(all, 0, (s, v) => s + Math.max(v, 0));
   const components = Linalg.make(
     k,
     d,
     Float64Array.from({ length: k * d }, (_, at) => {
       const column = d - 1 - Math.floor(at / d);
-      const axis = Arr.makeBy(d, (j) => Linalg.get(eigen.vectors, j, column));
-      const largest = Arr.reduce(axis, 0, (m, v) => (Math.abs(v) > Math.abs(m) ? v : m));
+      const axis = Array.makeBy(d, (j) => Linalg.get(eigen.vectors, j, column));
+      const largest = Array.reduce(axis, 0, (m, v) => (Math.abs(v) > Math.abs(m) ? v : m));
       return Math.sign(largest || 1) * (axis[at % d] ?? 0);
     }),
   );
@@ -244,7 +244,7 @@ export const factorAnalysisFromCovariance = (
         const psi = toPsi(t);
         const at = Kernel.loadingsAt(s, p, q, psi);
         const gradient = Kernel.discrepancyGradient(s, p, q, psi, at.loadings);
-        Arr.forEach(Arr.range(0, p - 1), (a) => {
+        Array.forEach(Array.range(0, p - 1), (a) => {
           const e = Special.expit(t[a] ?? 0);
           g[a] = (gradient[a] ?? 0) * (1 - lower) * e * (1 - e);
         });
@@ -299,7 +299,7 @@ export const factorAnalysisFromCovariance = (
  * import * as Multivariate from "@thomasfosterau/effect-statistics/Multivariate"
  *
  * const x = Linalg.fromRows(
- *   Array.from({ length: 40 }, (_, i) => {
+ *   globalThis.Array.from({ length: 40 }, (_, i) => {
  *     const f = Math.sin(i)
  *     return [f + 0.3 * Math.cos(3 * i), f + 0.3 * Math.sin(5 * i), f + 0.3 * Math.cos(7 * i), Math.sin(11 * i)]
  *   }),

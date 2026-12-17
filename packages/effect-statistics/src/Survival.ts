@@ -16,7 +16,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as LinalgKernel from "./internal/linalg.ts";
@@ -38,8 +38,8 @@ const checkTimes = (
 ) => {
   require(time.length === n &&
     event.length === n, operation, `needs ${n} times and event indicators`);
-  require(Arr.every(
-    Array.from(time),
+  require(Array.every(
+    globalThis.Array.from(time),
     (t) => Number.isFinite(t) && t >= 0,
   ), operation, "times must be finite and non-negative");
 };
@@ -113,12 +113,12 @@ const medianOf = (
   events: Float64Array,
 ): Option.Option<number> =>
   Option.map(
-    Arr.findFirstIndex(Array.from(survival), (s) => s <= 0.5 + 1e-12),
+    Array.findFirstIndex(globalThis.Array.from(survival), (s) => s <= 0.5 + 1e-12),
     (k) => {
       const t = time[k] ?? Number.NaN;
       if (Math.abs((survival[k] ?? 0) - 0.5) > 1e-12) return t;
       return Option.match(
-        Arr.findFirstIndex(Array.from(events), (e, j) => j > k && e > 0),
+        Array.findFirstIndex(globalThis.Array.from(events), (e, j) => j > k && e > 0),
         { onNone: () => t, onSome: (j) => (t + (time[j] ?? t)) / 2 },
       );
     },
@@ -151,11 +151,11 @@ export const kaplanMeier = (
   const t = Kernel.table(
     time,
     event,
-    Arr.makeBy(time.length, (i) => i),
+    Array.makeBy(time.length, (i) => i),
   );
   const z = Special.normalQuantile(1 - (1 - (options.level ?? 0.95)) / 2);
   const type = options.confidence ?? "log";
-  const steps = Arr.map(Array.from(t.time), (_, k) => {
+  const steps = Array.map(globalThis.Array.from(t.time), (_, k) => {
     const n = t.atRisk[k] ?? 0;
     const d = t.events[k] ?? 0;
     return {
@@ -166,8 +166,8 @@ export const kaplanMeier = (
     };
   });
   const scan = <A>(f: (s: (typeof steps)[number]) => A, combine: (a: A, b: A) => A, initial: A) =>
-    Arr.drop(
-      Arr.scan(steps, initial, (acc, s) => combine(acc, f(s))),
+    Array.drop(
+      Array.scan(steps, initial, (acc, s) => combine(acc, f(s))),
       1,
     );
   const survival = Float64Array.from(
@@ -185,7 +185,7 @@ export const kaplanMeier = (
     ),
     Math.sqrt,
   );
-  const bounds = Arr.map(Array.from(survival), (s, k) =>
+  const bounds = Array.map(globalThis.Array.from(survival), (s, k) =>
     interval(type, s, standardError[k] ?? 0, z),
   );
   return {
@@ -259,38 +259,38 @@ export const logRank = (
   const n = time.length;
   checkTimes("logRank", time, event, n);
   require(group.length === n, "logRank", `needs ${n} groups`);
-  require(Arr.every(
-    Array.from(group),
+  require(Array.every(
+    globalThis.Array.from(group),
     (g) => Number.isInteger(g) && g >= 0,
   ), "logRank", "groups must be integers from 0");
-  const g = Math.max(...Array.from(group)) + 1;
+  const g = Math.max(...globalThis.Array.from(group)) + 1;
   require(g >= 2, "logRank", "needs at least two groups");
   const rho = options.rho ?? 0;
   const sorted = Kernel.byTime(
     time,
-    Arr.makeBy(n, (i) => i),
+    Array.makeBy(n, (i) => i),
   );
   const observed = new Float64Array(g);
   const expected = new Float64Array(g);
   const variance = new Float64Array(g * g);
   const atRisk = new Float64Array(g);
-  Arr.forEach(sorted, (i) => {
+  Array.forEach(sorted, (i) => {
     const k = group[i] ?? 0;
     atRisk[k] = (atRisk[k] ?? 0) + 1;
   });
   const pooled = Kernel.table(time, event, sorted);
   const state = { at: 0, survival: 1 };
-  Arr.forEach(Array.from(pooled.time), (t, k) => {
+  Array.forEach(globalThis.Array.from(pooled.time), (t, k) => {
     const total = pooled.atRisk[k] ?? 0;
     const d = pooled.events[k] ?? 0;
     const weight = state.survival ** rho;
     const deaths = new Float64Array(g);
     const leaving = new Float64Array(g);
     const start = state.at;
-    const stop = Arr.findFirstIndex(Arr.drop(sorted, start), (i) => (time[i] ?? 0) !== t).pipe(
+    const stop = Array.findFirstIndex(Array.drop(sorted, start), (i) => (time[i] ?? 0) !== t).pipe(
       Option.match({ onNone: () => sorted.length, onSome: (j) => start + j }),
     );
-    Arr.forEach(Arr.range(start, stop - 1), (s) => {
+    Array.forEach(Array.range(start, stop - 1), (s) => {
       if (s >= stop) return;
       const i = sorted[s] ?? 0;
       const gi = group[i] ?? 0;
@@ -299,11 +299,11 @@ export const logRank = (
     });
     if (d > 0) {
       const spread = total > 1 ? (d * (total - d)) / (total - 1) : 0;
-      Arr.forEach(Arr.range(0, g - 1), (a) => {
+      Array.forEach(Array.range(0, g - 1), (a) => {
         const share = (atRisk[a] ?? 0) / total;
         observed[a] = (observed[a] ?? 0) + weight * (deaths[a] ?? 0);
         expected[a] = (expected[a] ?? 0) + weight * d * share;
-        Arr.forEach(Arr.range(0, g - 1), (b) => {
+        Array.forEach(Array.range(0, g - 1), (b) => {
           const other = (atRisk[b] ?? 0) / total;
           variance[a * g + b] =
             (variance[a * g + b] ?? 0) +
@@ -311,7 +311,7 @@ export const logRank = (
         });
       });
     }
-    Arr.forEach(Arr.range(0, g - 1), (a) => {
+    Array.forEach(Array.range(0, g - 1), (a) => {
       atRisk[a] = (atRisk[a] ?? 0) - (leaving[a] ?? 0);
     });
     state.survival *= 1 - d / total;
@@ -331,8 +331,8 @@ export const logRank = (
     ),
   );
   return Result.map(Linalg.solve(reduced, difference), (solution) => {
-    const statistic = Arr.reduce(
-      Array.from(solution),
+    const statistic = Array.reduce(
+      globalThis.Array.from(solution),
       0,
       (s, v, a) => s + v * (difference[a] ?? 0),
     );
@@ -401,7 +401,7 @@ const quadratic = (
   v: Float64Array,
 ): Result.Result<number, Linalg.SingularMatrixError> =>
   Result.map(Linalg.solve(m, v), (s) =>
-    Arr.reduce(Array.from(s), 0, (t, x, a) => t + x * (v[a] ?? 0)),
+    Array.reduce(globalThis.Array.from(s), 0, (t, x, a) => t + x * (v[a] ?? 0)),
   );
 
 /**
@@ -435,10 +435,10 @@ export const cox = (
   checkTimes("cox", time, event, n);
   const strata = options.strata ?? new Float64Array(n);
   require(strata.length === n, "cox", `needs ${n} strata`);
-  const count = Math.max(0, ...Array.from(strata)) + 1;
+  const count = Math.max(0, ...globalThis.Array.from(strata)) + 1;
   const means = Float64Array.from(
     { length: p },
-    (_, a) => Arr.reduce(Arr.range(0, n - 1), 0, (s, i) => s + Linalg.get(design, i, a)) / n,
+    (_, a) => Array.reduce(Array.range(0, n - 1), 0, (s, i) => s + Linalg.get(design, i, a)) / n,
   );
   const data: Kernel.CoxData = {
     x: Float64Array.from(design.data, (v, at) => v - (means[at % p] ?? 0)),
@@ -446,12 +446,12 @@ export const cox = (
     p,
     time,
     event,
-    strata: Arr.makeBy(count, (s) =>
-      Arr.reverse(
+    strata: Array.makeBy(count, (s) =>
+      Array.reverse(
         Kernel.byTime(
           time,
-          Arr.filter(
-            Arr.makeBy(n, (i) => i),
+          Array.filter(
+            Array.makeBy(n, (i) => i),
             (i) => strata[i] === s,
           ),
         ),
@@ -470,8 +470,8 @@ export const cox = (
     NotConvergedError | Linalg.SingularMatrixError
   > =>
     Result.flatMap(Linalg.solve(information(current), current.score), (direction) => {
-      const tried = Arr.reduce(
-        Arr.range(0, 30),
+      const tried = Array.reduce(
+        Array.range(0, 30),
         Option.none<{ beta: Float64Array; step: Kernel.CoxStep }>(),
         (found, halvings) =>
           Option.orElse(found, () => {
@@ -518,7 +518,7 @@ export const cox = (
           wald,
           score,
           pValue: Special.gammaQ(p / 2, likelihoodRatio / 2),
-          baseline: Arr.map(data.strata, (stratum) => {
+          baseline: Array.map(data.strata, (stratum) => {
             const h = Kernel.baselineHazard(data, stratum, eta);
             return { time: h.time, cumulativeHazard: h.hazard };
           }),
@@ -593,7 +593,10 @@ export const parametric = (
 ): Result.Result<Parametric, NotConvergedError | Linalg.SingularMatrixError> => {
   const { rows: n, cols: p } = design;
   checkTimes("parametric", time, event, n);
-  require(Arr.every(Array.from(time), (t) => t > 0), "parametric", "times must be positive");
+  require(Array.every(
+    globalThis.Array.from(time),
+    (t) => t > 0,
+  ), "parametric", "times must be positive");
   const distribution = options.distribution ?? "weibull";
   const fixedScale = distribution === "exponential" ? Option.some(1) : Option.none<number>();
   const data: Kernel.AftData = {
@@ -607,7 +610,7 @@ export const parametric = (
   const m = Option.isNone(fixedScale) ? p + 1 : p;
   const negative = (theta: Float64Array, g: Float64Array): number => {
     const value = -Kernel.aftLogLikelihood(data, theta, fixedScale, g);
-    Arr.forEach(Arr.range(0, m - 1), (a) => {
+    Array.forEach(Array.range(0, m - 1), (a) => {
       g[a] = -(g[a] ?? 0);
     });
     return value;
@@ -643,7 +646,7 @@ export const parametric = (
   const hessian = new Float64Array(m * m);
   const plus = new Float64Array(m);
   const minus = new Float64Array(m);
-  Arr.forEach(Arr.range(0, m - 1), (a) => {
+  Array.forEach(Array.range(0, m - 1), (a) => {
     const h = 1e-5 * Math.max(1, Math.abs(theta[a] ?? 0));
     const up = Float64Array.from(theta);
     const down = Float64Array.from(theta);
@@ -651,7 +654,7 @@ export const parametric = (
     down[a] = (down[a] ?? 0) - h;
     negative(up, plus);
     negative(down, minus);
-    Arr.forEach(Arr.range(0, m - 1), (b) => {
+    Array.forEach(Array.range(0, m - 1), (b) => {
       hessian[a * m + b] = ((plus[b] ?? 0) - (minus[b] ?? 0)) / (2 * h);
     });
   });

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Kde from "../src/Kde.ts";
 import * as Summary from "../src/Summary.ts";
@@ -13,7 +13,7 @@ const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.closeTo(
       actual[i] ?? Number.NaN,
       e,
@@ -27,14 +27,14 @@ const { x } = fixtures;
 
 describe("Summary: ranks and robust statistics", () => {
   it("ranks match SciPy's rankdata for every tie method", () =>
-    Arr.forEach(["average", "min", "max", "dense", "ordinal"] as const, (method) =>
+    Array.forEach(["average", "min", "max", "dense", "ordinal"] as const, (method) =>
       assertClose(Summary.ranks(x, method), fixtures.ranks[method], 0, method),
     ));
 
   it("frequencies, mode, MAD, IQR and trimmed and winsorised means match R and SciPy", () => {
     const f = Summary.frequencies([2, 1, 2, 3, 2]);
-    assert.deepStrictEqual(Array.from(f.values), [1, 2, 3]);
-    assert.deepStrictEqual(Array.from(f.counts), [1, 3, 1]);
+    assert.deepStrictEqual(globalThis.Array.from(f.values), [1, 2, 3]);
+    assert.deepStrictEqual(globalThis.Array.from(f.counts), [1, 3, 1]);
     assert.strictEqual(Summary.mode(x), fixtures.mode);
     assert.closeTo(Summary.medianAbsoluteDeviation(x), fixtures.mad, 1e-14);
     assert.closeTo(Summary.medianAbsoluteDeviation(x, 1), fixtures.madRaw, 1e-14);
@@ -63,9 +63,9 @@ describe("Kde", () => {
 
   it("densities match SciPy's gaussian_kde in one and two dimensions", () => {
     assertClose(Kde.density(y, fixtures.kdePoints, fixtures.nrd0), fixtures.kde, 1e-12, "1D");
-    const xs = Arr.map(fixtures.xy, ([a = 0]) => a);
-    const ys = Arr.map(fixtures.xy, ([, b = 0]) => b);
-    const points = Arr.map(fixtures.kde2Points, ([a = 0, b = 0]) => [a, b] as const);
+    const xs = Array.map(fixtures.xy, ([a = 0]) => a);
+    const ys = Array.map(fixtures.xy, ([, b = 0]) => b);
+    const points = Array.map(fixtures.kde2Points, ([a = 0, b = 0]) => [a, b] as const);
     assertClose(Kde.density2(xs, ys, points), fixtures.kde2, 1e-12, "2D");
   });
 

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Linalg from "../src/Linalg.ts";
 import * as SurveyDesign from "../src/SurveyDesign.ts";
 import r from "./fixtures/survey-design.json" with { type: "json" };
@@ -30,8 +30,8 @@ interface Reference {
 }
 
 const assertMatches = (actual: SurveyDesign.Estimate, expected: Reference, label: string) => {
-  assertClose(actual.estimate, Arr.ensure(expected.estimate), 1e-10, `${label} estimate`);
-  assertClose(actual.standardError, Arr.ensure(expected.se), 1e-8, `${label} standard error`);
+  assertClose(actual.estimate, Array.ensure(expected.estimate), 1e-10, `${label} estimate`);
+  assertClose(actual.standardError, Array.ensure(expected.se), 1e-8, `${label} standard error`);
 };
 
 const strat = r.apistrat;
@@ -169,4 +169,4 @@ describe("SurveyDesign: replicate weights", () => {
 });
 
 const transpose = (rows: ReadonlyArray<ReadonlyArray<number>>) =>
-  Array.from({ length: rows[0]?.length ?? 0 }, (_, j) => rows.map((row) => row[j] ?? 0));
+  globalThis.Array.from({ length: rows[0]?.length ?? 0 }, (_, j) => rows.map((row) => row[j] ?? 0));

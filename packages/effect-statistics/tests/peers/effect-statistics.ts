@@ -5,7 +5,7 @@
  */
 import { performance } from "node:perf_hooks";
 import { version } from "node:process";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -42,7 +42,7 @@ const measure = (f: () => void): number => {
     for (let i = 0; i < n; i++) f();
     times.push((performance.now() - start) / n);
   }
-  return Arr.sort(times, Order.Number)[Math.floor(batches / 2)] ?? Number.NaN;
+  return Array.sort(times, Order.Number)[Math.floor(batches / 2)] ?? Number.NaN;
 };
 
 const sum = (xs: ArrayLike<number>) => {
@@ -192,7 +192,7 @@ Effect.runSync(
     Schema.encodeSync(Run)({
       library: "effect-statistics",
       version: `${packageJson.version} (Node ${version})`,
-      results: Arr.map(cases, ([name, c]) => ({
+      results: Array.map(cases, ([name, c]) => ({
         case: name,
         value: c.value(),
         ms: measure(c.run),

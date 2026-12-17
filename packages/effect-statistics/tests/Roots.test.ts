@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Roots from "../src/Roots.ts";
 import { assertSuccess } from "./helpers/result.ts";
@@ -16,7 +16,7 @@ const hard: ReadonlyArray<readonly [string, (x: number) => number, number, numbe
 
 describe("Roots", () => {
   it("brent converges on the standard hard cases, usually faster than bisection", () =>
-    Arr.forEach(hard, ([name, f, lo, hi, expected]) => {
+    Array.forEach(hard, ([name, f, lo, hi, expected]) => {
       const brent = assertSuccess(Roots.brent(f, lo, hi, { tolerance: 1e-14 }));
       const bisection = assertSuccess(Roots.bisection(f, lo, hi, { tolerance: 1e-14 }));
       // A triple root leaves a flat valley about the cube root of ε wide.

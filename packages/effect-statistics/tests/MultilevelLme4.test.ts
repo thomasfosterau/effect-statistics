@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Linalg from "../src/Linalg.ts";
 import * as Multilevel from "../src/Multilevel.ts";
 import { logGamma } from "../src/Special.ts";
@@ -9,7 +9,7 @@ import { assertSuccess } from "./helpers/result.ts";
 
 /** R's JSON writer unboxes length-one vectors; box them again. */
 const list = (v: number | ReadonlyArray<number>): ReadonlyArray<number> =>
-  P.isNumber(v) ? [v] : v;
+  Predicate.isNumber(v) ? [v] : v;
 
 const assertRelative = (
   actual: ReadonlyArray<number>,
@@ -18,7 +18,7 @@ const assertRelative = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.isAtMost(
       Math.abs((actual[i] ?? Number.NaN) - e),
       tolerance * Math.max(1, Math.abs(e)),
@@ -64,7 +64,7 @@ const assertMatchesLmer = (
     1e-4,
     `${label} standard deviations`,
   );
-  Arr.forEach(order, (name, k) =>
+  Array.forEach(order, (name, k) =>
     assertRelative(
       fit.random[k]?.modes.flat() ?? [],
       (expected.modes[name] ?? []).flat(),
@@ -82,7 +82,7 @@ const xlogx = (x: number, y: number) => (x === 0 ? 0 : x * Math.log(y));
  */
 const saturated = {
   binomial: (y: ReadonlyArray<number>, n: ReadonlyArray<number>) =>
-    Arr.reduce(y, 0, (s, yi, i) => {
+    Array.reduce(y, 0, (s, yi, i) => {
       const ni = n[i] ?? 0;
       return (
         s +
@@ -94,25 +94,25 @@ const saturated = {
       );
     }),
   poisson: (y: ReadonlyArray<number>) =>
-    Arr.reduce(y, 0, (s, yi) => s + xlogx(yi, yi) - yi - logGamma(yi + 1)),
+    Array.reduce(y, 0, (s, yi) => s + xlogx(yi, yi) - yi - logGamma(yi + 1)),
 };
 
 /** A treatment-coded factor's columns after the intercept. */
 const dummies = (levels: ReadonlyArray<number>, count: number) =>
-  Arr.map(levels, (l) => [1, ...Arr.makeBy(count - 1, (j) => (l === j + 1 ? 1 : 0))]);
+  Array.map(levels, (l) => [1, ...Array.makeBy(count - 1, (j) => (l === j + 1 ? 1 : 0))]);
 
 describe("Multilevel.fitLinear", () => {
   const { sleepstudy } = fixtures;
   const sleep = (reml: boolean) =>
     assertSuccess(
       Multilevel.fitLinear(
-        Linalg.fromRows(Arr.map(sleepstudy.days, (d) => [1, d])),
+        Linalg.fromRows(Array.map(sleepstudy.days, (d) => [1, d])),
         sleepstudy.reaction,
         [
           {
             name: "Subject",
             levels: sleepstudy.subject,
-            design: Linalg.fromRows(Arr.map(sleepstudy.days, (d) => [1, d])),
+            design: Linalg.fromRows(Array.map(sleepstudy.days, (d) => [1, d])),
             terms: ["(Intercept)", "Days"],
           },
         ],
@@ -134,7 +134,7 @@ describe("Multilevel.fitLinear", () => {
     const { penicillin } = fixtures;
     const fit = assertSuccess(
       Multilevel.fitLinear(
-        Linalg.fromRows(Arr.map(penicillin.diameter, () => [1])),
+        Linalg.fromRows(Array.map(penicillin.diameter, () => [1])),
         penicillin.diameter,
         [
           { name: "plate", levels: penicillin.plate },
@@ -148,10 +148,14 @@ describe("Multilevel.fitLinear", () => {
   it("nested factors on Pastes match lmer", () => {
     const { pastes } = fixtures;
     const fit = assertSuccess(
-      Multilevel.fitLinear(Linalg.fromRows(Arr.map(pastes.strength, () => [1])), pastes.strength, [
-        { name: "cask:batch", levels: pastes.cask },
-        { name: "batch", levels: pastes.batch },
-      ]),
+      Multilevel.fitLinear(
+        Linalg.fromRows(Array.map(pastes.strength, () => [1])),
+        pastes.strength,
+        [
+          { name: "cask:batch", levels: pastes.cask },
+          { name: "batch", levels: pastes.batch },
+        ],
+      ),
     );
     // lme4 sorts "cask:batch" by cask letter, then batch; ours is batch-major.
     const lme4 = pastes.reml.modes["cask:batch"];
@@ -159,7 +163,10 @@ describe("Multilevel.fitLinear", () => {
       ...pastes.reml,
       modes: {
         ...pastes.reml.modes,
-        "cask:batch": Arr.makeBy(lme4.length, (l) => lme4[(l % 3) * 10 + Math.floor(l / 3)] ?? []),
+        "cask:batch": Array.makeBy(
+          lme4.length,
+          (l) => lme4[(l % 3) * 10 + Math.floor(l / 3)] ?? [],
+        ),
       },
     };
     assertMatchesLmer(fit, expected, pastes.order, "Pastes");
@@ -211,7 +218,7 @@ describe("Multilevel.fit with adaptive quadrature", () => {
     const { penicillin } = fixtures;
     assert.throws(() =>
       Multilevel.fit(
-        Linalg.fromRows(Arr.map(penicillin.diameter, () => [1])),
+        Linalg.fromRows(Array.map(penicillin.diameter, () => [1])),
         penicillin.diameter,
         [
           { name: "plate", levels: penicillin.plate },

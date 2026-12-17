@@ -19,7 +19,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Linalg from "./Linalg.ts";
 import { NotConvergedError } from "./Optimise.ts";
@@ -64,8 +64,8 @@ export interface NlsFit {
 const numericGradient =
   (model: Problem["model"]) =>
   (theta: Float64Array, i: number, out: Float64Array): void =>
-    Arr.forEach(
-      Arr.makeBy(theta.length, (j) => j),
+    Array.forEach(
+      Array.makeBy(theta.length, (j) => j),
       (j) => {
         const h = 1e-6 * Math.max(Math.abs(theta[j] ?? 0), 1e-3);
         const up = Float64Array.from(theta);
@@ -81,8 +81,8 @@ const jacobian = (problem: Problem, theta: Float64Array): Linalg.Matrix => {
   const p = theta.length;
   const gradient = problem.gradient ?? numericGradient(problem.model);
   const data = new Float64Array(n * p);
-  Arr.forEach(
-    Arr.makeBy(n, (i) => i),
+  Array.forEach(
+    Array.makeBy(n, (i) => i),
     (i) => gradient(theta, i, data.subarray(i * p, (i + 1) * p)),
   );
   return Linalg.make(n, p, data);
@@ -91,7 +91,8 @@ const jacobian = (problem: Problem, theta: Float64Array): Linalg.Matrix => {
 const residuals = (problem: Problem, theta: Float64Array): Float64Array =>
   Float64Array.from(problem.y, (y, i) => y - problem.model(theta, i));
 
-const sumOfSquares = (r: Float64Array): number => Arr.reduce(Array.from(r), 0, (s, v) => s + v * v);
+const sumOfSquares = (r: Float64Array): number =>
+  Array.reduce(globalThis.Array.from(r), 0, (s, v) => s + v * v);
 
 /** Solves (JᵀJ + λ·diag(JᵀJ))·δ = Jᵀr. */
 const marquardtStep = (

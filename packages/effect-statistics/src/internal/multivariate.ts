@@ -5,7 +5,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Linalg from "./linalg.ts";
 
@@ -120,14 +120,14 @@ export const varimax = (loadings: Float64Array, p: number, q: number, eps = 1e-5
 
 /** R's `sortLoadings`: columns by decreasing sum of squares, each with a positive sum. */
 export const sortLoadings = (loadings: Float64Array, p: number, q: number): Float64Array => {
-  const squares = Array.from({ length: q }, (_, f) => {
+  const squares = globalThis.Array.from({ length: q }, (_, f) => {
     let s = 0;
     for (let a = 0; a < p; a++) s += loadings[a * q + f]! ** 2;
     return s;
   });
   // A stable sort, so tied columns keep their order as R's `order` does.
-  const order = Arr.sort(
-    Array.from({ length: q }, (_, f) => f),
+  const order = Array.sort(
+    globalThis.Array.from({ length: q }, (_, f) => f),
     Order.mapInput(Order.flip(Order.Number), (f: number) => squares[f]!),
   );
   const out = new Float64Array(p * q);

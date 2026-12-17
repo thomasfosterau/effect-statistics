@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Linalg from "../src/Linalg.ts";
 import * as Mrp from "../src/Mrp.ts";
@@ -27,25 +27,25 @@ const mcmc: Mrp.Config = {
 describe("Mrp", () => {
   it("the Laplace fit's plug-in estimates match lme4's", () => {
     const n = sample.vote.length;
-    const design = Linalg.fromRows(Arr.makeBy(n, (i) => [1, sample.female[i] ?? 0]));
+    const design = Linalg.fromRows(Array.makeBy(n, (i) => [1, sample.female[i] ?? 0]));
     const fit = assertSuccess(
       Multilevel.fit(
         design,
         sample.vote,
-        Arr.map(["state", "age", "eth"] as const, (name) => ({ name, levels: sample[name] })),
+        Array.map(["state", "age", "eth"] as const, (name) => ({ name, levels: sample[name] })),
         { family: "binomial" },
       ),
     );
-    const cellDesign = Linalg.fromRows(Arr.map(cells.female, (f) => [1, f]));
+    const cellDesign = Linalg.fromRows(Array.map(cells.female, (f) => [1, f]));
     const p = Multilevel.predict(
       fit,
       cellDesign,
-      Arr.map(["state", "age", "eth"] as const, (name) => ({ levels: cells[name] })),
+      Array.map(["state", "age", "eth"] as const, (name) => ({ levels: cells[name] })),
     );
-    Arr.forEach(fixtures.plugin, (expected, a) => {
-      const k = Arr.filter(Arr.range(0, cells.n.length - 1), (c) => cells.state[c] === a);
-      const total = Arr.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0));
-      const estimate = Arr.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0) * (p[c] ?? 0)) / total;
+    Array.forEach(fixtures.plugin, (expected, a) => {
+      const k = Array.filter(Array.range(0, cells.n.length - 1), (c) => cells.state[c] === a);
+      const total = Array.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0));
+      const estimate = Array.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0) * (p[c] ?? 0)) / total;
       assert.closeTo(estimate, expected, 1e-5, `state ${a}`);
     });
   });
@@ -53,7 +53,7 @@ describe("Mrp", () => {
   it("the MCMC method matches rstanarm's posterior by state", () => {
     const run = assertSuccess(Mrp.run(mcmc, sample, cells, stream));
     assert.strictEqual(run.method, "mcmc");
-    Arr.forEach(run.estimates, (e, a) => {
+    Array.forEach(run.estimates, (e, a) => {
       const sd = fixtures.bayesSd[a] ?? 0;
       assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.25 * sd + 0.002, `state ${a} mean`);
       assert.closeTo(e.standardDeviation, sd, 0.2 * sd, `state ${a} sd`);
@@ -64,7 +64,7 @@ describe("Mrp", () => {
   it("the Laplace method agrees with the full posterior, changing only the config", () => {
     const run = assertSuccess(Mrp.run(laplace, sample, cells, stream));
     assert.strictEqual(run.method, "laplace");
-    Arr.forEach(run.estimates, (e, a) => {
+    Array.forEach(run.estimates, (e, a) => {
       const sd = fixtures.bayesSd[a] ?? 0;
       assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.5 * sd + 0.005, `state ${a} mean`);
     });
@@ -89,8 +89,8 @@ describe("Mrp", () => {
   });
 
   it("raking targets add weighted direct estimates", () => {
-    const totals = Arr.makeBy(5, (age) =>
-      Arr.reduce(Arr.range(0, cells.n.length - 1), 0, (s, c) =>
+    const totals = Array.makeBy(5, (age) =>
+      Array.reduce(Array.range(0, cells.n.length - 1), 0, (s, c) =>
         cells.age[c] === age ? s + (cells.n[c] ?? 0) : s,
       ),
     );
@@ -106,7 +106,7 @@ describe("Mrp", () => {
         stream,
       ),
     );
-    Arr.forEach(run.estimates, (e) => {
+    Array.forEach(run.estimates, (e) => {
       assert.isDefined(e.direct);
       assert.isTrue((e.direct ?? -1) >= 0 && (e.direct ?? 2) <= 1);
     });

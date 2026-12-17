@@ -14,7 +14,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
@@ -99,7 +99,7 @@ export const kMeans = (
     onNone: () =>
       Option.match(Option.fromUndefinedOr(options.source), {
         onSome: (source) =>
-          Arr.makeBy(Math.max(1, options.restarts ?? 10), () =>
+          Array.makeBy(Math.max(1, options.restarts ?? 10), () =>
             Kernel.plusPlus(x.data, n, d, k, source),
           ),
         onNone: () => {
@@ -110,8 +110,8 @@ export const kMeans = (
         },
       }),
   });
-  const runs = Arr.map(starts, (start) => Kernel.lloyd(x.data, n, d, start, k, maxIterations));
-  const best = Arr.reduce(
+  const runs = Array.map(starts, (start) => Kernel.lloyd(x.data, n, d, start, k, maxIterations));
+  const best = Array.reduce(
     runs,
     runs[0] ?? Kernel.lloyd(x.data, n, d, new Float64Array(k * d), k, 0),
     (b, r) => (r.inertia < b.inertia ? r : b),
@@ -175,36 +175,39 @@ export const ckmeans = (values: ArrayLike<number>, k: number): Ckmeans => {
   require(n >= 1 &&
     Number.isInteger(k) &&
     k >= 1, "ckmeans", "needs values and a positive integer k");
-  require(Arr.every(Array.from(values), Number.isFinite), "ckmeans", "values must be finite");
-  const order = Arr.sort(
-    Arr.makeBy(n, (i) => i),
+  require(Array.every(
+    globalThis.Array.from(values),
+    Number.isFinite,
+  ), "ckmeans", "values must be finite");
+  const order = Array.sort(
+    Array.makeBy(n, (i) => i),
     Order.mapInput(Order.Number, (i: number) => values[i] ?? 0),
   );
   const sorted = Float64Array.from(order, (i) => values[i] ?? 0);
-  const distinct = Arr.reduce(Arr.range(1, n - 1), 1, (c, i) =>
+  const distinct = Array.reduce(Array.range(1, n - 1), 1, (c, i) =>
     i < n && sorted[i] !== sorted[i - 1] ? c + 1 : c,
   );
   const m = Math.min(k, distinct);
   const { starts } = Kernel.ckmeans(sorted, m);
   const labels = new Int32Array(n);
-  const clusters = Arr.makeBy(m, (c) => sorted.subarray(starts[c] ?? 0, starts[c + 1] ?? n));
-  Arr.forEach(clusters, (_, c) =>
-    Arr.forEach(Arr.range(starts[c] ?? 0, (starts[c + 1] ?? n) - 1), (s) => {
+  const clusters = Array.makeBy(m, (c) => sorted.subarray(starts[c] ?? 0, starts[c + 1] ?? n));
+  Array.forEach(clusters, (_, c) =>
+    Array.forEach(Array.range(starts[c] ?? 0, (starts[c + 1] ?? n) - 1), (s) => {
       labels[order[s] ?? 0] = c;
     }),
   );
   const centres = Float64Array.from(
     clusters,
-    (cl) => Arr.reduce(cl, 0, (s, v) => s + v) / cl.length,
+    (cl) => Array.reduce(cl, 0, (s, v) => s + v) / cl.length,
   );
   return {
     labels,
     centres,
     sizes: Float64Array.from(clusters, (cl) => cl.length),
     withinSumOfSquares: Float64Array.from(clusters, (cl, c) =>
-      Arr.reduce(cl, 0, (s, v) => s + (v - (centres[c] ?? 0)) ** 2),
+      Array.reduce(cl, 0, (s, v) => s + (v - (centres[c] ?? 0)) ** 2),
     ),
-    bounds: Arr.map(
+    bounds: Array.map(
       clusters,
       (cl) => [cl[0] ?? Number.NaN, cl[cl.length - 1] ?? Number.NaN] as const,
     ),
@@ -297,7 +300,7 @@ const fromHard = (
   reg: number,
 ): Kernel.Mixture => {
   const resp = new Float64Array(x.rows * k);
-  Arr.forEach(Arr.range(0, x.rows - 1), (i) => {
+  Array.forEach(Array.range(0, x.rows - 1), (i) => {
     resp[i * k + (labels[i] ?? 0)] = 1;
   });
   return Kernel.maximise(x.data, x.rows, x.cols, resp, k, type, reg);
@@ -310,7 +313,7 @@ const fromStart = (start: MixtureStart, k: number, d: number): Kernel.Mixture =>
     start.covariances.length ===
       k, "gaussianMixture", `init needs ${k} weights, a ${k} × ${d} matrix of means and ${k} covariances`);
   const covariances = new Float64Array(k * d * d);
-  Arr.forEach(start.covariances, (c, i) => {
+  Array.forEach(start.covariances, (c, i) => {
     require(c.rows === d && c.cols === d, "gaussianMixture", `each covariance must be ${d} × ${d}`);
     covariances.set(c.data, i * d * d);
   });
@@ -405,12 +408,12 @@ export const gaussianMixture = (
             covarianceType: type,
             weights: fit.mixture.weights,
             means: Linalg.make(k, d, fit.mixture.means),
-            covariances: Arr.makeBy(k, (c) =>
+            covariances: Array.makeBy(k, (c) =>
               Linalg.make(d, d, fit.mixture.covariances.slice(c * d * d, (c + 1) * d * d)),
             ),
             responsibilities,
             labels: Int32Array.from({ length: n }, (_, i) =>
-              Arr.reduce(Arr.range(0, k - 1), 0, (best, c) =>
+              Array.reduce(Array.range(0, k - 1), 0, (best, c) =>
                 Linalg.get(responsibilities, i, c) > Linalg.get(responsibilities, i, best)
                   ? c
                   : best,

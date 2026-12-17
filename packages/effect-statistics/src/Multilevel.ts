@@ -23,7 +23,7 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -175,7 +175,7 @@ interface Factors {
 }
 
 const buildFactors = (n: number, random: ReadonlyArray<RandomEffect>): Factors => {
-  require(Arr.isReadonlyArrayNonEmpty(random), "needs at least one grouping factor");
+  require(Array.isReadonlyArrayNonEmpty(random), "needs at least one grouping factor");
   const built = random.reduce<{
     readonly list: ReadonlyArray<Kernel.Factor>;
     readonly start: number;
@@ -185,8 +185,8 @@ const buildFactors = (n: number, random: ReadonlyArray<RandomEffect>): Factors =
       require(effect.levels.length === n, `${effect.name} needs ${n} levels`);
       const index = Int32Array.from(effect.levels);
       const levels = effect.count ?? Math.max(0, ...index) + 1;
-      require(Arr.every(
-        Array.from(index),
+      require(Array.every(
+        globalThis.Array.from(index),
         (l) => Number.isInteger(l) && l < levels,
       ), `${effect.name}'s levels must be integers below ${levels}`);
       const r = effect.design?.cols ?? 1;
@@ -253,17 +253,17 @@ const hessian = (f: (x: Float64Array) => number, x: Float64Array): Float64Array 
   const h = Float64Array.from(x, (v) => 1e-3 * Math.max(1, Math.abs(v)));
   const at = (shifts: ReadonlyArray<readonly [number, number]>) => {
     const point = Float64Array.from(x);
-    Arr.forEach(shifts, ([i, s]) => {
+    Array.forEach(shifts, ([i, s]) => {
       point[i] = (point[i] ?? 0) + s * (h[i] ?? 0);
     });
     return f(point);
   };
   const f0 = f(x);
   const out = new Float64Array(n * n);
-  Arr.forEach(Arr.range(0, n - 1), (i) => {
+  Array.forEach(Array.range(0, n - 1), (i) => {
     const hi = h[i] ?? 0;
     out[i * n + i] = (at([[i, 1]]) - 2 * f0 + at([[i, -1]])) / (hi * hi);
-    Arr.forEach(Arr.range(0, i - 1), (j) => {
+    Array.forEach(Array.range(0, i - 1), (j) => {
       if (j >= i) return;
       const v =
         (at([
@@ -307,12 +307,12 @@ const quadrature = (model: Kernel.Model, points: number): Option.Option<Integrat
 /** `θ` with lme4's non-negative diagonal: `Λ`'s columns are fixed only up to sign. */
 const canonicalTheta = (factors: ReadonlyArray<Kernel.Factor>, raw: Float64Array): Float64Array => {
   const theta = Float64Array.from(raw);
-  Arr.forEach(factors, (f) => {
+  Array.forEach(factors, (f) => {
     const l = Kernel.lambda(theta, f);
-    Arr.forEach(Arr.range(0, f.r - 1), (j) => {
+    Array.forEach(Array.range(0, f.r - 1), (j) => {
       if ((l[j * f.r + j] ?? 0) >= 0) return;
       const first = f.thetaStart + j * f.r - (j * (j - 1)) / 2;
-      Arr.forEach(Arr.range(first, first + f.r - j - 1), (k) => {
+      Array.forEach(Array.range(first, first + f.r - j - 1), (k) => {
         theta[k] = -(theta[k] ?? 0);
       });
     });
@@ -331,7 +331,7 @@ const randomSummaries = (
   b: Float64Array,
   scale = 1,
 ): Array<RandomSummary> =>
-  Arr.map(factors, (f, k) => {
+  Array.map(factors, (f, k) => {
     const l = Kernel.lambda(theta, f);
     const r = f.r;
     const cov = LinalgKernel.matmul(
@@ -342,14 +342,14 @@ const randomSummaries = (
       r,
       new Float64Array(r * r),
     );
-    const sd = Arr.makeBy(r, (i) => scale * Math.sqrt(cov[i * r + i] ?? 0));
+    const sd = Array.makeBy(r, (i) => scale * Math.sqrt(cov[i * r + i] ?? 0));
     const effect = random[k];
     return {
       name: effect?.name ?? `factor${k}`,
-      terms: effect?.terms ?? (r === 1 ? ["(Intercept)"] : Arr.makeBy(r, (i) => `term${i + 1}`)),
+      terms: effect?.terms ?? (r === 1 ? ["(Intercept)"] : Array.makeBy(r, (i) => `term${i + 1}`)),
       standardDeviations: sd,
-      correlations: Arr.makeBy(r, (i) =>
-        Arr.makeBy(r, (j) =>
+      correlations: Array.makeBy(r, (i) =>
+        Array.makeBy(r, (j) =>
           i === j
             ? 1
             : (sd[i] ?? 0) * (sd[j] ?? 0) > 0
@@ -357,8 +357,8 @@ const randomSummaries = (
               : 0,
         ),
       ),
-      modes: Arr.makeBy(f.levels, (level) =>
-        Array.from(b.subarray(f.start + level * r, f.start + (level + 1) * r)),
+      modes: Array.makeBy(f.levels, (level) =>
+        globalThis.Array.from(b.subarray(f.start + level * r, f.start + (level + 1) * r)),
       ),
     };
   });
@@ -366,7 +366,7 @@ const randomSummaries = (
 /** Standard normal draws by Box–Muller. */
 const normals = (source: Source, count: number): Float64Array => {
   const out = new Float64Array(count);
-  Arr.forEach(Arr.range(0, Math.ceil(count / 2) - 1), (k) => {
+  Array.forEach(Array.range(0, Math.ceil(count / 2) - 1), (k) => {
     if (2 * k >= count) return;
     const radius = Math.sqrt(-2 * Math.log(1 - source.nextDouble()));
     const angle = 2 * Math.PI * source.nextDouble();
@@ -467,20 +467,22 @@ export const fit = (
   );
   const conditional = () => {
     const inverse = Linalg.inverse(Linalg.make(p + model.q, p + model.q, precision));
-    return Arr.makeBy(p, (i) =>
-      Arr.makeBy(p, (j) =>
+    return Array.makeBy(p, (i) =>
+      Array.makeBy(p, (j) =>
         Result.isSuccess(inverse) ? Linalg.get(inverse.success, i, j) : Number.NaN,
       ),
     );
   };
   const hessianCovariance = Result.isSuccess(fromHessian)
     ? Option.some(
-        Arr.makeBy(p, (i) => Arr.makeBy(p, (j) => Linalg.get(fromHessian.success, nt + i, nt + j))),
+        Array.makeBy(p, (i) =>
+          Array.makeBy(p, (j) => Linalg.get(fromHessian.success, nt + i, nt + j)),
+        ),
       )
     : Option.none();
   const covariance = Option.match(
     Option.filter(hessianCovariance, (c) =>
-      Arr.every(Arr.range(0, p - 1), (i) => (c[i]?.[i] ?? -1) > 0),
+      Array.every(Array.range(0, p - 1), (i) => (c[i]?.[i] ?? -1) > 0),
     ),
     {
       onNone: conditional,
@@ -489,11 +491,11 @@ export const fit = (
   );
   const b = Kernel.effects(model, theta, mode.u);
   const parameters = [
-    ...Arr.makeBy(p, (j) => `beta[${j}]`),
+    ...Array.makeBy(p, (j) => `beta[${j}]`),
     ...model.factors.flatMap((f, k) => {
       const effect = random[k];
-      const terms = effect?.terms ?? (f.r === 1 ? [] : Arr.makeBy(f.r, (i) => `term${i + 1}`));
-      return Arr.makeBy(f.levels * f.r, (i) => {
+      const terms = effect?.terms ?? (f.r === 1 ? [] : Array.makeBy(f.r, (i) => `term${i + 1}`));
+      return Array.makeBy(f.levels * f.r, (i) => {
         const level = Math.floor(i / f.r);
         const term = terms[i % f.r];
         return `${effect?.name ?? `factor${k}`}[${level}]${term === undefined ? "" : `.${term}`}`;
@@ -506,7 +508,7 @@ export const fit = (
     const out = Draws.make(1, count, parameters);
     if (Option.isNone(factor)) return out;
     const centre = Float64Array.from([...beta, ...mode.u]);
-    Arr.forEach(Arr.range(0, count - 1), (d) => {
+    Array.forEach(Array.range(0, count - 1), (d) => {
       if (d >= count) return;
       const z = LinalgKernel.backSubstituteTransposed(factor.value, size, normals(source, size));
       const sample = Float64Array.from(centre, (c, i) => c + (z[i] ?? 0));
@@ -520,11 +522,11 @@ export const fit = (
   return Result.succeed({
     family: options.family,
     link: options.link ?? (options.family === "binomial" ? "logit" : "log"),
-    coefficients: Array.from(beta),
-    standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
+    coefficients: globalThis.Array.from(beta),
+    standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
     covariance,
     random: randomSummaries(model.factors, random, theta, b),
-    theta: Array.from(theta),
+    theta: globalThis.Array.from(theta),
     logLikelihood,
     aic: -2 * logLikelihood + 2 * (p + nt),
     iterations: outcome.iterations,
@@ -669,20 +671,20 @@ export const fitLinear = (
     onSome: (solution) => {
       const sigma2 = solution.pwrss / (reml ? n - p : n);
       const sigma = Math.sqrt(sigma2);
-      const covariance = Arr.makeBy(p, (i) =>
-        Arr.makeBy(p, (j) => sigma2 * (solution.unscaledCovariance[i * p + j] ?? Number.NaN)),
+      const covariance = Array.makeBy(p, (i) =>
+        Array.makeBy(p, (j) => sigma2 * (solution.unscaledCovariance[i * p + j] ?? Number.NaN)),
       );
       const fitted = new Float64Array(n);
       Lmm.penalisedResiduals(data, theta, solution.beta, solution.u, fitted);
       const b = Kernel.effects({ factors: factors.list, q: factors.q }, theta, solution.u);
       const logLikelihood = -solution.deviance / 2;
       return Result.succeed({
-        coefficients: Array.from(solution.beta),
-        standardErrors: Arr.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
+        coefficients: globalThis.Array.from(solution.beta),
+        standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? Number.NaN)),
         covariance,
         sigma,
         random: randomSummaries(factors.list, random, theta, b, sigma),
-        theta: Array.from(theta),
+        theta: globalThis.Array.from(theta),
         isReml: reml,
         logLikelihood,
         deviance: solution.deviance,
@@ -729,13 +731,13 @@ export const predict = (
   const link = Glm.links[model.link];
   const eta = Linalg.multiplyVector(design, model.coefficients);
   return Float64Array.from(eta, (e, i) => {
-    const random = Arr.reduce(model.random, 0, (s, factor, k) => {
+    const random = Array.reduce(model.random, 0, (s, factor, k) => {
       const spec = levels[k];
       const level = spec?.levels[i] ?? -1;
       const modes = factor.modes[level];
       if (modes === undefined) return s;
       const r = modes.length;
-      return Arr.reduce(
+      return Array.reduce(
         modes,
         s,
         (t, bk, a) =>

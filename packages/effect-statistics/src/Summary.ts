@@ -18,10 +18,10 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Linalg from "./Linalg.ts";
 import * as RankKernel from "./internal/rank.ts";
@@ -72,7 +72,7 @@ const requireWeights = (
   if (weights === undefined) return;
   require(weights.length ===
     values.length, operation, `needs ${values.length} weights, got ${weights.length}`);
-  require(Array.from(weights).every(
+  require(globalThis.Array.from(weights).every(
     (w) => w >= 0 && Number.isFinite(w),
   ), operation, "weights must be finite and >= 0");
 };
@@ -340,7 +340,7 @@ export const quantiles = (
   ps: ArrayLike<number>,
   type: QuantileType = 7,
 ): Float64Array => {
-  Array.from(ps, (p) => requireProbability("quantiles", p));
+  globalThis.Array.from(ps, (p) => requireProbability("quantiles", p));
   return Kernel.quantilesInPlace(new Float64Array(values), ps, type);
 };
 
@@ -386,7 +386,7 @@ export const weightedQuantile = (
 ): number => {
   requireProbability("weightedQuantile", p);
   requireWeights("weightedQuantile", values, weights);
-  const total = Array.from(weights).reduce((s, w) => s + w, 0);
+  const total = globalThis.Array.from(weights).reduce((s, w) => s + w, 0);
   return Kernel.weightedQuantile(values, weights, Kernel.argsort(values), total, p);
 };
 
@@ -416,7 +416,10 @@ export const ecdf = (
   const order = Kernel.argsort(values);
   const sorted = Float64Array.from(order, (i) => values[i] ?? Number.NaN);
   const cumulative = new Float64Array(order.length);
-  Array.from(order).reduce((total, i, k) => (cumulative[k] = total + (weights?.[i] ?? 1)), 0);
+  globalThis.Array.from(order).reduce(
+    (total, i, k) => (cumulative[k] = total + (weights?.[i] ?? 1)),
+    0,
+  );
   const total = cumulative[order.length - 1] ?? 0;
   return (x) => {
     const k = Kernel.upperBound(sorted, x);
@@ -501,7 +504,7 @@ export const histogram = (
   requireWeights("histogram", values, options.weights);
   const bins = options.bins ?? "auto";
   const edges =
-    P.isNumber(bins) || P.isString(bins)
+    Predicate.isNumber(bins) || Predicate.isString(bins)
       ? uniformEdges(values, bins, options.range)
       : Float64Array.from(bins);
   require(edges.length >= 2 &&
@@ -524,8 +527,8 @@ const uniformEdges = (
       ? [lo0 - 0.5, hi0 + 0.5]
       : [lo0, hi0];
   const inRange =
-    range === undefined ? values : Array.from(values).filter((x) => x >= lo && x <= hi);
-  const count = P.isNumber(bins) ? bins : binCount(inRange, bins, lo, hi);
+    range === undefined ? values : globalThis.Array.from(values).filter((x) => x >= lo && x <= hi);
+  const count = Predicate.isNumber(bins) ? bins : binCount(inRange, bins, lo, hi);
   require(Number.isSafeInteger(count) &&
     count > 0, "histogram", `bin count must be a positive integer, got ${count}`);
   return Float64Array.from({ length: count + 1 }, (_, i) =>
@@ -560,7 +563,7 @@ export const covariance = (
   const w = (i: number) => options.weights?.[i] ?? 1;
   const mx = mean(x, options.weights);
   const my = mean(y, options.weights);
-  const { cross, total } = Array.from(x).reduce(
+  const { cross, total } = globalThis.Array.from(x).reduce(
     (acc, xi, i) => ({
       cross: acc.cross + w(i) * (xi - mx) * ((y[i] ?? Number.NaN) - my),
       total: acc.total + w(i),
@@ -617,8 +620,8 @@ export const covarianceMatrix = (
   options: { readonly weights?: ArrayLike<number>; readonly corrected?: boolean } = {},
 ): Linalg.Matrix => {
   const k = columns.length;
-  const entries = Arr.flatMap(Arr.range(0, k - 1), (i) =>
-    Arr.map(Arr.range(0, k - 1), (j) =>
+  const entries = Array.flatMap(Array.range(0, k - 1), (i) =>
+    Array.map(Array.range(0, k - 1), (j) =>
       j < i ? Number.NaN : covariance(columns[i] ?? [], columns[j] ?? [], options),
     ),
   );
@@ -854,10 +857,10 @@ export interface Frequencies {
  * @since 0.3.0
  */
 export const frequencies = (values: ArrayLike<number>): Frequencies => {
-  const sorted = Arr.sort(Array.from(values), Order.Number);
-  const runs = Arr.chop(sorted, (rest) => {
+  const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
+  const runs = Array.chop(sorted, (rest) => {
     const head = rest[0] ?? Number.NaN;
-    const run = Arr.takeWhile(rest, (v) => v === head);
+    const run = Array.takeWhile(rest, (v) => v === head);
     return [run, rest.slice(run.length)];
   });
   const n = sorted.length;
@@ -884,7 +887,7 @@ export const frequencies = (values: ArrayLike<number>): Frequencies => {
  */
 export const mode = (values: ArrayLike<number>): number => {
   const f = frequencies(values);
-  const best = Arr.reduce(Array.from(f.counts), -1, (b, c, i) =>
+  const best = Array.reduce(globalThis.Array.from(f.counts), -1, (b, c, i) =>
     b < 0 || c > (f.counts[b] ?? 0) ? i : b,
   );
   return f.values[best] ?? Number.NaN;
@@ -947,10 +950,10 @@ const cut = (n: number, proportion: number) => Math.floor(n * proportion);
  */
 export const trimmedMean = (values: ArrayLike<number>, proportion: number): number => {
   if (proportion >= 0.5) return median(values);
-  const sorted = Arr.sort(Array.from(values), Order.Number);
+  const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
   const k = cut(sorted.length, proportion);
   const kept = sorted.slice(k, sorted.length - k);
-  return Arr.reduce(kept, 0, (s, v) => s + v) / kept.length;
+  return Array.reduce(kept, 0, (s, v) => s + v) / kept.length;
 };
 
 /**
@@ -968,12 +971,12 @@ export const trimmedMean = (values: ArrayLike<number>, proportion: number): numb
  * @since 0.3.0
  */
 export const winsorizedMean = (values: ArrayLike<number>, proportion: number): number => {
-  const sorted = Arr.sort(Array.from(values), Order.Number);
+  const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
   const n = sorted.length;
   const k = cut(n, proportion);
   const lo = sorted[k] ?? Number.NaN;
   const hi = sorted[n - 1 - k] ?? Number.NaN;
-  return Arr.reduce(sorted, 0, (s, v) => s + Math.min(hi, Math.max(lo, v))) / n;
+  return Array.reduce(sorted, 0, (s, v) => s + Math.min(hi, Math.max(lo, v))) / n;
 };
 
 /**

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import { assemble, committed, modules, render } from "./wasm/assemble.ts";
 import * as FftWat from "./wasm/fftWat.ts";
@@ -19,6 +19,6 @@ describe("WebAssembly kernels", () => {
 
   it("fft.wat is what tests/wasm/fftWat.ts generates", () => {
     assert.strictEqual(FftWat.committed(), FftWat.render());
-    assert.isTrue(Arr.contains(modules(), "fft"));
+    assert.isTrue(Array.contains(modules(), "fft"));
   });
 });

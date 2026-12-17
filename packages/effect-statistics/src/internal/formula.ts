@@ -7,13 +7,13 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 export type Expr =
   | { readonly _tag: "Num"; readonly value: number; readonly text: string }
@@ -169,16 +169,16 @@ const PRECEDENCE = HashMap.make(
 
 /** R's deparse of an expression: spaces around `+ - * / |`, none around `^` and `:`. */
 export const deparse = (e: Expr): string => {
-  if (P.isTagged(e, "Num")) return e.text;
-  if (P.isTagged(e, "Var"))
+  if (Predicate.isTagged(e, "Num")) return e.text;
+  if (Predicate.isTagged(e, "Var"))
     return /^[A-Za-z.][A-Za-z0-9_.]*$/.test(e.name) ? e.name : `\`${e.name}\``;
-  if (P.isTagged(e, "Call")) return `${e.fn}(${e.args.map(deparse).join(", ")})`;
-  if (P.isTagged(e, "Paren")) return `(${deparse(e.inner)})`;
-  if (P.isTagged(e, "Unary")) return `${e.op}${deparse(e.operand)}`;
+  if (Predicate.isTagged(e, "Call")) return `${e.fn}(${e.args.map(deparse).join(", ")})`;
+  if (Predicate.isTagged(e, "Paren")) return `(${deparse(e.inner)})`;
+  if (Predicate.isTagged(e, "Unary")) return `${e.op}${deparse(e.operand)}`;
   const tight = e.op === "^" || e.op === ":";
   const side = (x: Expr, right: boolean) => {
     const inner = deparse(x);
-    if (!P.isTagged(x, "Binary")) return inner;
+    if (!Predicate.isTagged(x, "Binary")) return inner;
     const p = Option.getOrElse(HashMap.get(PRECEDENCE, x.op), () => 0);
     const q = Option.getOrElse(HashMap.get(PRECEDENCE, e.op), () => 0);
     return p < q || (p === q && right && !tight) ? `(${inner})` : inner;
@@ -220,7 +220,7 @@ const union = (a: ReadonlyArray<Term>, b: ReadonlyArray<Term>): Array<Term> => {
 const cross = (a: ReadonlyArray<Term>, b: ReadonlyArray<Term>): Array<Term> =>
   union(
     [],
-    a.flatMap((x) => b.map((y) => Arr.sort(Arr.dedupe([...x, ...y]), Order.Number))),
+    a.flatMap((x) => b.map((y) => Array.sort(Array.dedupe([...x, ...y]), Order.Number))),
   );
 
 const EMPTY: Terms = { terms: [], intercept: Option.none(), bars: [] };
@@ -231,28 +231,29 @@ const EMPTY: Terms = { terms: [], intercept: Option.none(), bars: [] };
  */
 // fallow-ignore-next-line complexity -- one case per formula operator
 export const expand = (e: Expr, intern: (v: Expr) => number): Terms => {
-  if (P.isTagged(e, "Num")) {
+  if (Predicate.isTagged(e, "Num")) {
     if (e.value === 1) return { ...EMPTY, intercept: Option.some(true) };
     if (e.value === 0) return { ...EMPTY, intercept: Option.some(false) };
     throw new ParseError(`a number in a formula must be 0 or 1, not ${e.text}`, 0);
   }
-  if (P.isTagged(e, "Paren")) {
-    if (P.isTagged(e.inner, "Binary") && (e.inner.op === "|" || e.inner.op === "||"))
+  if (Predicate.isTagged(e, "Paren")) {
+    if (Predicate.isTagged(e.inner, "Binary") && (e.inner.op === "|" || e.inner.op === "||"))
       return {
         ...EMPTY,
         bars: [{ lhs: e.inner.left, group: e.inner.right, separate: e.inner.op === "||" }],
       };
     return expand(e.inner, intern);
   }
-  if (P.isTagged(e, "Var") || P.isTagged(e, "Call")) return { ...EMPTY, terms: [[intern(e)]] };
-  if (P.isTagged(e, "Unary")) {
+  if (Predicate.isTagged(e, "Var") || Predicate.isTagged(e, "Call"))
+    return { ...EMPTY, terms: [[intern(e)]] };
+  if (Predicate.isTagged(e, "Unary")) {
     const inner = expand(e.operand, intern);
     if (e.op === "+") return inner;
     return { terms: [], intercept: Option.map(inner.intercept, (b) => !b), bars: [] };
   }
   const left = expand(e.left, intern);
   if (e.op === "^") {
-    if (!P.isTagged(e.right, "Num"))
+    if (!Predicate.isTagged(e.right, "Num"))
       throw new ParseError("the power in a formula must be a number", 0);
     const degree = e.right.value;
     let terms = left.terms;
@@ -287,7 +288,7 @@ export const expand = (e: Expr, intern: (v: Expr) => number): Terms => {
       bars,
     };
   if (e.op === "/") {
-    const all = [Arr.sort(Arr.dedupe(left.terms.flat()), Order.Number)];
+    const all = [Array.sort(Array.dedupe(left.terms.flat()), Order.Number)];
     return { terms: union(left.terms, cross(all, right.terms)), intercept: Option.none(), bars };
   }
   throw new ParseError(`"${e.op}" belongs inside parentheses`, 0);
@@ -307,15 +308,15 @@ export const ordered = (terms: ReadonlyArray<Term>): Array<Term> =>
  */
 const code = (terms: ReadonlyArray<Term>, index: number, v: number): 1 | 2 => {
   const rest = terms[index]!.filter((u) => u !== v);
-  if (Arr.isReadonlyArrayEmpty(rest)) return 1;
+  if (Array.isReadonlyArrayEmpty(rest)) return 1;
   for (let j = 0; j < index; j++) if (rest.every((u) => terms[j]!.includes(u))) return 1;
   return 2;
 };
 
 /** lme4's expansion of `/` in a grouping: `a/b` groups by `b:a`, then `a`. */
 export const groupings = (group: Expr): Array<Expr> => {
-  if (P.isTagged(group, "Paren")) return groupings(group.inner);
-  if (P.isTagged(group, "Binary") && group.op === "/") {
+  if (Predicate.isTagged(group, "Paren")) return groupings(group.inner);
+  if (Predicate.isTagged(group, "Binary") && group.op === "/") {
     const outer = groupings(group.left);
     const nested = outer[0]!;
     return [
@@ -333,9 +334,9 @@ export const groupings = (group: Expr): Array<Expr> => {
 
 /** The variables an interaction of groupings multiplies: `g:h` → `[g, h]`. */
 export const factorsOf = (group: Expr): Array<Expr> =>
-  P.isTagged(group, "Binary") && group.op === ":"
+  Predicate.isTagged(group, "Binary") && group.op === ":"
     ? [...factorsOf(group.left), ...factorsOf(group.right)]
-    : P.isTagged(group, "Paren")
+    : Predicate.isTagged(group, "Paren")
       ? factorsOf(group.inner)
       : [group];
 
@@ -384,10 +385,10 @@ const factor = (
   numeric: boolean,
 ): Value => {
   const levels = Option.getOrElse(order, () => {
-    const unique = Arr.dedupe(labels);
+    const unique = Array.dedupe(labels);
     return numeric
-      ? Arr.sort(unique, Order.mapInput(Order.Number, Number))
-      : Arr.sort(unique, Order.String);
+      ? Array.sort(unique, Order.mapInput(Order.Number, Number))
+      : Array.sort(unique, Order.String);
   });
   const index = MutableHashMap.make(...levels.map((l, i) => [l, i] as const));
   const codes = Int32Array.from(labels, (l) => {
@@ -410,21 +411,22 @@ export const evaluate = (
   const order = Option.fromUndefinedOr(settings.levels[name]);
   const numeric = (x: Expr): Float64Array => {
     const v = evaluate(x, data, n, settings);
-    if (P.isTagged(v, "Factor"))
+    if (Predicate.isTagged(v, "Factor"))
       throw new ParseError(`${deparse(x)} is categorical, so arithmetic on it is undefined`, 0);
     return v.values;
   };
-  if (P.isTagged(e, "Num")) return { _tag: "Numeric", values: new Float64Array(n).fill(e.value) };
-  if (P.isTagged(e, "Var")) {
+  if (Predicate.isTagged(e, "Num"))
+    return { _tag: "Numeric", values: new Float64Array(n).fill(e.value) };
+  if (Predicate.isTagged(e, "Var")) {
     const column = data[e.name];
     if (column === undefined) throw new ParseError(`no column named ${e.name}`, 0);
     if (column.length !== n)
       throw new ParseError(`column ${e.name} has ${column.length} rows, not ${n}`, 0);
     const first = column[0];
     const labels = (f: (v: Column[number]) => string) =>
-      Array.from({ length: n }, (_, i) => f(column[i]!));
-    if (P.isString(first)) return factor(name, labels(String), order, false);
-    if (P.isBoolean(first))
+      globalThis.Array.from({ length: n }, (_, i) => f(column[i]!));
+    if (Predicate.isString(first)) return factor(name, labels(String), order, false);
+    if (Predicate.isBoolean(first))
       return factor(
         name,
         labels((v) => (v === true ? "TRUE" : "FALSE")),
@@ -437,12 +439,12 @@ export const evaluate = (
       values: Float64Array.from({ length: n }, (_, i) => Number(column[i])),
     };
   }
-  if (P.isTagged(e, "Paren")) return evaluate(e.inner, data, n, settings);
-  if (P.isTagged(e, "Unary")) {
+  if (Predicate.isTagged(e, "Paren")) return evaluate(e.inner, data, n, settings);
+  if (Predicate.isTagged(e, "Unary")) {
     const v = numeric(e.operand);
     return { _tag: "Numeric", values: e.op === "-" ? v.map((x) => -x) : v };
   }
-  if (P.isTagged(e, "Binary")) {
+  if (Predicate.isTagged(e, "Binary")) {
     const f = Option.getOrUndefined(HashMap.get(ARITHMETIC, e.op));
     if (f === undefined) throw new ParseError(`"${e.op}" is not arithmetic`, 0);
     const a = numeric(e.left);
@@ -455,16 +457,16 @@ export const evaluate = (
   if (e.fn === "I") return { _tag: "Numeric", values: numeric(arg) };
   if (e.fn === "factor") {
     const v = evaluate(arg, data, n, { ...settings, levels: {} });
-    if (P.isTagged(v, "Factor"))
+    if (Predicate.isTagged(v, "Factor"))
       return Option.isSome(order)
         ? factor(
             name,
-            Array.from(v.codes, (c) => v.levels[c]!),
+            globalThis.Array.from(v.codes, (c) => v.levels[c]!),
             order,
             false,
           )
         : v;
-    return factor(name, Array.from(v.values, String), order, true);
+    return factor(name, globalThis.Array.from(v.values, String), order, true);
   }
   const f = Option.getOrUndefined(HashMap.get(NUMERIC, e.fn));
   if (f === undefined) throw new ParseError(`unknown function ${e.fn}()`, 0);
@@ -473,7 +475,7 @@ export const evaluate = (
 
 /** Keeps rows `rows` of a value. */
 export const subset = (v: Value, rows: Int32Array): Value =>
-  P.isTagged(v, "Numeric")
+  Predicate.isTagged(v, "Numeric")
     ? { _tag: "Numeric", values: Float64Array.from(rows, (i) => v.values[i]!) }
     : { ...v, codes: Int32Array.from(rows, (i) => v.codes[i]!) };
 
@@ -485,7 +487,7 @@ interface Block {
 }
 
 const pieces = (name: string, v: Value, coding: 1 | 2, contrast: "treatment" | "sum"): Block => {
-  if (P.isTagged(v, "Numeric")) return { names: [name], columns: [v.values] };
+  if (Predicate.isTagged(v, "Numeric")) return { names: [name], columns: [v.values] };
   const { levels, codes } = v;
   if (levels.length < 2) throw new ParseError(`${name} needs at least two levels for contrasts`, 0);
   if (coding === 2)
@@ -536,7 +538,7 @@ export const modelMatrix = (
   if (!intercept)
     outer: for (let i = 0; i < terms.length; i++)
       for (let j = 0; j < terms[i]!.length; j++)
-        if (P.isTagged(values[terms[i]![j]!]!, "Factor")) {
+        if (Predicate.isTagged(values[terms[i]![j]!]!, "Factor")) {
           codes[i]![j] = 2;
           break outer;
         }

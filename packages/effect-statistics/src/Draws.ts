@@ -15,8 +15,8 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Kernel from "./internal/draws.ts";
 import * as Summary from "./internal/summary.ts";
@@ -116,9 +116,9 @@ export const fromRows = (
   rows: ReadonlyArray<ArrayLike<number>>,
 ): Draws => {
   const k = parameters.length;
-  require(Arr.every(rows, (r) => r.length === k), `every row needs ${k} values`);
+  require(Array.every(rows, (r) => r.length === k), `every row needs ${k} values`);
   const data = new Float64Array(rows.length * k);
-  Arr.forEach(rows, (r, i) => data.set(Array.from(r), i * k));
+  Array.forEach(rows, (r, i) => data.set(globalThis.Array.from(r), i * k));
   return make(1, rows.length, parameters, data);
 };
 
@@ -143,14 +143,14 @@ export const fromChains = (
 ): Draws => {
   const k = parameters.length;
   const n = chains[0]?.[0]?.length ?? 0;
-  require(Arr.every(
+  require(Array.every(
     chains,
-    (c) => c.length === k && Arr.every(c, (col) => col.length === n),
+    (c) => c.length === k && Array.every(c, (col) => col.length === n),
   ), `every chain needs ${k} columns of ${n} draws`);
   const d = make(chains.length, n, parameters);
-  Arr.forEach(chains, (c, ci) =>
-    Arr.forEach(c, (col, p) =>
-      Arr.forEach(Arr.range(0, n - 1), (i) => {
+  Array.forEach(chains, (c, ci) =>
+    Array.forEach(c, (col, p) =>
+      Array.forEach(Array.range(0, n - 1), (i) => {
         d.data[(ci * n + i) * k + p] = col[i] ?? 0;
       }),
     ),
@@ -179,13 +179,13 @@ export const concat = (parts: ReadonlyArray<Draws>, along: "draws" | "chains" = 
   require(first !== undefined, "needs at least one part");
   const parameters = first?.parameters ?? [];
   const k = parameters.length;
-  require(Arr.every(
+  require(Array.every(
     parts,
     (d) => d.parameters.join("\u0000") === parameters.join("\u0000"),
   ), "every part needs the same parameters");
   if (along === "chains") {
     const n = first?.draws ?? 0;
-    require(Arr.every(parts, (d) => d.draws === n), "every part needs the same number of draws");
+    require(Array.every(parts, (d) => d.draws === n), "every part needs the same number of draws");
     const data = new Float64Array(parts.reduce((s, d) => s + d.data.length, 0));
     parts.reduce((at, d) => {
       data.set(d.data, at);
@@ -199,10 +199,10 @@ export const concat = (parts: ReadonlyArray<Draws>, along: "draws" | "chains" = 
     );
   }
   const chains = first?.chains ?? 1;
-  require(Arr.every(parts, (d) => d.chains === chains), "every part needs the same chains");
+  require(Array.every(parts, (d) => d.chains === chains), "every part needs the same chains");
   const draws = parts.reduce((s, d) => s + d.draws, 0);
   const out = make(chains, draws, parameters);
-  Arr.forEach(Arr.range(0, chains - 1), (c) =>
+  Array.forEach(Array.range(0, chains - 1), (c) =>
     parts.reduce((at, d) => {
       out.data.set(d.data.subarray(c * d.draws * k, (c + 1) * d.draws * k), (c * draws + at) * k);
       return at + d.draws;
@@ -212,7 +212,7 @@ export const concat = (parts: ReadonlyArray<Draws>, along: "draws" | "chains" = 
 };
 
 const indexOf = (d: Draws, parameter: string | number): number => {
-  const i = P.isNumber(parameter) ? parameter : d.parameters.indexOf(parameter);
+  const i = Predicate.isNumber(parameter) ? parameter : d.parameters.indexOf(parameter);
   require(i >= 0 && i < d.parameters.length, `no parameter ${parameter}`);
   return i;
 };
@@ -233,7 +233,7 @@ const indexOf = (d: Draws, parameter: string | number): number => {
 export const chainsOf = (d: Draws, parameter: string | number): Array<Float64Array> => {
   const p = indexOf(d, parameter);
   const k = d.parameters.length;
-  return Arr.makeBy(d.chains, (c) =>
+  return Array.makeBy(d.chains, (c) =>
     Float64Array.from({ length: d.draws }, (_, i) => d.data[(c * d.draws + i) * k + p] ?? 0),
   );
 };
@@ -299,7 +299,7 @@ export const derive = (d: Draws, name: string, f: (row: Float64Array) => number)
 export const probability = (d: Draws, event: (row: Float64Array) => boolean): number => {
   const k = d.parameters.length;
   const total = d.chains * d.draws;
-  const hits = Arr.reduce(Arr.range(0, total - 1), 0, (s, i) =>
+  const hits = Array.reduce(Array.range(0, total - 1), 0, (s, i) =>
     event(d.data.subarray(i * k, (i + 1) * k)) ? s + 1 : s,
   );
   return total === 0 ? Number.NaN : hits / total;
@@ -323,15 +323,15 @@ export const probability = (d: Draws, event: (row: Float64Array) => boolean): nu
 export const countDistribution = (d: Draws, count: (row: Float64Array) => number): Float64Array => {
   const k = d.parameters.length;
   const total = d.chains * d.draws;
-  const counts = Arr.makeBy(Math.max(total, 1), (i) =>
+  const counts = Array.makeBy(Math.max(total, 1), (i) =>
     i < total ? count(d.data.subarray(i * k, (i + 1) * k)) : 0,
   );
-  require(Arr.every(
+  require(Array.every(
     counts,
     (c) => Number.isInteger(c) && c >= 0,
   ), "counts must be non-negative integers");
   const out = new Float64Array(Math.max(...counts) + 1);
-  Arr.forEach(counts.slice(0, total), (c) => {
+  Array.forEach(counts.slice(0, total), (c) => {
     out[c] = (out[c] ?? 0) + 1 / total;
   });
   return out;
@@ -353,7 +353,7 @@ export type IntervalKind = "central" | "hdi";
  * ```ts
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  *
- * const d = Draws.fromRows(["x"], Array.from({ length: 101 }, (_, i) => [i]))
+ * const d = Draws.fromRows(["x"], globalThis.Array.from({ length: 101 }, (_, i) => [i]))
  * Draws.interval(d, "x", 0.9) // [5, 95]
  * ```
  *
@@ -408,7 +408,7 @@ export const rhat = (d: Draws, parameter: string | number): number => {
  * ```ts
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  *
- * const d = Draws.fromRows(["x"], Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
+ * const d = Draws.fromRows(["x"], globalThis.Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
  * Draws.essBulk(d, "x")
  * ```
  *
@@ -426,7 +426,7 @@ export const essBulk = (d: Draws, parameter: string | number): number =>
  * ```ts
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  *
- * const d = Draws.fromRows(["x"], Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
+ * const d = Draws.fromRows(["x"], globalThis.Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
  * Draws.essTail(d, "x")
  * ```
  *
@@ -450,7 +450,7 @@ export const essTail = (d: Draws, parameter: string | number): number => {
  * ```ts
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  *
- * const d = Draws.fromRows(["x"], Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
+ * const d = Draws.fromRows(["x"], globalThis.Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
  * Draws.mcseMean(d, "x") // ≈ 0.07
  * ```
  *
@@ -507,7 +507,7 @@ export type ParameterSummary = typeof ParameterSummary.Type;
  * ```ts
  * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
  *
- * const d = Draws.fromRows(["x"], Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
+ * const d = Draws.fromRows(["x"], globalThis.Array.from({ length: 100 }, (_, i) => [Math.sin(i * 7.1)]))
  * Draws.summarise(d)[0]?.median
  * ```
  *
@@ -515,7 +515,7 @@ export type ParameterSummary = typeof ParameterSummary.Type;
  * @since 0.2.0
  */
 export const summarise = (d: Draws): Array<ParameterSummary> =>
-  Arr.map(d.parameters, (parameter) => {
+  Array.map(d.parameters, (parameter) => {
     const all = values(d, parameter);
     const m = Summary.accumulate(all);
     const sorted = Summary.sortedCopy(all);

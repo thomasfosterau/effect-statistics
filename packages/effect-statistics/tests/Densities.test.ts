@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Distribution from "../src/Distribution.ts";
 import * as Linalg from "../src/Linalg.ts";
 import fixtures from "./fixtures/distributions.json" with { type: "json" };
@@ -36,16 +36,16 @@ const simpson = (f: (x: number) => number, a: number, b: number, n = 20_000) => 
   const h = (b - a) / n;
   return (
     (h / 3) *
-    Arr.makeBy(n + 1, (i) => (i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2) * f(a + i * h)).reduce(
-      (s, x) => s + x,
-      0,
-    )
+    Array.makeBy(
+      n + 1,
+      (i) => (i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2) * f(a + i * h),
+    ).reduce((s, x) => s + x, 0)
   );
 };
 
 describe("Distribution densities, CDFs and quantiles", () => {
   it("Student t quantiles match mpmath, deep tails and the centre included", () =>
-    Arr.forEach(studentTQuantiles, ({ df, r, t }) => {
+    Array.forEach(studentTQuantiles, ({ df, r, t }) => {
       const d = Distribution.studentT(df);
       // At ν = 1e8 the tail itself is good to only about 1e-9.
       const tolerance = df > 1e6 ? 1e-9 : 1e-14;
@@ -54,19 +54,19 @@ describe("Distribution densities, CDFs and quantiles", () => {
     }));
 
   it("match SciPy on every family, tails included", () =>
-    Arr.forEach(fixtures, (fixture) => {
+    Array.forEach(fixtures, (fixture) => {
       if (!isFamily(fixture.name)) return assert.fail(`unknown family ${fixture.name}`);
       const d = constructors[fixture.name](fixture.params);
       const label = `${fixture.name}(${fixture.params.join(", ")})`;
       if (fixture.mean !== null) assertClose(d.mean, fixture.mean, 1e-12, `${label} mean`);
       if (fixture.variance !== null)
         assertClose(d.variance, fixture.variance, 1e-12, `${label} variance`);
-      Arr.forEach(fixture.points, ({ cdf, logDensity, survival, x }) => {
+      Array.forEach(fixture.points, ({ cdf, logDensity, survival, x }) => {
         assertClose(d.logDensity(x), logDensity, 1e-11, `${label} logDensity(${x})`);
         assertClose(d.cdf(x), cdf, 1e-10, `${label} cdf(${x})`);
         assertClose(d.survival(x), survival, 1e-10, `${label} survival(${x})`);
       });
-      Arr.forEach(fixture.quantiles, ({ inverseSurvival, p, quantile }) => {
+      Array.forEach(fixture.quantiles, ({ inverseSurvival, p, quantile }) => {
         assertClose(d.quantile(p), quantile, 1e-10, `${label} quantile(${p})`);
         assertClose(d.inverseSurvival(p), inverseSurvival, 1e-10, `${label} inverseSurvival(${p})`);
       });
@@ -81,9 +81,9 @@ describe("Distribution densities, CDFs and quantiles", () => {
       [Distribution.lognormal(0, 0.5), 0, 30],
       [Distribution.pareto(4, 1), 1, 200],
     ] as const;
-    Arr.forEach(cases, ([d, lo, hi]) => {
+    Array.forEach(cases, ([d, lo, hi]) => {
       assert.closeTo(simpson(d.density, lo, hi), 1, 2e-4, `${d._tag} integrates to one`);
-      Arr.forEach([1e-8, 0.01, 0.3, 0.5, 0.8, 0.999], (p) =>
+      Array.forEach([1e-8, 0.01, 0.3, 0.5, 0.8, 0.999], (p) =>
         assert.closeTo(
           d.cdf(d.quantile(p)),
           p,
@@ -102,15 +102,15 @@ describe("Distribution densities, CDFs and quantiles", () => {
       Distribution.hypergeometric(50, 20, 15),
       Distribution.categorical([1, 0, 3, 2]),
     ];
-    Arr.forEach(cases, (d) => {
-      const ks = Arr.range(0, 200);
+    Array.forEach(cases, (d) => {
+      const ks = Array.range(0, 200);
       assert.closeTo(
-        Arr.reduce(ks, 0, (s, k) => s + d.density(k)),
+        Array.reduce(ks, 0, (s, k) => s + d.density(k)),
         1,
         1e-12,
         `${d._tag} sums to one`,
       );
-      Arr.forEach(ks.slice(0, 40), (k) => {
+      Array.forEach(ks.slice(0, 40), (k) => {
         const p = d.cdf(k);
         // Within 64 ulps of 1 the CDF cannot tell neighbours apart; R's quantiles share the fuzz.
         if (p > 0 && p < 1 - 1e-10 && d.density(k) > 0)
@@ -132,7 +132,7 @@ describe("Distribution densities, CDFs and quantiles", () => {
       Distribution.hypergeometric(2_000, 1_100, 200),
       Distribution.hypergeometric(30, 29, 10),
     ];
-    Arr.forEach(cases, (d, i) => {
+    Array.forEach(cases, (d, i) => {
       const n = 100_000;
       const { mean, variance } = moments(d.fill(seeded(700 + i), new Float64Array(n)));
       assert.isAtMost(
@@ -153,7 +153,7 @@ describe("Distribution densities, CDFs and quantiles", () => {
     assert.isAbove(tail.mean, 10);
     assert.closeTo(tail.mean, 10.0981, 1e-3);
     const draws = tail.fill(seeded(1), new Float64Array(1000));
-    assert.isTrue(Arr.every(Array.from(draws), (x) => x >= 10 && x < 12));
+    assert.isTrue(Array.every(globalThis.Array.from(draws), (x) => x >= 10 && x < 12));
     assert.closeTo(tail.cdf(tail.quantile(0.4)), 0.4, 1e-9);
 
     const swing = Distribution.truncated(Distribution.normal(0, 8), -20, 20);
@@ -218,16 +218,16 @@ describe("Distribution densities, CDFs and quantiles", () => {
     );
     assert.strictEqual(m.logDensity([1, 2, 6]), -Infinity);
     const source = seeded(5);
-    const draws = Arr.makeBy(20_000, () => m.sample(source));
-    assert.isTrue(Arr.every(draws, (x) => x.reduce((s, v) => s + v, 0) === 10));
+    const draws = Array.makeBy(20_000, () => m.sample(source));
+    assert.isTrue(Array.every(draws, (x) => x.reduce((s, v) => s + v, 0) === 10));
     assert.closeTo(draws.reduce((s, x) => s + (x[2] ?? 0), 0) / draws.length, 7, 0.05);
 
     const dm = Distribution.dirichletMultinomial(4, [1, 1]);
     // With unit concentrations every split of 4 is equally likely.
-    Arr.forEach([0, 1, 2, 3, 4], (k) =>
+    Array.forEach([0, 1, 2, 3, 4], (k) =>
       assert.closeTo(Math.exp(dm.logDensity([k, 4 - k])), 0.2, 1e-12),
     );
-    const spread = Arr.makeBy(20_000, () => dm.sample(source)[0] ?? 0);
+    const spread = Array.makeBy(20_000, () => dm.sample(source)[0] ?? 0);
     assert.closeTo(spread.reduce((s, x) => s + x, 0) / spread.length, 2, 0.05);
 
     const dirichlet = Distribution.dirichlet([2, 3]);
@@ -247,15 +247,15 @@ describe("Distribution densities, CDFs and quantiles", () => {
     const mvn = Distribution.multivariateNormal([1, -2, 0.5], covariance);
     const source = seeded(6);
     const n = 100_000;
-    const draws = Arr.makeBy(n, () => mvn.sample(source));
-    const mean = Arr.map([0, 1, 2], (j) => draws.reduce((s, x) => s + (x[j] ?? 0), 0) / n);
-    Arr.forEach([0, 1, 2], (i) => {
+    const draws = Array.makeBy(n, () => mvn.sample(source));
+    const mean = Array.map([0, 1, 2], (j) => draws.reduce((s, x) => s + (x[j] ?? 0), 0) / n);
+    Array.forEach([0, 1, 2], (i) => {
       assert.closeTo(
         mean[i] ?? 0,
         mvn.mean[i] ?? 0,
         5 * Math.sqrt(Linalg.get(covariance, i, i) / n),
       );
-      Arr.forEach([0, 1, 2], (j) => {
+      Array.forEach([0, 1, 2], (j) => {
         const c =
           draws.reduce(
             (s, x) => s + ((x[i] ?? 0) - (mean[i] ?? 0)) * ((x[j] ?? 0) - (mean[j] ?? 0)),
@@ -280,7 +280,7 @@ describe("Distribution densities, CDFs and quantiles", () => {
     // A one-dimensional t matches the univariate Student-t.
     const t = Distribution.multivariateT(4, [1], Linalg.fromRows([[9]]));
     assert.closeTo(t.logDensity([2.5]), Distribution.studentT(4, 1, 3).logDensity(2.5), 1e-13);
-    const tDraws = Arr.makeBy(50_000, () => t.sample(source)[0] ?? 0);
+    const tDraws = Array.makeBy(50_000, () => t.sample(source)[0] ?? 0);
     const tMean = tDraws.reduce((s, x) => s + x, 0) / tDraws.length;
     assert.closeTo(tMean, 1, 5 * Math.sqrt(18 / tDraws.length));
     assert.throws(

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Distribution from "../src/Distribution.ts";
 import * as Draws from "../src/Draws.ts";
@@ -17,10 +17,10 @@ const assertRelative = (actual: number, expected: number, tolerance: number, lab
 
 describe("Draws", () => {
   it("diagnostics match R's posterior::summarise_draws", () =>
-    Arr.forEach(fixtures, (c) => {
+    Array.forEach(fixtures, (c) => {
       const d = Draws.fromChains(
         ["x"],
-        Arr.map(c.chains, (chain) => [chain]),
+        Array.map(c.chains, (chain) => [chain]),
       );
       const [s] = Draws.summarise(d);
       if (s === undefined) return assert.fail("no summary");
@@ -38,13 +38,13 @@ describe("Draws", () => {
   it("intervals, event probabilities and count distributions", () => {
     const d = Draws.fromRows(
       ["x"],
-      Arr.makeBy(101, (i) => [i]),
+      Array.makeBy(101, (i) => [i]),
     );
     assert.deepStrictEqual(Draws.interval(d, "x", 0.9), [5, 95]);
     // The HDI of a right-skewed sample hugs the mode.
     const skewed = Draws.fromRows(
       ["y"],
-      Arr.makeBy(1000, (i) => [-Math.log(1 - (i + 0.5) / 1000)]),
+      Array.makeBy(1000, (i) => [-Math.log(1 - (i + 0.5) / 1000)]),
     );
     const [lo, hi] = Draws.interval(skewed, "y", 0.9, "hdi");
     assert.isBelow(lo, 0.001);
@@ -55,7 +55,7 @@ describe("Draws", () => {
     );
     const seats = Draws.countDistribution(d, (r) => Math.floor((r[0] ?? 0) / 25));
     assert.deepStrictEqual(
-      Array.from(seats, (p) => Math.round(p * 101)),
+      globalThis.Array.from(seats, (p) => Math.round(p * 101)),
       [25, 25, 25, 25, 1],
     );
   });
@@ -69,12 +69,12 @@ describe("Draws", () => {
       ],
     );
     const b = Draws.fromRows(["x", "y"], [[5, 6]]);
-    assert.deepStrictEqual(Array.from(Draws.concat([a, b]).data), [1, 2, 3, 4, 5, 6]);
+    assert.deepStrictEqual(globalThis.Array.from(Draws.concat([a, b]).data), [1, 2, 3, 4, 5, 6]);
     const chains = Draws.concat([a, a], "chains");
     assert.strictEqual(chains.chains, 2);
-    assert.deepStrictEqual(Array.from(Draws.values(chains, "y")), [2, 4, 2, 4]);
+    assert.deepStrictEqual(globalThis.Array.from(Draws.values(chains, "y")), [2, 4, 2, 4]);
     const sum = Draws.derive(a, "sum", (r) => (r[0] ?? 0) + (r[1] ?? 0));
-    assert.deepStrictEqual(Array.from(Draws.values(sum, "sum")), [3, 7]);
+    assert.deepStrictEqual(globalThis.Array.from(Draws.values(sum, "sum")), [3, 7]);
     assert.throws(() => Draws.values(a, "z"), Draws.DrawsError);
   });
 });
@@ -96,7 +96,7 @@ describe("MonteCarlo", () => {
   it("a run split into slices equals the whole run", () => {
     const whole = MonteCarlo.run({ ...simulation, draws: 1000 });
     const slices = Draws.concat(
-      Arr.map([0, 250, 500, 750], (from) => MonteCarlo.run({ ...simulation, draws: 250, from })),
+      Array.map([0, 250, 500, 750], (from) => MonteCarlo.run({ ...simulation, draws: 250, from })),
     );
     assert.deepStrictEqual(slices.data, whole.data);
   });

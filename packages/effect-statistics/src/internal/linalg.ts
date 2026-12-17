@@ -5,7 +5,7 @@
  * @internal
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Simd from "./simd.ts";
@@ -1823,8 +1823,8 @@ const sortEigen = (
   vector: (j: number, r: number) => number,
   n: number,
 ): Eigen => {
-  const order = Arr.sort(
-    Arr.makeBy(n, (i) => i),
+  const order = Array.sort(
+    Array.makeBy(n, (i) => i),
     Order.mapInput(Order.Number, (i: number) => values[i]!),
   );
   const vectors = new Float64Array(n * n);

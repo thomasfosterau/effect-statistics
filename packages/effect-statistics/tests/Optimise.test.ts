@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Linalg from "../src/Linalg.ts";
 import * as Optimise from "../src/Optimise.ts";
@@ -8,7 +8,7 @@ import { assertSuccess } from "./helpers/result.ts";
 import { seeded } from "./helpers/source.ts";
 
 const rosenbrockValue = (x: ArrayLike<number>) =>
-  Arr.reduce(Arr.range(0, x.length - 2), 0, (s, i) => {
+  Array.reduce(Array.range(0, x.length - 2), 0, (s, i) => {
     const a = x[i] ?? 0;
     const b = x[i + 1] ?? 0;
     return s + 100 * (b - a * a) ** 2 + (1 - a) ** 2;
@@ -16,7 +16,7 @@ const rosenbrockValue = (x: ArrayLike<number>) =>
 
 const rosenbrock: Optimise.Objective = (x, g) => {
   g.fill(0);
-  Arr.forEach(Arr.range(0, x.length - 2), (i) => {
+  Array.forEach(Array.range(0, x.length - 2), (i) => {
     const a = x[i] ?? 0;
     const b = x[i + 1] ?? 0;
     g[i] = (g[i] ?? 0) - 400 * a * (b - a * a) - 2 * (1 - a);
@@ -36,7 +36,7 @@ const rosenbrock2: Optimise.SecondOrderObjective = (x, g, h) => {
 };
 
 const assertNear = (actual: ArrayLike<number>, expected: ArrayLike<number>, tolerance: number) =>
-  Arr.forEach(Array.from(expected), (e, i) =>
+  Array.forEach(globalThis.Array.from(expected), (e, i) =>
     assert.closeTo(actual[i] ?? Number.NaN, e, tolerance, `entry ${i}`),
   );
 
@@ -46,12 +46,12 @@ const logistic = (rows: ReadonlyArray<ReadonlyArray<number>>, ys: ReadonlyArray<
   const objective: Optimise.SecondOrderObjective = (beta, g, h) => {
     g.fill(0);
     h.fill(0);
-    return Arr.reduce(Arr.zip(rows, ys), 0, (nll, [row, y]) => {
-      const eta = Arr.reduce(row, 0, (s, v, j) => s + v * (beta[j] ?? 0));
+    return Array.reduce(Array.zip(rows, ys), 0, (nll, [row, y]) => {
+      const eta = Array.reduce(row, 0, (s, v, j) => s + v * (beta[j] ?? 0));
       const mu = Special.expit(eta);
-      Arr.forEach(row, (v, j) => {
+      Array.forEach(row, (v, j) => {
         g[j] = (g[j] ?? 0) + (mu - y) * v;
-        Arr.forEach(row, (u, k) => {
+        Array.forEach(row, (u, k) => {
           h[j * p + k] = (h[j * p + k] ?? 0) + mu * (1 - mu) * v * u;
         });
       });
@@ -78,12 +78,12 @@ describe("Optimise", () => {
     const ten = assertSuccess(
       Optimise.lbfgs(
         rosenbrock,
-        Arr.makeBy(10, (i) => (i % 2 ? 1 : -1.2)),
+        Array.makeBy(10, (i) => (i % 2 ? 1 : -1.2)),
       ),
     );
     assertNear(
       ten.x,
-      Arr.makeBy(10, () => 1),
+      Array.makeBy(10, () => 1),
       1e-6,
     );
     assert.isBelow(ten.iterations, 200);
@@ -104,8 +104,8 @@ describe("Optimise", () => {
 
   it("L-BFGS and Newton agree on a logistic likelihood", () => {
     const source = seeded(3);
-    const rows = Arr.makeBy(400, () => [1, source.nextDouble() * 4 - 2, source.nextDouble()]);
-    const ys = Arr.map(rows, ([, a = 0, b = 0]) =>
+    const rows = Array.makeBy(400, () => [1, source.nextDouble() * 4 - 2, source.nextDouble()]);
+    const ys = Array.map(rows, ([, a = 0, b = 0]) =>
       source.nextDouble() < Special.expit(-0.5 + 1.3 * a - 2 * b) ? 1 : 0,
     );
     const second = logistic(rows, ys);

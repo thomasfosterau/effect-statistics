@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Autodiff from "../src/Autodiff.ts";
 import * as Draws from "../src/Draws.ts";
 import * as Linalg from "../src/Linalg.ts";
@@ -14,17 +14,17 @@ import { seeded } from "./helpers/source.ts";
 const mean = [1, -2, 3];
 const sd = [1, 2, 0.5];
 const covariance = Linalg.fromRows(
-  Arr.makeBy(3, (i) => Arr.makeBy(3, (j) => (sd[i] ?? 0) * (sd[j] ?? 0) * (i === j ? 1 : 0.8))),
+  Array.makeBy(3, (i) => Array.makeBy(3, (j) => (sd[i] ?? 0) * (sd[j] ?? 0) * (i === j ? 1 : 0.8))),
 );
 const precision = assertSuccess(Linalg.inverse(covariance));
 
 const gaussian: Variational.GradientLogDensity = (x, g) => {
-  const r = Arr.makeBy(3, (i) => (x[i] ?? 0) - (mean[i] ?? 0));
+  const r = Array.makeBy(3, (i) => (x[i] ?? 0) - (mean[i] ?? 0));
   const pr = Linalg.multiplyVector(precision, r);
-  Arr.forEach(Arr.range(0, 2), (i) => {
+  Array.forEach(Array.range(0, 2), (i) => {
     g[i] = -(pr[i] ?? 0);
   });
-  return -0.5 * Arr.reduce(r, 0, (s, ri, i) => s + ri * (pr[i] ?? 0));
+  return -0.5 * Array.reduce(r, 0, (s, ri, i) => s + ri * (pr[i] ?? 0));
 };
 
 const parameters = ["a", "b", "c"];
@@ -41,7 +41,7 @@ const assertNearReference = (
 ) => {
   const reference: Readonly<Record<string, { readonly mean: number; readonly sd: number }>> =
     fixtures[posterior.name].reference;
-  Arr.forEach(R.toEntries(reference), ([name, expected]) => {
+  Array.forEach(Record.toEntries(reference), ([name, expected]) => {
     const f = posterior.constrained[name];
     assert.isDefined(f, name);
     if (f === undefined) return;
@@ -64,7 +64,7 @@ describe("Variational", { timeout: 60_000 }, () => {
       source: seeded(1),
     });
     const meanField = Variational.advi(gaussian, [0, 0, 0], { parameters, source: seeded(2) });
-    Arr.forEach(Arr.range(0, 2), (i) => {
+    Array.forEach(Array.range(0, 2), (i) => {
       assertClose(`full mean ${i}`, full.mean[i] ?? 0, mean[i] ?? 0, 0.05 * (sd[i] ?? 0));
       assertClose(
         `mean-field mean ${i}`,
@@ -80,7 +80,7 @@ describe("Variational", { timeout: 60_000 }, () => {
         conditional,
         0.1 * conditional,
       );
-      Arr.forEach(Arr.range(0, 2), (j) => {
+      Array.forEach(Array.range(0, 2), (j) => {
         const expected = Linalg.get(covariance, i, j);
         assertClose(
           `full cov ${i}${j}`,
@@ -113,9 +113,9 @@ describe("Variational", { timeout: 60_000 }, () => {
       pathElboDraws: 100,
       source: seeded(4),
     });
-    Arr.forEach(Arr.range(0, 2), (i) => {
+    Array.forEach(Array.range(0, 2), (i) => {
       assertClose(`mean ${i}`, fit.mean[i] ?? 0, mean[i] ?? 0, 0.1 * (sd[i] ?? 0));
-      Arr.forEach(Arr.range(0, 2), (j) => {
+      Array.forEach(Array.range(0, 2), (j) => {
         const expected = Linalg.get(covariance, i, j);
         assertClose(
           `cov ${i}${j}`,

@@ -29,7 +29,7 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -2305,7 +2305,7 @@ export const dirichlet = (alpha: ArrayLike<number>): Dirichlet => {
     sampleInto,
     logDensity: (x) => {
       if (x.length !== concentrations.length) return Number.NaN;
-      const xs = Array.from(x);
+      const xs = globalThis.Array.from(x);
       const sum = xs.reduce((s, v) => s + v, 0);
       if (xs.some((v) => v < 0) || Math.abs(sum - 1) > 1e-9) return -Infinity;
       return xs.reduce(
@@ -2324,7 +2324,7 @@ const countLogDensity = (
   base: number,
 ): number => {
   if (x.length !== dimension) return Number.NaN;
-  const ks = Array.from(x);
+  const ks = globalThis.Array.from(x);
   if (!ks.every((k) => Number.isInteger(k) && k >= 0)) return -Infinity;
   if (ks.reduce((s, k) => s + k, 0) !== n) return -Infinity;
   return ks.reduce((s, k, i) => s + logTerm(k, i) - Special.logGamma(k + 1), base);
@@ -2475,7 +2475,7 @@ const locationScale = (
     Sampling.fillNormal(source, z, 0, 1);
     const s = divisor(source);
     Kernel.lowerTimes(l, d, z, out);
-    Array.from(mu, (m, i) => (out[i] = (out[i] ?? 0) / s + m));
+    globalThis.Array.from(mu, (m, i) => (out[i] = (out[i] ?? 0) / s + m));
     return out;
   };
   return {
@@ -2605,7 +2605,7 @@ const factorOf = (tag: string, name: string, m: Linalg.Matrix): Linalg.Cholesky 
 /** `tr(A⁻¹·B)` through `A`'s Cholesky factor. */
 const traceSolve = (factor: Linalg.Cholesky, b: Linalg.Matrix): number => {
   const n = b.rows;
-  return Arr.reduce(Arr.range(0, n - 1), 0, (sum, j) => {
+  return Array.reduce(Array.range(0, n - 1), 0, (sum, j) => {
     const column = Float64Array.from({ length: n }, (_, i) => b.data[i * n + j] ?? Number.NaN);
     return sum + (factor.solve(column)[j] ?? Number.NaN);
   });
@@ -2716,7 +2716,7 @@ export const inverseWishart = (df: number, scale: Linalg.Matrix): MatrixVariate 
 
 /** `ln c_d(η)`, the LKJ normaliser (Lewandowski, Kurowicka and Joe 2009). */
 const lkjLogNormaliser = (d: number, eta: number): number =>
-  Arr.reduce(Arr.range(1, Math.max(1, d - 1)), 0, (sum, k) => {
+  Array.reduce(Array.range(1, Math.max(1, d - 1)), 0, (sum, k) => {
     if (k > d - 1) return sum;
     const b = eta + (d - k - 1) / 2;
     return sum + (2 * eta - 2 + d - k) * (d - k) * Math.LN2 + (d - k) * Special.logBeta(b, b);
@@ -2752,7 +2752,7 @@ export const lkj = (dimension: number, eta: number): MatrixVariate => {
   const d = dimension;
   const logNormaliser = d === 1 ? 0 : lkjLogNormaliser(d, eta);
   const isCorrelation = (x: Linalg.Matrix) =>
-    Arr.every(Arr.range(0, d - 1), (i) => Math.abs((x.data[i * d + i] ?? 0) - 1) <= 1e-12);
+    Array.every(Array.range(0, d - 1), (i) => Math.abs((x.data[i * d + i] ?? 0) - 1) <= 1e-12);
   return {
     _tag: "Lkj",
     rows: d,
@@ -2830,10 +2830,10 @@ export const matrixNormal = (
       if (x.rows !== n || x.cols !== p) return -Infinity;
       // Whiten the columns by U, then the rows by V: the sum of squares is tr(V⁻¹DᵀU⁻¹D).
       const centred = x.data.map((value, i) => value - (mean.data[i] ?? 0));
-      const columns = Arr.map(Arr.range(0, p - 1), (j) =>
+      const columns = Array.map(Array.range(0, p - 1), (j) =>
         u.solveLower(Float64Array.from({ length: n }, (_, i) => centred[i * p + j] ?? Number.NaN)),
       );
-      const squares = Arr.reduce(Arr.range(0, n - 1), 0, (sum, i) => {
+      const squares = Array.reduce(Array.range(0, n - 1), 0, (sum, i) => {
         const row = v.solveLower(Float64Array.from(columns, (column) => column[i] ?? Number.NaN));
         return sum + row.reduce((s, r) => s + r * r, 0);
       });

@@ -8,12 +8,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { argv, env, version } from "node:process";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 const Report = Schema.fromJsonString(
@@ -76,10 +76,10 @@ interface Row {
 }
 
 const timingsOf = (file: string): ReadonlyArray<Timing> =>
-  Arr.flatMap(Schema.decodeSync(Report)(readFileSync(file, "utf8")).testResults, (result) =>
-    Arr.flatMap(result.assertionResults, (test) =>
-      Arr.flatMap(test.benchmarks ?? [], (benchmark) =>
-        Arr.map(benchmark.tasks, (task) => ({
+  Array.flatMap(Schema.decodeSync(Report)(readFileSync(file, "utf8")).testResults, (result) =>
+    Array.flatMap(result.assertionResults, (test) =>
+      Array.flatMap(test.benchmarks ?? [], (benchmark) =>
+        Array.map(benchmark.tasks, (task) => ({
           group: test.fullName,
           name: task.name,
           median: task.latency.p50,
@@ -92,23 +92,23 @@ const timingsOf = (file: string): ReadonlyArray<Timing> =>
 const keyOf = (benchmark: { readonly group: string; readonly name: string }) =>
   `${benchmark.group}\u0000${benchmark.name}`;
 
-const summarise = (dir: string): R.ReadonlyRecord<string, Summary> => {
+const summarise = (dir: string): Record.ReadonlyRecord<string, Summary> => {
   const files: ReadonlyArray<string> = readdirSync(dir);
-  const rounds = Arr.groupBy(
-    Arr.flatMap(
-      Arr.filter(files, (file) => file.endsWith(".json")),
+  const rounds = Array.groupBy(
+    Array.flatMap(
+      Array.filter(files, (file) => file.endsWith(".json")),
       (file: string) => timingsOf(join(dir, file)),
     ),
     keyOf,
   );
-  return R.map(rounds, (timings) => {
-    const medians = Arr.sort(
-      Arr.map(timings, (t) => t.median),
+  return Record.map(rounds, (timings) => {
+    const medians = Array.sort(
+      Array.map(timings, (t) => t.median),
       Order.Number,
     );
-    const fastest = Arr.headNonEmpty(medians);
+    const fastest = Array.headNonEmpty(medians);
     const middle = medians[Math.floor(medians.length / 2)] ?? fastest;
-    const first = Arr.headNonEmpty(timings);
+    const first = Array.headNonEmpty(timings);
     return {
       group: first.group,
       name: first.name,
@@ -157,7 +157,7 @@ const cell = (summary: Option.Option<Summary>) =>
 const tableOf = (rows: ReadonlyArray<Row>) => [
   "| Benchmark | trunk | PR | Change |",
   "| --- | ---: | ---: | ---: |",
-  ...Arr.map(
+  ...Array.map(
     rows,
     (row) =>
       `| ${row.group} › ${row.name} | ${cell(row.base)} | ${cell(row.head)} | ${marker(row)} |`,
@@ -169,11 +169,14 @@ const base = summarise(baseDir);
 const head = summarise(headDir);
 
 // Every benchmark either side ran, in the PR's order.
-const rows: ReadonlyArray<Row> = Arr.map(
-  Arr.dedupeWith([...R.values(head), ...R.values(base)], (a, b) => keyOf(a) === keyOf(b)),
+const rows: ReadonlyArray<Row> = Array.map(
+  Array.dedupeWith(
+    [...Record.values(head), ...Record.values(base)],
+    (a, b) => keyOf(a) === keyOf(b),
+  ),
   (summary) => {
-    const b = R.get(base, keyOf(summary));
-    const h = R.get(head, keyOf(summary));
+    const b = Record.get(base, keyOf(summary));
+    const h = Record.get(head, keyOf(summary));
     return {
       group: summary.group,
       name: summary.name,
@@ -184,22 +187,22 @@ const rows: ReadonlyArray<Row> = Arr.map(
   },
 );
 
-const changed = Arr.sort(
-  Arr.filter(rows, significant),
+const changed = Array.sort(
+  Array.filter(rows, significant),
   Order.mapInput(Order.Number, (row: Row) => -Math.abs(Option.getOrElse(row.change, () => 0))),
 );
-const slower = Arr.filter(changed, (row) => Option.exists(row.change, (c) => c > 0)).length;
+const slower = Array.filter(changed, (row) => Option.exists(row.change, (c) => c > 0)).length;
 const bar = `${(threshold * 100).toFixed(0)}%`;
 
 const lines = [
   "<!-- benchmark-comparison -->",
   "### Benchmarks against trunk",
   "",
-  Arr.isReadonlyArrayEmpty(changed)
+  Array.isReadonlyArrayEmpty(changed)
     ? `No benchmark moved by more than ${bar} and its noise.`
     : `${slower} slower and ${changed.length - slower} faster by more than ${bar} and their noise.`,
   "",
-  ...(Arr.isReadonlyArrayEmpty(changed) ? [] : [...tableOf(changed), ""]),
+  ...(Array.isReadonlyArrayEmpty(changed) ? [] : [...tableOf(changed), ""]),
   "<details><summary>All benchmarks</summary>",
   "",
   ...tableOf(rows),

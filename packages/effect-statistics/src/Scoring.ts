@@ -6,14 +6,18 @@
  *
  * @since 0.2.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Special from "./internal/special.ts";
 
-const mean = (xs: ReadonlyArray<number>): number => Arr.reduce(xs, 0, (s, x) => s + x) / xs.length;
+const mean = (xs: ReadonlyArray<number>): number =>
+  Array.reduce(xs, 0, (s, x) => s + x) / xs.length;
 
 const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
-  Arr.map(Array.from(probabilities), (p, i) => [p, outcomes[i] ?? Number.NaN] as const);
+  Array.map(
+    globalThis.Array.from(probabilities),
+    (p, i) => [p, outcomes[i] ?? Number.NaN] as const,
+  );
 
 /**
  * The mean Brier score `(p − y)²` of event probabilities against 0/1 outcomes.
@@ -29,7 +33,7 @@ const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
  * @since 0.2.0
  */
 export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(Arr.map(pairs(probabilities, outcomes), ([p, y]) => (p - y) ** 2));
+  mean(Array.map(pairs(probabilities, outcomes), ([p, y]) => (p - y) ** 2));
 
 /**
  * The mean log score `−log p(y)` of event probabilities against 0/1 outcomes,
@@ -46,7 +50,7 @@ export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<numb
  * @since 0.2.0
  */
 export const logScore = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(Arr.map(pairs(probabilities, outcomes), ([p, y]) => -Math.log(y === 1 ? p : 1 - p)));
+  mean(Array.map(pairs(probabilities, outcomes), ([p, y]) => -Math.log(y === 1 ? p : 1 - p)));
 
 /**
  * The CRPS of a normal forecast `N(mean, sd²)` at the outcome, in closed form
@@ -83,10 +87,10 @@ export const crpsNormal = (mean: number, sd: number, outcome: number): number =>
  * @since 0.2.0
  */
 export const crpsDraws = (draws: ArrayLike<number>, outcome: number): number => {
-  const sorted = Arr.sort(Array.from(draws), Order.Number);
+  const sorted = Array.sort(globalThis.Array.from(draws), Order.Number);
   const n = sorted.length;
-  const spread = Arr.reduce(sorted, 0, (s, x, i) => s + (2 * i + 1 - n) * x);
-  return mean(Arr.map(sorted, (x) => Math.abs(x - outcome))) - spread / (n * n);
+  const spread = Array.reduce(sorted, 0, (s, x, i) => s + (2 * i + 1 - n) * x);
+  return mean(Array.map(sorted, (x) => Math.abs(x - outcome))) - spread / (n * n);
 };
 
 /**
@@ -148,14 +152,14 @@ export const calibration = (
 ): Array<CalibrationBin> => {
   const binOf = (p: number) => Math.min(bins - 1, Math.max(0, Math.floor(p * bins)));
   const all = pairs(probabilities, outcomes);
-  return Arr.makeBy(bins, (b) => {
-    const inBin = Arr.filter(all, ([p]) => binOf(p) === b);
+  return Array.makeBy(bins, (b) => {
+    const inBin = Array.filter(all, ([p]) => binOf(p) === b);
     return {
       lower: b / bins,
       upper: (b + 1) / bins,
       count: inBin.length,
-      meanForecast: mean(Arr.map(inBin, ([p]) => p)),
-      observedRate: mean(Arr.map(inBin, ([, y]) => y)),
+      meanForecast: mean(Array.map(inBin, ([p]) => p)),
+      observedRate: mean(Array.map(inBin, ([, y]) => y)),
     };
   });
 };

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Glm from "../src/Glm.ts";
 import * as Linalg from "../src/Linalg.ts";
 import * as Nls from "../src/Nls.ts";
@@ -17,12 +17,12 @@ const assertAll = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assertClose(actual[i] ?? Number.NaN, e, tolerance, `${label} ${i}`),
   );
 };
 
-const design = Linalg.fromRows(Arr.map(fx.x1, (x, i) => [1, x, fx.x2[i] ?? 0]));
+const design = Linalg.fromRows(Array.map(fx.x1, (x, i) => [1, x, fx.x2[i] ?? 0]));
 
 interface Expected {
   readonly coefficients: ReadonlyArray<number>;
@@ -113,8 +113,8 @@ describe("prediction intervals", () => {
     );
     const p = Glm.predictInterval(gamma, newX);
     assertAll(p.standardError, fx.predictGamma.se, 1e-8, "se");
-    assertAll(Arr.map(Array.from(p.fit), Math.log), fx.predictGamma.fit, 1e-10, "fit");
-    Arr.forEach(Array.from(p.fit), (f, i) => {
+    assertAll(Array.map(globalThis.Array.from(p.fit), Math.log), fx.predictGamma.fit, 1e-10, "fit");
+    Array.forEach(globalThis.Array.from(p.fit), (f, i) => {
       assert.isBelow(p.lower[i] ?? 0, f);
       assert.isAbove(p.upper[i] ?? 0, f);
     });
@@ -157,7 +157,7 @@ describe("influence", () => {
 it("generalised least squares matches nlme::gls with a fixed AR(1)", () => {
   const n = fx.x1.length;
   const ar1 = Linalg.fromRows(
-    Arr.makeBy(n, (i) => Arr.makeBy(n, (j) => fx.gls.rho ** Math.abs(i - j))),
+    Array.makeBy(n, (i) => Array.makeBy(n, (j) => fx.gls.rho ** Math.abs(i - j))),
   );
   const fit = assertSuccess(Glm.generalisedLeastSquares(design, fx.yl, ar1));
   assertAll(fit.coefficients, fx.gls.coefficients, 1e-9, "coefficients");
@@ -205,14 +205,14 @@ describe("non-linear least squares", () => {
 describe("penalised regression", () => {
   const n = fx.x1.length;
   const centred = (j: number) => {
-    const column = Arr.map(fx.x1, (_, i) => Linalg.get(design, i, j));
-    const mean = Arr.reduce(column, 0, (s, v) => s + v) / n;
-    return Arr.map(column, (v) => v - mean);
+    const column = Array.map(fx.x1, (_, i) => Linalg.get(design, i, j));
+    const mean = Array.reduce(column, 0, (s, v) => s + v) / n;
+    return Array.map(column, (v) => v - mean);
   };
 
   // The KKT conditions: at the optimum each coefficient's gradient balances its penalty.
   const assertOptimal = (fit: Penalised.Penalised, label: string) => {
-    const r = Arr.map(fx.yl, (y, i) => {
+    const r = Array.map(fx.yl, (y, i) => {
       const xi = [Linalg.get(design, i, 1), Linalg.get(design, i, 2)];
       return (
         y -
@@ -222,13 +222,13 @@ describe("penalised regression", () => {
       );
     });
     assertClose(
-      Arr.reduce(r, 0, (s, v) => s + v),
+      Array.reduce(r, 0, (s, v) => s + v),
       0,
       1e-9,
       `${label} intercept`,
     );
-    Arr.forEach([1, 2], (j) => {
-      const g = Arr.reduce(centred(j), 0, (s, v, i) => s + v * (r[i] ?? 0)) / n;
+    Array.forEach([1, 2], (j) => {
+      const g = Array.reduce(centred(j), 0, (s, v, i) => s + v * (r[i] ?? 0)) / n;
       const w = fit.coefficients[j] ?? 0;
       const l1 = fit.alpha * fit.l1Ratio;
       const l2 = fit.alpha * (1 - fit.l1Ratio);
@@ -238,7 +238,7 @@ describe("penalised regression", () => {
   };
 
   it("the lasso and elastic net satisfy the optimality conditions", () =>
-    Arr.forEach(
+    Array.forEach(
       [
         [0.05, 1],
         [0.5, 1],
@@ -255,32 +255,37 @@ describe("penalised regression", () => {
   it("ridge's closed form agrees with coordinate descent", () => {
     const closed = assertSuccess(Penalised.ridge(design, fx.yl, { alpha: 0.7 }));
     const descent = assertSuccess(Penalised.elasticNet(design, fx.yl, { alpha: 0.7, l1Ratio: 0 }));
-    assertAll(closed.coefficients, Array.from(descent.coefficients), 1e-9, "coefficients");
+    assertAll(
+      closed.coefficients,
+      globalThis.Array.from(descent.coefficients),
+      1e-9,
+      "coefficients",
+    );
     assertClose(closed.intercept, descent.intercept, 1e-9, "intercept");
   });
 
   it("the path starts at all zeros and ends near least squares", () => {
     const fits = assertSuccess(Penalised.path(design, fx.yl, { l1Ratio: 1, eps: 1e-6, count: 40 }));
     const first = fits[0];
-    assert.deepStrictEqual(Array.from(first?.coefficients ?? []), [0, 0, 0]);
+    assert.deepStrictEqual(globalThis.Array.from(first?.coefficients ?? []), [0, 0, 0]);
     const ols = assertSuccess(Glm.fit(design, fx.yl));
     const last = fits[fits.length - 1];
     assertAll(
-      Array.from(last?.coefficients ?? []).slice(1),
+      globalThis.Array.from(last?.coefficients ?? []).slice(1),
       ols.coefficients.slice(1),
       1e-4,
       "near OLS",
     );
-    Arr.forEach(fits, (f, k) => assertOptimal(f, `step ${k}`));
+    Array.forEach(fits, (f, k) => assertOptimal(f, `step ${k}`));
   });
 
   it("standardising matches fitting scaled columns by hand", () => {
     const scaledFit = assertSuccess(
       Penalised.elasticNet(design, fx.yl, { alpha: 0.2, l1Ratio: 1, standardize: true }),
     );
-    const sd = (j: number) => Math.sqrt(Arr.reduce(centred(j), 0, (s, v) => s + v * v) / n);
+    const sd = (j: number) => Math.sqrt(Array.reduce(centred(j), 0, (s, v) => s + v * v) / n);
     const scaled = Linalg.fromRows(
-      Arr.map(fx.x1, (_, i) => [
+      Array.map(fx.x1, (_, i) => [
         1,
         Linalg.get(design, i, 1) / sd(1),
         Linalg.get(design, i, 2) / sd(2),

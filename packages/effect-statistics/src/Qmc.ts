@@ -15,7 +15,7 @@
  *
  * @since 0.3.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
 import * as Kernel from "./internal/qmc.ts";
@@ -143,10 +143,10 @@ export const latinHypercube = (
   source: Source,
   options: { readonly centered?: boolean } = {},
 ): Float64Array => {
-  const columns = Arr.makeBy(dimension, () => {
-    const order = Arr.makeBy(n, (i) => i);
-    Arr.forEach(
-      Arr.makeBy(n - 1, (k) => n - 1 - k),
+  const columns = Array.makeBy(dimension, () => {
+    const order = Array.makeBy(n, (i) => i);
+    Array.forEach(
+      Array.makeBy(n - 1, (k) => n - 1 - k),
       (i) => {
         const j = Math.floor(source.nextDouble() * (i + 1));
         const t = order[i] ?? 0;

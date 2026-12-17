@@ -8,7 +8,7 @@
  */
 
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { hex } from "./wasm/kernels.ts";
 import * as Load from "./wasm/load.ts";
 
@@ -118,9 +118,9 @@ const kernelNames = ["matmul", "subtract", "reflect", "sweep", "project", "symv"
 
 /** Whether `u` has the memory and every kernel `kernels.wat` exports. */
 const isKernels = (u: unknown): u is Kernels =>
-  P.isObject(u) &&
-  P.hasProperty(u, "memory") &&
-  kernelNames.every((name) => P.hasProperty(u, name) && P.isFunction(u[name]));
+  Predicate.isObject(u) &&
+  Predicate.hasProperty(u, "memory") &&
+  kernelNames.every((name) => Predicate.hasProperty(u, name) && Predicate.isFunction(u[name]));
 
 /** The kernels once first used: `None` where they can't compile. */
 interface Loaded {

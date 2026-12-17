@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Draws from "../src/Draws.ts";
 import * as Linalg from "../src/Linalg.ts";
@@ -13,7 +13,7 @@ const assertRelative = (
   tolerance: number,
   label: string,
 ) =>
-  Arr.forEach(expected, (e, i) =>
+  Array.forEach(expected, (e, i) =>
     assert.isAtMost(
       Math.abs((actual[i] ?? Number.NaN) - e),
       tolerance * Math.max(1, Math.abs(e)),
@@ -22,12 +22,12 @@ const assertRelative = (
   );
 
 const weightedMean = (values: ReadonlyArray<number>, weights: ArrayLike<number>) =>
-  Arr.reduce(values, 0, (s, v, i) => s + v * (weights[i] ?? 0)) /
-  Arr.reduce(Array.from(weights), 0, (s, w) => s + w);
+  Array.reduce(values, 0, (s, v, i) => s + v * (weights[i] ?? 0)) /
+  Array.reduce(globalThis.Array.from(weights), 0, (s, w) => s + w);
 
 const { api00, api99, schwide, stype, weights } = fixtures;
 const auxiliary = Linalg.fromRows(
-  Arr.map(stype, (t, i) => [1, t === 1 ? 1 : 0, t === 2 ? 1 : 0, api99[i] ?? 0]),
+  Array.map(stype, (t, i) => [1, t === 1 ? 1 : 0, t === 2 ? 1 : 0, api99[i] ?? 0]),
 );
 const auxiliaryTotals = [6194, 755, 1018, 3914069];
 
@@ -46,7 +46,7 @@ describe("Survey", () => {
   it("linear, bounded and raking calibration match survey::calibrate", () => {
     const linear = assertSuccess(Survey.calibrate(weights, auxiliary, auxiliaryTotals));
     assertRelative(linear, fixtures.linear, 1e-9, "linear");
-    const total = Arr.reduce(api00, 0, (s, v, i) => s + v * (linear[i] ?? 0));
+    const total = Array.reduce(api00, 0, (s, v, i) => s + v * (linear[i] ?? 0));
     assertRelative([total], [fixtures.linearTotal], 1e-11, "total");
     const raking = assertSuccess(
       Survey.calibrate(weights, auxiliary, auxiliaryTotals, { method: "raking" }),
@@ -56,7 +56,7 @@ describe("Survey", () => {
       Survey.calibrate(weights, auxiliary, auxiliaryTotals, { bounds: [0.8, 1.3] }),
     );
     assertRelative(bounded, fixtures.bounded, 1e-9, "bounded");
-    Arr.forEach(Array.from(bounded), (w, i) => {
+    Array.forEach(globalThis.Array.from(bounded), (w, i) => {
       const ratio = w / (weights[i] ?? 1);
       assert.isTrue(ratio >= 0.8 - 1e-12 && ratio <= 1.3 + 1e-12);
     });
