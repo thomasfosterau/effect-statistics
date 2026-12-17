@@ -1,28 +1,73 @@
 name: CI
 
+# One command: `vp run ci` (the `ci` task in vite.config.ts) is the whole gate,
+# so CI runs exactly what a contributor runs.
+
 on:
-  push:
-    branches: [trunk]
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
-
-permissions:
-  contents: read
+  push:
+    branches: [trunk]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
+
+permissions: {}
 
 jobs:
-  ci:
+  node:
+    name: node ${{ matrix.node }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Published packages must work on both.
+        node: [lts, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74 # v1.23.0
         with:
-          node-version: "24"
+          version-file: pnpm-workspace.yaml
+          node-version: ${{ matrix.node }}
           cache: true
-      - run: vp run ci
+          run-install: true
+      # Vite+ has no remote task cache: the prefix restores the newest entry
+      # and Vite+ re-validates each task's inputs.
+      - name: Restore the Vite+ task cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vite/task-cache
+          key: vp-task-v1-${{ runner.os }}-${{ matrix.node }}-${{ github.sha }}
+          restore-keys: |
+            vp-task-v1-${{ runner.os }}-${{ matrix.node }}-
+      # Format, lint, type checks and the audit don't depend on Node: the
+      # latest leg runs only ci:node.
+      - run: vp run ${{ matrix.node == 'lts' && 'ci' || 'ci:node' }}
+
+  # The one check rulesets require: it fails when any job it needs failed or
+  # was cancelled, so adding a job never means editing a ruleset.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [node]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "A required job ended with: $result"
+              exit 1
+            fi
+          done
