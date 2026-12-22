@@ -183,10 +183,10 @@ const startingRegression = (l: Layout, y: Float64Array): Float64Array => {
       const t = i + l.delta.length;
       return l.delta.reduce((s, c, j) => s - c * (x[t - j - 1] ?? 0), x[t] ?? 0);
     });
-  const rows = difference(y).length;
+  const target = difference(y);
   const columns = l.regressors.map(difference);
-  const keep = Array.from({ length: rows }, (_, i) => i).filter(
-    (i) => Number.isFinite(difference(y)[i]) && columns.every((c) => Number.isFinite(c[i])),
+  const keep = Array.from({ length: target.length }, (_, i) => i).filter(
+    (i) => Number.isFinite(target[i]) && columns.every((c) => Number.isFinite(c[i])),
   );
   const design = Linalg.make(
     keep.length,
@@ -196,7 +196,6 @@ const startingRegression = (l: Layout, y: Float64Array): Float64Array => {
       (_, e) => columns[e % k]?.[keep[Math.floor(e / k)] ?? 0] ?? 0,
     ),
   );
-  const target = difference(y);
   return Result.match(
     Linalg.leastSquares(
       design,

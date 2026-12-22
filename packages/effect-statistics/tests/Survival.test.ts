@@ -122,6 +122,21 @@ describe("Survival.logRank", () => {
     assertClose(test.expected, expected.expected, 1e-12, "expected");
     assertClose([test.statistic], [expected.chisq], 1e-10, "statistic");
   });
+
+  it("handles more rows than a call can take arguments", () => {
+    // Two groups taking turns to fail, in runs of ties, so neither does better.
+    const n = 200_000;
+    const test = assertSuccess(
+      Survival.logRank(
+        Array.makeBy(n, (i) => Math.floor(i / 4)),
+        Array.makeBy(n, () => 1),
+        Array.makeBy(n, (i) => i % 2),
+      ),
+    );
+    assertClose(test.observed, [n / 2, n / 2], 0, "observed");
+    assertClose(test.expected, [n / 2, n / 2], 1e-9, "expected");
+    assert.closeTo(test.pValue, 1, 1e-9);
+  });
 });
 
 describe("Survival.cox", () => {

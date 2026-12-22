@@ -263,7 +263,7 @@ export const logRank = (
     globalThis.Array.from(group),
     (g) => Number.isInteger(g) && g >= 0,
   ), "logRank", "groups must be integers from 0");
-  const g = Math.max(...globalThis.Array.from(group)) + 1;
+  const g = Array.reduce(globalThis.Array.from(group), 0, (most, k) => Math.max(most, k)) + 1;
   require(g >= 2, "logRank", "needs at least two groups");
   const rho = options.rho ?? 0;
   const sorted = Kernel.byTime(
@@ -280,18 +280,15 @@ export const logRank = (
   });
   const pooled = Kernel.table(time, event, sorted);
   const state = { at: 0, survival: 1 };
-  Array.forEach(globalThis.Array.from(pooled.time), (t, k) => {
+  Array.forEach(globalThis.Array.from(pooled.time), (_, k) => {
     const total = pooled.atRisk[k] ?? 0;
     const d = pooled.events[k] ?? 0;
     const weight = state.survival ** rho;
     const deaths = new Float64Array(g);
     const leaving = new Float64Array(g);
     const start = state.at;
-    const stop = Array.findFirstIndex(Array.drop(sorted, start), (i) => (time[i] ?? 0) !== t).pipe(
-      Option.match({ onNone: () => sorted.length, onSome: (j) => start + j }),
-    );
+    const stop = n - (pooled.atRisk[k + 1] ?? 0);
     Array.forEach(Array.range(start, stop - 1), (s) => {
-      if (s >= stop) return;
       const i = sorted[s] ?? 0;
       const gi = group[i] ?? 0;
       leaving[gi] = (leaving[gi] ?? 0) + 1;
