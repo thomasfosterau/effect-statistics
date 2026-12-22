@@ -11,15 +11,15 @@ catalog:
   "@changesets/cli": ^3.2.0
   # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
   # listed in its README; move it together with vite-plus and typescript.
-  "@effect/tsgo": 0.78.0
+  "@effect/tsgo": 0.79.0
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
   "@effect/vitest": 4.2.1
   "@enfect/oxlint": ^0.11.0
   "@types/node": ^26.6.12
   effect: 4.2.1
   fallow: 3.59.1
-  typescript: 7.0.2
-  vite-plus: 1.10.0
+  typescript: 7.1.2
+  vite-plus: 1.11.1
   vitest: 5.1.2
   # Assembles src/internal/wasm/kernels.wat (`vp run wasm`) and checks it in tests.
   wabt: 1.0.39
