@@ -1,8 +1,10 @@
 import { it } from "@effect/vitest";
+import * as Arima from "../../src/Arima.ts";
 import * as Glm from "../../src/Glm.ts";
 import * as Linalg from "../../src/Linalg.ts";
 import * as Mcmc from "../../src/Mcmc.ts";
 import * as Optimise from "../../src/Optimise.ts";
+import * as Survival from "../../src/Survival.ts";
 import { seeded } from "../helpers/source.ts";
 import { rosenbrock } from "./objectives.ts";
 
@@ -41,6 +43,16 @@ const chain = {
 };
 // A gradient buffer for the derivative-free methods, which ignore it.
 const scratch = new Float64Array(10);
+
+const survivors = 8000;
+const times = Float64Array.from({ length: survivors }, () => source.nextDouble() * 100);
+const failed = Float64Array.from({ length: survivors }, () => (source.nextDouble() < 0.7 ? 1 : 0));
+const arm = Float64Array.from({ length: survivors }, (_, i) => i % 2);
+
+const series = new Float64Array(500);
+for (let t = 1; t < series.length; t++) {
+  series[t] = 0.6 * (series[t - 1] ?? 0) + source.nextDouble() - 0.5;
+}
 let sink = 0;
 
 it("Inference", async ({ bench }) => {
@@ -65,6 +77,12 @@ it("Inference", async ({ bench }) => {
     bench("Mcmc.slice normal (5), 400 iterations", () => {
       sink +=
         Mcmc.slice((x) => normal(x, scratch), [0.1, 0.1, 0.1, 0.1, 0.1], chain).acceptance[0] ?? 0;
+    }),
+    bench("Survival.logRank (8000)", () => {
+      sink += Number(Survival.logRank(times, failed, arm)._tag === "Success");
+    }),
+    bench("Arima.fit ARMA(1, 1) with mean (500)", () => {
+      sink += Number(Arima.fit(series, { order: [1, 0, 1] })._tag === "Success");
     }),
   );
   return sink;
