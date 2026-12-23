@@ -480,14 +480,11 @@ export const fit = (
         ),
       )
     : Option.none();
-  const covariance = Option.match(
+  const covariance = Option.getOrElse(
     Option.filter(hessianCovariance, (c) =>
       Array.every(Array.range(0, p - 1), (i) => (c[i]?.[i] ?? -1) > 0),
     ),
-    {
-      onNone: conditional,
-      onSome: (c) => c,
-    },
+    conditional,
   );
   const b = Kernel.effects(model, theta, mode.u);
   const parameters = [

@@ -58,18 +58,20 @@ const relative = (actual: number, expected: number) =>
 const assertClose = (actual: number, expected: number, tolerance: number, label: string) =>
   assert.isAtMost(relative(actual, expected), tolerance, `${label}: ${actual} vs ${expected}`);
 
-const assertMoment = (actual: number, expected: Raw, tolerance: number, label: string) =>
-  Option.match(fixtureValue(expected), {
-    onNone: () => undefined,
-    onSome: (e) =>
-      Number.isFinite(e)
-        ? assert.isAtMost(
-            Math.abs(actual - e),
-            tolerance * Math.max(1, Math.abs(e)),
-            `${label}: ${actual} vs ${e}`,
-          )
-        : assert.strictEqual(actual, e, label),
-  });
+const assertMoment = (actual: number, expected: Raw, tolerance: number, label: string) => {
+  const value = fixtureValue(expected);
+  if (Option.isNone(value)) return;
+  const e = value.value;
+  if (Number.isFinite(e)) {
+    assert.isAtMost(
+      Math.abs(actual - e),
+      tolerance * Math.max(1, Math.abs(e)),
+      `${label}: ${actual} vs ${e}`,
+    );
+  } else {
+    assert.strictEqual(actual, e, label);
+  }
+};
 
 /** `∫ f` over `[a, b]` by composite Simpson's rule. */
 const simpson = (f: (x: number) => number, a: number, b: number, n = 20_000) => {

@@ -224,10 +224,7 @@ describe("Structural", () => {
 
 describe("Var", () => {
   const { data, lags } = sm.var;
-  const fitted = Option.match(Var.fit(data, lags), {
-    onNone: () => assert.fail("expected a fit"),
-    onSome: (f) => f,
-  });
+  const fitted = Option.getOrElse(Var.fit(data, lags), () => assert.fail("expected a fit"));
 
   it("matches statsmodels' estimates", () => {
     assertClose(fitted.intercept, sm.var.intercept, 1e-10, "intercept");
