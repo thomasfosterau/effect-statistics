@@ -233,11 +233,11 @@ export const impulseResponse = (
   const phi = Kernel.movingAverage(fitted.estimate, horizon);
   const k = fitted.k;
   const shaped = options.orthogonal
-    ? Option.match(
+    ? Option.getOrElse(
         Option.map(Option.getSuccess(Linalg.cholesky(fitted.sigma)), (c) =>
           Kernel.orthogonalise(phi, c.lower.data, k),
         ),
-        { onNone: () => phi.map((f) => f.map(() => Number.NaN)), onSome: (o) => o },
+        () => phi.map((f) => f.map(() => Number.NaN)),
       )
     : phi;
   return shaped.map((f) => Linalg.make(k, k, f));
