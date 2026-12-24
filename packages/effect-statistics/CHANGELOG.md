@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-statistics
 
+## 0.2.1
+
+### Patch Changes
+
+- [#128](https://github.com/thomasfosterau/effect-statistics/pull/128) [`c5caa0e`](https://github.com/thomasfosterau/effect-statistics/commit/c5caa0e68e2a4a090cecec889fd6b07eb96b95a6) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - `Survival.logRank` no longer slows with the square of the number of distinct times, and takes more than about 100,000 rows without overflowing the stack. `Arima.fit` differences the series once, rather than once per row, when it has a mean or regressors.
+
 ## 0.2.0
 
 ### Minor Changes
