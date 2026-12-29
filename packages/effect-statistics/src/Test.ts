@@ -1111,7 +1111,7 @@ export const spearmanTest = (
       ? lower(statistic)
       : alternative === "less"
         ? upper(statistic)
-        : Math.min(1, 2 * (statistic > scale ? upper(statistic - 1) : lower(statistic)));
+        : Math.min(1, 2 * (statistic > scale ? upper(statistic) : lower(statistic)));
   return { statistic, estimate, pValue: clampP(pValue) };
 };
 

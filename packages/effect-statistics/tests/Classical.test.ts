@@ -163,10 +163,18 @@ describe("correlation", () => {
     assertClose(r.upper, fx.pearson.upper, 1e-9, "upper");
   });
 
-  it("Spearman matches R: exact, Edgeworth and with ties", () => {
-    assertOutcome(Test.spearmanTest(fx.xs9, fx.ys9), fx.spearman9, "n = 9", 1e-12);
-    assertOutcome(Test.spearmanTest(fx.xs, fx.ys), fx.spearman, "Edgeworth");
-    assertOutcome(Test.spearmanTest(fx.xt, fx.yt), fx.spearmanTies, "ties");
+  it.each([
+    { method: "exact", x: fx.xs9, y: fx.ys9, expected: fx.spearman9, tolerance: 1e-12 },
+    { method: "Edgeworth", x: fx.xs, y: fx.ys, expected: fx.spearman, tolerance: 1e-9 },
+    { method: "ties", x: fx.xt, y: fx.yt, expected: fx.spearmanTies, tolerance: 1e-9 },
+  ])("Spearman matches R for both signs of ρ ($method)", ({ x, y, expected, tolerance }) => {
+    assertOutcome(Test.spearmanTest(x, y), expected, "positive", tolerance);
+    const negative = Test.spearmanTest(
+      x,
+      Array.map(y, (v) => -v),
+    );
+    assertClose(negative.estimate, -expected.estimate, 1e-12, "negative estimate");
+    assertClose(negative.pValue, expected.pValue, tolerance, "negative two-sided p");
   });
 
   it("Kendall matches R: exact and with ties", () => {
