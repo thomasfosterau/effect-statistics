@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Linalg from "../src/Linalg.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary.json" with { type: "json" };
@@ -45,6 +46,54 @@ describe("Summary", () => {
         ),
       );
     }));
+
+  it.prop(
+    "a NaN anywhere in the sample propagates to all quantiles and the ECDF",
+    {
+      before: Schema.Array(Schema.Finite),
+      after: Schema.Array(Schema.Finite),
+      p: Schema.Literals([0, 0.1, 0.5, 0.9, 1]),
+      type: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+      weight: Schema.Literals([0, 1]),
+    },
+    ({ before, after, p, type, weight }) => {
+      const xs = [...before, Number.NaN, ...after];
+      const weights = Array.map(xs, (_, i) => (i === before.length ? weight : 1));
+      assert.isNaN(Summary.quantile(xs, p, type));
+      assert.deepStrictEqual(globalThis.Array.from(Summary.quantiles(xs, [0, p, 1], type)), [
+        Number.NaN,
+        Number.NaN,
+        Number.NaN,
+      ]);
+      assert.isNaN(Summary.median(xs));
+      assert.isNaN(Summary.medianAbsoluteDeviation(xs));
+      assert.isNaN(Summary.interquartileRange(xs));
+      assert.isNaN(Summary.weightedQuantile(xs, weights, p));
+      Array.forEach([Summary.ecdf(xs), Summary.ecdf(xs, weights)], (cdf) => {
+        assert.isNaN(cdf(-Infinity));
+        assert.isNaN(cdf(0));
+        assert.isNaN(cdf(Infinity));
+      });
+    },
+    { arbitrary: { seed: 5 } },
+  );
+
+  it("a NaN affects only its own group and empty groups still return NaN", () => {
+    const keys = [0, 1, 0, 1, 0, 1, -1];
+    const xs = new Float64Array([2, -Infinity, Number.NaN, 5, 1, Infinity, Number.NaN]);
+    assert.deepStrictEqual(globalThis.Array.from(Summary.groupQuantile(keys, xs, 3, 0.5)), [
+      Number.NaN,
+      5,
+      Number.NaN,
+    ]);
+  });
+
+  it("invalid probabilities and weights still throw when the sample contains NaN", () => {
+    const xs = [1, Number.NaN];
+    assert.throws(() => Summary.quantiles(xs, [0.5, 2]), Summary.SummaryError);
+    assert.throws(() => Summary.weightedQuantile(xs, [1, -1], 0.5), Summary.SummaryError);
+    assert.throws(() => Summary.ecdf(xs, [1]), Summary.SummaryError);
+  });
 
   it("selection leaves its input alone and agrees with sorting on large samples", () => {
     const source = seeded(1);

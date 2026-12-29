@@ -303,13 +303,19 @@ const position = (type: number, n: number, p: number): readonly [number, number]
   return [j, gamma];
 };
 
+/** Check before selection or sorting because comparisons with NaN cannot order the sample. */
+export const hasNaN = (values: ArrayLike<number>): boolean => {
+  for (let i = 0; i < values.length; i++) if (Number.isNaN(values[i])) return true;
+  return false;
+};
+
 /**
  * The `p` quantile of `xs` (modified in place) by Hyndman and Fan's `type`,
  * selecting the two order statistics it needs rather than sorting.
  */
 export const quantileInPlace = (xs: Float64Array, p: number, type: number): number => {
   const n = xs.length;
-  if (n === 0) return Number.NaN;
+  if (n === 0 || hasNaN(xs)) return Number.NaN;
   const [j, gamma] = position(type, n, p);
   // Order statistics are 1-based; clamp to the sample.
   const lower = Math.min(n, Math.max(1, j)) - 1;
@@ -346,7 +352,7 @@ export const quantilesInPlace = (
   const n = xs.length;
   const m = ps.length;
   const out = new Float64Array(m);
-  if (n === 0) return out.fill(Number.NaN);
+  if (n === 0 || hasNaN(xs)) return out.fill(Number.NaN);
   // Lower ranks in [0, m), upper in [m, 2m).
   const ranks = new Int32Array(2 * m);
   const gammas = new Float64Array(m);
