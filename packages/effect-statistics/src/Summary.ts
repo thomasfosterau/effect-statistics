@@ -1,10 +1,10 @@
 /**
- * Descriptive statistics over plain arrays and typed arrays: weighted,
- * mergeable moments; quantiles of all nine Hyndman–Fan types (by selection,
- * not a full sort), weighted quantiles and the ECDF; histograms;
- * covariance and correlation; the Lorenz curve and Gini coefficient; and
- * reductions grouped by an integer key column. NaNs are not skipped: they
- * propagate into moments and make quantiles meaningless, so filter first.
+ * Descriptive statistics over plain and typed arrays, including mergeable
+ * moments, Hyndman–Fan quantiles, histograms, covariance, correlation,
+ * Lorenz curves, Gini coefficients and grouped reductions.
+ *
+ * Any `NaN` observation, even with zero weight, makes all quantiles and
+ * ECDF evaluations `NaN`. Grouped quantiles apply this rule per group.
  *
  * @example
  * ```ts
@@ -386,6 +386,7 @@ export const weightedQuantile = (
 ): number => {
   requireProbability("weightedQuantile", p);
   requireWeights("weightedQuantile", values, weights);
+  if (Kernel.hasNaN(values)) return Number.NaN;
   const total = globalThis.Array.from(weights).reduce((s, w) => s + w, 0);
   return Kernel.weightedQuantile(values, weights, Kernel.argsort(values), total, p);
 };
@@ -413,6 +414,7 @@ export const ecdf = (
   weights?: ArrayLike<number>,
 ): ((x: number) => number) => {
   requireWeights("ecdf", values, weights);
+  if (Kernel.hasNaN(values)) return () => Number.NaN;
   const order = Kernel.argsort(values);
   const sorted = Float64Array.from(order, (i) => values[i] ?? Number.NaN);
   const cumulative = new Float64Array(order.length);
