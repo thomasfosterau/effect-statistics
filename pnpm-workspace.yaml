@@ -19,7 +19,7 @@ catalog:
   effect: 4.2.2
   fallow: 4.1.0
   typescript: 7.1.2
-  vite-plus: 1.11.1
+  vite-plus: 1.12.0
   vitest: 5.1.2
   # Assembles src/internal/wasm/kernels.wat (`vp run wasm`) and checks it in tests.
   wabt: 1.0.39
