@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-statistics
 
+## 0.2.2
+
+### Patch Changes
+
+- [#135](https://github.com/thomasfosterau/effect-statistics/pull/135) [`3adc8c4`](https://github.com/thomasfosterau/effect-statistics/commit/3adc8c4cd6481ea9e45268f502fb1bad459feed3) Thanks [@hphugosm](https://github.com/hphugosm)! - Propagate `NaN` observations through `Summary` quantiles, the median and the empirical CDF, including weighted samples. For grouped quantiles, only the affected group returns `NaN`.
+
+- [#142](https://github.com/thomasfosterau/effect-statistics/pull/142) [`b699cf8`](https://github.com/thomasfosterau/effect-statistics/commit/b699cf8201f6ecb47a78b570a46427d8e862695f) Thanks [@hphugosm](https://github.com/hphugosm)! - Fix two-sided p-values for negative correlations in `Test.spearmanTest` when using the Edgeworth or t approximation.
+
 ## 0.2.1
 
 ### Patch Changes

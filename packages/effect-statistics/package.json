@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-statistics",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Statistics for Effect: probability distributions and sampling.",
   "keywords": [
     "dirichlet",
