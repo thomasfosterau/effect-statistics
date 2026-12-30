@@ -8,9 +8,20 @@
   ],
   // The Effect language service plugin named in tsconfig.json comes from @effect/tsgo.
   "ignoreDependencies": ["@effect/language-service"],
-  "duplicates": {
+  "duplication": {
     // The FFT's butterfly passes are unrolled per radix on purpose: a shared
     // helper would put a call (or closure) in the innermost loop.
     "ignore": ["packages/effect-statistics/src/internal/fftPasses.ts"]
+  },
+  "rules": {
+    // Fallow 4 only warns on these by default; here they fail the audit.
+    "unused-file": "error",
+    "unused-enum-member": "error",
+    "unused-class-member": "error",
+    "unresolved-import": "error",
+    "duplicate-export": "error",
+    "complexity": "error",
+    "unresolved-catalog-reference": "error",
+    "misconfigured-dependency-override": "error"
   }
 }
