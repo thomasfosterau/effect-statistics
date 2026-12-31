@@ -78,11 +78,11 @@ interface Halves {
   readonly im: Float64Array;
 }
 
-const isModule = (u: unknown): u is Module =>
-  Predicate.isObject(u) && Predicate.hasProperty(u, "memory");
+const isModule = (input: unknown): input is Module =>
+  Predicate.isObject(input) && Predicate.hasProperty(input, "memory");
 
 /** A WebAssembly export that is a function; its signature is what `fft.wat` declares. */
-const isFunction = <F>(u: unknown): u is F => Predicate.isFunction(u);
+const isFunction = <F>(input: unknown): input is F => Predicate.isFunction(input);
 
 /** The export `name`, if it is a function. */
 const exported = <F>(module: Module, name: string): Option.Option<F> =>
@@ -96,7 +96,7 @@ const exportsOf = (module: Module): Option.Option<Exports> =>
     Option.all({
       deinterleave: exported<Packing["deinterleave"]>(module, "deinterleave"),
       interleave: exported<Packing["interleave"]>(module, "interleave"),
-      passes: Option.all(radices.map((p) => exported<Pass>(module, `pass${p}`))),
+      passes: Option.all(radices.map((radice) => exported<Pass>(module, `pass${radice}`))),
       realPost: exported<Packing["realPost"]>(module, "realPost"),
       realPre: exported<Packing["realPre"]>(module, "realPre"),
       scale: exported<Packing["scale"]>(module, "scale"),
@@ -104,7 +104,7 @@ const exportsOf = (module: Module): Option.Option<Exports> =>
     ({ passes, ...packing }) => {
       // Indexed by radix.
       const byRadix: Array<Pass> = [];
-      radices.forEach((p, i) => (byRadix[p] = passes[i]!));
+      radices.forEach((radice, index) => (byRadix[radice] = passes[index]!));
       return { ...packing, memory: module.memory, passes: byRadix };
     },
   );
@@ -149,10 +149,10 @@ const loaded = (): Option.Option<Exports> =>
 const order = [4, 2, 3, 5, 7, 11, 13, 17];
 
 /** The radices of n for the SIMD passes, or `None` if n has another prime factor. */
-const factor = (n: number): Option.Option<Array<number>> => {
+const factor = (size: number): Option.Option<Array<number>> => {
   const out: Array<number> = [];
-  let rest = n;
-  for (const p of order) for (; rest % p === 0; rest /= p) out.push(p);
+  let rest = size;
+  for (const radix of order) for (; rest % radix === 0; rest /= radix) out.push(radix);
   return rest === 1 ? Option.some(out) : Option.none();
 };
 
@@ -179,60 +179,65 @@ const locate = (exports: Exports, plan: Plan): boolean => {
  */
 const run = (plan: Plan, xr: number, xi: number, yr: number, yi: number): boolean => {
   let inX = true;
-  for (const { m, run: pass, s, tw } of plan.steps) {
-    if (inX) pass(xr, xi, yr, yi, m, s, plan.at + 8 * tw);
-    else pass(yr, yi, xr, xi, m, s, plan.at + 8 * tw);
+  for (const { m: half, run: pass, s: stride, tw } of plan.steps) {
+    if (inX) pass(xr, xi, yr, yi, half, stride, plan.at + 8 * tw);
+    else pass(yr, yi, xr, xi, half, stride, plan.at + 8 * tw);
     inX = !inX;
   }
   return inX;
 };
 
 /** Doubles of table the passes take. */
-const twiddleLength = (n: number, ps: ReadonlyArray<number>): number => {
+const twiddleLength = (size: number, ps: ReadonlyArray<number>): number => {
   let total = 0;
-  let s = 1;
-  for (const p of ps) {
-    total += 2 * (p - 1) * (n / (s * p));
-    s *= p;
+  let stride = 1;
+  for (const radix of ps) {
+    total += 2 * (radix - 1) * (size / (stride * radix));
+    stride *= radix;
   }
   return total;
 };
 
 /** The passes and twiddles for n, with `extra` more doubles of table after them. */
-const makePlan = (exports: Exports, n: number, ps: ReadonlyArray<number>, extra: number): Plan => {
-  const twiddles = twiddleLength(n, ps);
+const makePlan = (
+  exports: Exports,
+  size: number,
+  ps: ReadonlyArray<number>,
+  extra: number,
+): Plan => {
+  const twiddles = twiddleLength(size, ps);
   const table = new Float64Array(twiddles + extra);
   const steps: Array<Step> = [];
   let at = 0;
-  let s = 1;
-  for (const p of ps) {
-    const m = n / (s * p);
+  let stride = 1;
+  for (const radix of ps) {
+    const quotient = size / (stride * radix);
     // For r = 1…p−1: m cosines, then m sines, of −2πqr/(pm); qr mod pm keeps the angle exact.
-    for (let r = 1; r < p; r++) {
-      for (let q = 0; q < m; q++) {
-        const angle = (-2 * Math.PI * ((q * r) % (p * m))) / (p * m);
-        table[at + 2 * (r - 1) * m + q] = Math.cos(angle);
-        table[at + (2 * r - 1) * m + q] = Math.sin(angle);
+    for (let row = 1; row < radix; row++) {
+      for (let position = 0; position < quotient; position++) {
+        const angle = (-2 * Math.PI * ((position * row) % (radix * quotient))) / (radix * quotient);
+        table[at + 2 * (row - 1) * quotient + position] = Math.cos(angle);
+        table[at + (2 * row - 1) * quotient + position] = Math.sin(angle);
       }
     }
-    steps.push({ m, run: exports.passes[p]!, s, tw: at });
-    at += 2 * (p - 1) * m;
-    s *= p;
+    steps.push({ m: quotient, run: exports.passes[radix]!, s: stride, tw: at });
+    at += 2 * (radix - 1) * quotient;
+    stride *= radix;
   }
-  return { at: 0, generation: -1, n, steps, table };
+  return { at: 0, generation: -1, n: size, steps, table };
 };
 
 /** Below this length, copying into and out of the module's memory costs more than SIMD saves. */
 const minLength = 100;
 
 /** The SIMD transform of length n, or `None` where WebAssembly or a radix is missing. */
-export const plan = (n: number, fallback: Transform): Option.Option<Transform> =>
-  n < minLength
+export const plan = (size: number, fallback: Transform): Option.Option<Transform> =>
+  size < minLength
     ? Option.none()
     : Option.flatMap(loaded(), (exports) =>
-        Option.map(factor(n), (ps) => {
-          const made = makePlan(exports, n, ps, 0);
-          const stride = align(8 * n);
+        Option.map(factor(size), (ps) => {
+          const made = makePlan(exports, size, ps, 0);
+          const stride = align(8 * size);
           return (
             xr: Float64Array,
             xi: Float64Array,
@@ -250,11 +255,11 @@ export const plan = (n: number, fallback: Transform): Option.Option<Transform> =
             const inX = run(made, data, data + stride, data + 2 * stride, data + 3 * stride);
             const out = inX ? data : data + 2 * stride;
             if (by !== 1) {
-              exports.scale(out, n, by);
-              exports.scale(out + stride, n, by);
+              exports.scale(out, size, by);
+              exports.scale(out + stride, size, by);
             }
-            yr.set(f64.subarray(out / 8, out / 8 + n));
-            yi.set(f64.subarray((out + stride) / 8, (out + stride) / 8 + n));
+            yr.set(f64.subarray(out / 8, out / 8 + size));
+            yi.set(f64.subarray((out + stride) / 8, (out + stride) / 8 + size));
           };
         }),
       );
@@ -269,28 +274,28 @@ interface RealPlan {
 
 const realPlans = MutableHashMap.empty<number, Option.Option<RealPlan>>();
 
-const makeRealPlan = (n: number): Option.Option<RealPlan> => {
-  const h = n >> 1;
-  return n < 2 * minLength
+const makeRealPlan = (size: number): Option.Option<RealPlan> => {
+  const shifted = size >> 1;
+  return size < 2 * minLength
     ? Option.none()
     : Option.flatMap(loaded(), (exports) =>
-        Option.map(factor(h), (ps) => {
-          const roots = twiddleLength(h, ps);
-          const complex = makePlan(exports, h, ps, 2 * (h + 2));
-          for (let k = 0; k < h + 2; k++) {
-            complex.table[roots + k] = Math.cos((Math.PI * k) / h);
-            complex.table[roots + h + 2 + k] = -Math.sin((Math.PI * k) / h);
+        Option.map(factor(shifted), (ps) => {
+          const roots = twiddleLength(shifted, ps);
+          const complex = makePlan(exports, shifted, ps, 2 * (shifted + 2));
+          for (let inner = 0; inner < shifted + 2; inner++) {
+            complex.table[roots + inner] = Math.cos((Math.PI * inner) / shifted);
+            complex.table[roots + shifted + 2 + inner] = -Math.sin((Math.PI * inner) / shifted);
           }
           return { complex, exports, roots };
         }),
       );
 };
 
-const realPlan = (n: number): Option.Option<RealPlan> =>
-  Option.getOrElse(MutableHashMap.get(realPlans, n), () => {
+const realPlan = (size: number): Option.Option<RealPlan> =>
+  Option.getOrElse(MutableHashMap.get(realPlans, size), () => {
     if (MutableHashMap.size(realPlans) >= 64) MutableHashMap.clear(realPlans);
-    const made = makeRealPlan(n);
-    MutableHashMap.set(realPlans, n, made);
+    const made = makeRealPlan(size);
+    MutableHashMap.set(realPlans, size, made);
     return made;
   });
 
@@ -309,26 +314,26 @@ interface Workspace {
   readonly signal: number;
 }
 
-const workspace = (n: number): Option.Option<Workspace> =>
-  Option.flatMap(realPlan(n), ({ complex, exports, roots }) => {
-    const h = n >> 1;
-    const v = 8 * (h + 4);
+const workspace = (size: number): Option.Option<Workspace> =>
+  Option.flatMap(realPlan(size), ({ complex, exports, roots }) => {
+    const shifted = size >> 1;
+    const product = 8 * (shifted + 4);
     // The data go above the tables, so after `locate` has placed them.
     if (!locate(exports, complex)) return Option.none();
     const data = align(state.top);
-    if (!Load.reserve(exports.memory, data + 8 * v)) return Option.none();
-    const w = complex.at + 8 * roots;
+    if (!Load.reserve(exports.memory, data + 8 * product)) return Option.none();
+    const sum = complex.at + 8 * roots;
     return Option.some({
-      a: [data, data + v],
-      b: [data + 2 * v, data + 3 * v],
-      c: [data + 4 * v, data + 5 * v],
+      a: [data, data + product],
+      b: [data + 2 * product, data + 3 * product],
+      c: [data + 4 * product, data + 5 * product],
       complex,
       exports,
       f64: new Float64Array(exports.memory.buffer),
-      h,
-      signal: data + 6 * v,
-      wi: w + 8 * (h + 2),
-      wr: w,
+      h: shifted,
+      signal: data + 6 * product,
+      wi: sum + 8 * (shifted + 2),
+      wr: sum,
     });
   });
 
@@ -336,20 +341,36 @@ const workspace = (n: number): Option.Option<Workspace> =>
  * The non-negative frequencies of a real signal of length n (padded with
  * zeros), as `Fft.realForward`, or `None` where the SIMD path can't run.
  */
-export const realForward = (x: ArrayLike<number>, n: number): Option.Option<Halves> =>
-  Option.map(workspace(n), ({ a, b, c, complex, exports, f64, h, signal, wi, wr }) => {
-    copy(f64, signal / 8, x, Math.min(x.length, n), n + 4);
-    exports.deinterleave(signal, a[0], a[1], h);
-    const z = run(complex, a[0], a[1], b[0], b[1]) ? a : b;
-    exports.realPost(z[0], z[1], wr, wi, c[0], c[1], h);
-    const both = new Float64Array(2 * (h + 1));
-    both.set(f64.subarray(c[0] / 8, c[0] / 8 + h + 1));
-    both.set(f64.subarray(c[1] / 8, c[1] / 8 + h + 1), h + 1);
-    // X_h = Re Z₀ − Im Z₀, whichever lane wrote it.
-    both[h] = f64[z[0] / 8]! - f64[z[1] / 8]!;
-    both[2 * h + 1] = 0;
-    return { im: both.subarray(h + 1), re: both.subarray(0, h + 1) };
-  });
+export const realForward = (design: ArrayLike<number>, size: number): Option.Option<Halves> =>
+  Option.map(
+    workspace(size),
+    ({
+      a: matrix,
+      b: rightHandSide,
+      c: coefficients,
+      complex,
+      exports,
+      f64,
+      h,
+      signal,
+      wi,
+      wr,
+    }) => {
+      copy(f64, signal / 8, design, Math.min(design.length, size), size + 4);
+      exports.deinterleave(signal, matrix[0], matrix[1], h);
+      const scores = run(complex, matrix[0], matrix[1], rightHandSide[0], rightHandSide[1])
+        ? matrix
+        : rightHandSide;
+      exports.realPost(scores[0], scores[1], wr, wi, coefficients[0], coefficients[1], h);
+      const both = new Float64Array(2 * (h + 1));
+      both.set(f64.subarray(coefficients[0] / 8, coefficients[0] / 8 + h + 1));
+      both.set(f64.subarray(coefficients[1] / 8, coefficients[1] / 8 + h + 1), h + 1);
+      // X_h = Re Z₀ − Im Z₀, whichever lane wrote it.
+      both[h] = f64[scores[0] / 8]! - f64[scores[1] / 8]!;
+      both[2 * h + 1] = 0;
+      return { im: both.subarray(h + 1), re: both.subarray(0, h + 1) };
+    },
+  );
 
 /** The first `count` of `from` into `f64` at `at`, then zeros up to `length`. */
 const copy = (
@@ -360,7 +381,7 @@ const copy = (
   length: number,
 ) => {
   if (from instanceof Float64Array) f64.set(from.subarray(0, count), at);
-  else for (let k = 0; k < count; k++) f64[at + k] = from[k]!;
+  else for (let inner = 0; inner < count; inner++) f64[at + inner] = from[inner]!;
   f64.fill(0, at + count, at + length);
 };
 
@@ -372,20 +393,36 @@ const copy = (
 export const realInverse = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
-  n: number,
+  size: number,
   by: number,
   keep: number,
 ): Option.Option<Float64Array> =>
-  Option.map(workspace(n), ({ a, b, c, complex, exports, f64, h, signal, wi, wr }) => {
-    // The spectrum padded or truncated to h + 1, its imaginary parts at 0 and h ignored.
-    const m = Math.min(re.length, h + 1);
-    copy(f64, c[0] / 8, re, m, h + 4);
-    copy(f64, c[1] / 8, im, Math.min(im.length, m), h + 4);
-    f64[c[1] / 8] = 0;
-    f64[c[1] / 8 + h] = 0;
-    exports.realPre(c[0], c[1], wr, wi, a[0], a[1], h);
-    // The inverse transform is the forward one with re and im swapped.
-    const y = run(complex, a[1], a[0], b[1], b[0]) ? a : b;
-    exports.interleave(y[0], y[1], signal, h, by);
-    return f64.slice(signal / 8, signal / 8 + Math.min(n, keep));
-  });
+  Option.map(
+    workspace(size),
+    ({
+      a: matrix,
+      b: rightHandSide,
+      c: coefficients,
+      complex,
+      exports,
+      f64,
+      h,
+      signal,
+      wi,
+      wr,
+    }) => {
+      // The spectrum padded or truncated to h + 1, its imaginary parts at 0 and h ignored.
+      const smallest = Math.min(re.length, h + 1);
+      copy(f64, coefficients[0] / 8, re, smallest, h + 4);
+      copy(f64, coefficients[1] / 8, im, Math.min(im.length, smallest), h + 4);
+      f64[coefficients[1] / 8] = 0;
+      f64[coefficients[1] / 8 + h] = 0;
+      exports.realPre(coefficients[0], coefficients[1], wr, wi, matrix[0], matrix[1], h);
+      // The inverse transform is the forward one with re and im swapped.
+      const responses = run(complex, matrix[1], matrix[0], rightHandSide[1], rightHandSide[0])
+        ? matrix
+        : rightHandSide;
+      exports.interleave(responses[0], responses[1], signal, h, by);
+      return f64.slice(signal / 8, signal / 8 + Math.min(size, keep));
+    },
+  );

@@ -5,20 +5,24 @@ import { seeded } from "./helpers/source.ts";
 
 // The O(n²) definition, each term's angle reduced mod n so it stays exact.
 const direct = (re: ReadonlyArray<number>, im: ReadonlyArray<number>, sign: number) => {
-  const n = re.length;
-  const at = (k: number, part: (c: number, s: number, j: number) => number) =>
-    Array.reduce(Array.range(0, n - 1), 0, (sum, j) => {
-      const angle = (sign * 2 * Math.PI * ((j * k) % n)) / n;
-      return sum + part(Math.cos(angle), Math.sin(angle), j);
+  const count = re.length;
+  const at = (frequency: number, part: (c: number, s: number, j: number) => number) =>
+    Array.reduce(Array.range(0, count - 1), 0, (sum, column) => {
+      const angle = (sign * 2 * Math.PI * ((column * frequency) % count)) / count;
+      return sum + part(Math.cos(angle), Math.sin(angle), column);
     });
   return {
-    re: Array.makeBy(n, (k) => at(k, (c, s, j) => (re[j] ?? 0) * c - (im[j] ?? 0) * s)),
-    im: Array.makeBy(n, (k) => at(k, (c, s, j) => (re[j] ?? 0) * s + (im[j] ?? 0) * c)),
+    re: Array.makeBy(count, (index) =>
+      at(index, (code, stride, column) => (re[column] ?? 0) * code - (im[column] ?? 0) * stride),
+    ),
+    im: Array.makeBy(count, (index) =>
+      at(index, (code, stride, column) => (re[column] ?? 0) * stride + (im[column] ?? 0) * code),
+    ),
   };
 };
 
 const source = seeded(7);
-const signal = (n: number) => Array.makeBy(n, () => source.nextDouble() - 0.5);
+const signal = (size: number) => Array.makeBy(size, () => source.nextDouble() - 0.5);
 
 // Relative to the transform's scale, √n for unit-variance input.
 const assertNear = (
@@ -28,8 +32,8 @@ const assertNear = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
-    assert.closeTo(actual[i] ?? Number.NaN, e, 1e-13 * scale, `${label} ${i}`),
+  Array.forEach(expected, (exponent, index) =>
+    assert.closeTo(actual[index] ?? Number.NaN, exponent, 1e-13 * scale, `${label} ${index}`),
   );
 };
 
@@ -43,57 +47,60 @@ const sizes = [
 
 describe("Fft against the definition", () => {
   it("forward and inverse", () =>
-    Array.forEach(sizes, (n) => {
-      const re = signal(n);
-      const im = signal(n);
+    Array.forEach(sizes, (size) => {
+      const re = signal(size);
+      const im = signal(size);
       const want = direct(re, im, -1);
       // Twice, so a cached plan gives the same answer as a fresh one.
       Array.forEach([0, 1], () => {
         const got = Fft.forward(re, im);
-        assertNear(got.re, want.re, Math.sqrt(n), `fft ${n} re`);
-        assertNear(got.im, want.im, Math.sqrt(n), `fft ${n} im`);
+        assertNear(got.re, want.re, Math.sqrt(size), `fft ${size} re`);
+        assertNear(got.im, want.im, Math.sqrt(size), `fft ${size} im`);
       });
       const back = Fft.inverse(want.re, want.im);
-      assertNear(back.re, re, 1, `ifft ${n} re`);
-      assertNear(back.im, im, 1, `ifft ${n} im`);
+      assertNear(back.re, re, 1, `ifft ${size} re`);
+      assertNear(back.im, im, 1, `ifft ${size} im`);
     }));
 
   it("realForward and realInverse", () =>
-    Array.forEach(sizes, (n) => {
-      const x = signal(n);
+    Array.forEach(sizes, (size) => {
+      const signalResult = signal(size);
       const want = direct(
-        x,
-        Array.makeBy(n, () => 0),
+        signalResult,
+        Array.makeBy(size, () => 0),
         -1,
       );
-      const half = Math.floor(n / 2) + 1;
-      const got = Fft.realForward(x);
-      assertNear(got.re, want.re.slice(0, half), Math.sqrt(n), `rfft ${n} re`);
-      assertNear(got.im, want.im.slice(0, half), Math.sqrt(n), `rfft ${n} im`);
-      assertNear(Fft.realInverse(got.re, got.im, n), x, 1, `irfft ${n}`);
+      const half = Math.floor(size / 2) + 1;
+      const got = Fft.realForward(signalResult);
+      assertNear(got.re, want.re.slice(0, half), Math.sqrt(size), `rfft ${size} re`);
+      assertNear(got.im, want.im.slice(0, half), Math.sqrt(size), `rfft ${size} im`);
+      assertNear(Fft.realInverse(got.re, got.im, size), signalResult, 1, `irfft ${size}`);
     }));
 
   it("realInverse ignores the imaginary parts at 0 and n/2, and pads or truncates", () => {
     const re = signal(9);
     const im = signal(9);
     // NumPy's irfft builds the Hermitian spectrum of length n from the first n/2 + 1 values.
-    Array.forEach([16, 12, 20, 2], (n) => {
-      const half = n / 2;
-      const spectrum = (k: number) =>
-        k <= half
-          ? { re: re[k] ?? 0, im: k === 0 || k === half ? 0 : (im[k] ?? 0) }
-          : { re: re[n - k] ?? 0, im: -(im[n - k] ?? 0) };
-      const full = Array.makeBy(n, spectrum);
+    Array.forEach([16, 12, 20, 2], (size) => {
+      const half = size / 2;
+      const spectrum = (frequency: number) =>
+        frequency <= half
+          ? {
+              re: re[frequency] ?? 0,
+              im: frequency === 0 || frequency === half ? 0 : (im[frequency] ?? 0),
+            }
+          : { re: re[size - frequency] ?? 0, im: -(im[size - frequency] ?? 0) };
+      const full = Array.makeBy(size, spectrum);
       const want = direct(
-        Array.map(full, (c) => c.re),
-        Array.map(full, (c) => c.im),
+        Array.map(full, (current) => current.re),
+        Array.map(full, (current) => current.im),
         1,
       );
       assertNear(
-        Fft.realInverse(re, im, n),
-        Array.map(want.re, (v) => v / n),
+        Fft.realInverse(re, im, size),
+        Array.map(want.re, (reEntry) => reEntry / size),
         1,
-        `irfft ${n}`,
+        `irfft ${size}`,
       );
     });
   });
@@ -110,22 +117,32 @@ describe("Fft against the definition", () => {
         [300, 200],
         [999, 101],
       ] as const,
-      ([p, q]) => {
-        const a = signal(p);
-        const b = signal(q);
-        const want = Array.makeBy(p + q - 1, (k) =>
-          Array.reduce(Array.range(0, p - 1), 0, (sum, i) => sum + (a[i] ?? 0) * (b[k - i] ?? 0)),
+      ([radix, quotient]) => {
+        const firstSignalResult = signal(radix);
+        const secondSignalResult = signal(quotient);
+        const want = Array.makeBy(radix + quotient - 1, (index) =>
+          Array.reduce(
+            Array.range(0, radix - 1),
+            0,
+            (sum, row) =>
+              sum + (firstSignalResult[row] ?? 0) * (secondSignalResult[index - row] ?? 0),
+          ),
         );
-        assertNear(Fft.convolve(a, b), want, Math.sqrt(p + q), `convolve ${p}×${q}`);
+        assertNear(
+          Fft.convolve(firstSignalResult, secondSignalResult),
+          want,
+          Math.sqrt(radix + quotient),
+          `convolve ${radix}×${quotient}`,
+        );
       },
     ));
 });
 
 describe("Fft inputs", () => {
   it("leaves typed-array inputs unchanged", () =>
-    Array.forEach([8, 16, 30, 509], (n) => {
-      const re = Float64Array.from(signal(n));
-      const im = Float64Array.from(signal(n));
+    Array.forEach([8, 16, 30, 509], (size) => {
+      const re = Float64Array.from(signal(size));
+      const im = Float64Array.from(signal(size));
       const before = [globalThis.Array.from(re), globalThis.Array.from(im)];
       Fft.forward(re, im);
       Fft.inverse(re, im);

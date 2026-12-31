@@ -63,36 +63,36 @@ export interface NlsFit {
 
 const numericGradient =
   (model: Problem["model"]) =>
-  (theta: Float64Array, i: number, out: Float64Array): void =>
+  (theta: Float64Array, row: number, out: Float64Array): void =>
     Array.forEach(
-      Array.makeBy(theta.length, (j) => j),
-      (j) => {
-        const h = 1e-6 * Math.max(Math.abs(theta[j] ?? 0), 1e-3);
+      Array.makeBy(theta.length, (innerIndex) => innerIndex),
+      (column) => {
+        const product = 1e-6 * Math.max(Math.abs(theta[column] ?? 0), 1e-3);
         const up = Float64Array.from(theta);
         const down = Float64Array.from(theta);
-        up[j] = (up[j] ?? 0) + h;
-        down[j] = (down[j] ?? 0) - h;
-        out[j] = (model(up, i) - model(down, i)) / (2 * h);
+        up[column] = (up[column] ?? 0) + product;
+        down[column] = (down[column] ?? 0) - product;
+        out[column] = (model(up, row) - model(down, row)) / (2 * product);
       },
     );
 
 const jacobian = (problem: Problem, theta: Float64Array): Linalg.Matrix => {
-  const n = problem.y.length;
-  const p = theta.length;
+  const count = problem.y.length;
+  const length = theta.length;
   const gradient = problem.gradient ?? numericGradient(problem.model);
-  const data = new Float64Array(n * p);
+  const data = new Float64Array(count * length);
   Array.forEach(
-    Array.makeBy(n, (i) => i),
-    (i) => gradient(theta, i, data.subarray(i * p, (i + 1) * p)),
+    Array.makeBy(count, (row) => row),
+    (row) => gradient(theta, row, data.subarray(row * length, (row + 1) * length)),
   );
-  return Linalg.make(n, p, data);
+  return Linalg.make(count, length, data);
 };
 
 const residuals = (problem: Problem, theta: Float64Array): Float64Array =>
-  Float64Array.from(problem.y, (y, i) => y - problem.model(theta, i));
+  Float64Array.from(problem.y, (index, row) => index - problem.model(theta, row));
 
-const sumOfSquares = (r: Float64Array): number =>
-  Array.reduce(globalThis.Array.from(r), 0, (s, v) => s + v * v);
+const sumOfSquares = (values: Float64Array): number =>
+  Array.reduce(globalThis.Array.from(values), 0, (total, value) => total + value * value);
 
 /** Solves (JᵀJ + λ·diag(JᵀJ))·δ = Jᵀr. */
 const marquardtStep = (
@@ -100,9 +100,11 @@ const marquardtStep = (
   jtr: Float64Array,
   lambda: number,
 ): Result.Result<Float64Array, Linalg.SingularMatrixError> => {
-  const p = jtj.cols;
-  const damped = Float64Array.from(jtj.data, (v, k) => (k % (p + 1) === 0 ? v * (1 + lambda) : v));
-  return Linalg.solve(Linalg.make(p, p, damped), jtr);
+  const cols = jtj.cols;
+  const damped = Float64Array.from(jtj.data, (index, count) =>
+    count % (cols + 1) === 0 ? index * (1 + lambda) : index,
+  );
+  return Linalg.solve(Linalg.make(cols, cols, damped), jtr);
 };
 
 interface Iterate {
@@ -153,9 +155,9 @@ export const fit = (
         }),
       );
     }
-    const j = jacobian(problem, state.theta);
-    const jt = Linalg.transpose(j);
-    const jtj = Linalg.multiply(jt, j);
+    const matrix = jacobian(problem, state.theta);
+    const jt = Linalg.transpose(matrix);
+    const jtj = Linalg.multiply(jt, matrix);
     const jtr = Linalg.multiplyVector(jt, residuals(problem, state.theta));
     const attempt = (
       lambda: number,
@@ -164,7 +166,10 @@ export const fit = (
       Result.flatMap(
         marquardtStep(jtj, jtr, lambda),
         (delta): Result.Result<Iterate, NotConvergedError | Linalg.SingularMatrixError> => {
-          const theta = Float64Array.from(state.theta, (v, k) => v + (delta[k] ?? 0));
+          const theta = Float64Array.from(
+            state.theta,
+            (index, count) => index + (delta[count] ?? 0),
+          );
           const rss = sumOfSquares(residuals(problem, theta));
           if (rss <= state.rss) {
             const next = { theta, rss, lambda: lambda / 10, iteration: state.iteration + 1 };
@@ -187,29 +192,31 @@ export const fit = (
       iteration: 0,
     }),
     (state) => {
-      const n = problem.y.length;
-      const p = state.theta.length;
-      const j = jacobian(problem, state.theta);
+      const count = problem.y.length;
+      const length = state.theta.length;
+      const matrix = jacobian(problem, state.theta);
       return Result.map(
-        Linalg.inverse(Linalg.multiply(Linalg.transpose(j), j)),
+        Linalg.inverse(Linalg.multiply(Linalg.transpose(matrix), matrix)),
         (unscaled): NlsFit => {
-          const residualDf = n - p;
+          const residualDf = count - length;
           const sigma = Math.sqrt(state.rss / residualDf);
           const covariance = Linalg.make(
-            p,
-            p,
-            Float64Array.from(unscaled.data, (v) => v * sigma * sigma),
+            length,
+            length,
+            Float64Array.from(unscaled.data, (index) => index * sigma * sigma),
           );
           return {
             coefficients: state.theta,
-            standardErrors: Float64Array.from({ length: p }, (_, k) =>
-              Math.sqrt(Linalg.get(covariance, k, k)),
+            standardErrors: Float64Array.from({ length }, (_, index) =>
+              Math.sqrt(Linalg.get(covariance, index, index)),
             ),
             covariance,
             residualSumOfSquares: state.rss,
             sigma,
             residualDf,
-            fitted: Float64Array.from({ length: n }, (_, i) => problem.model(state.theta, i)),
+            fitted: Float64Array.from({ length: count }, (_, row) =>
+              problem.model(state.theta, row),
+            ),
             iterations: state.iteration,
           };
         },

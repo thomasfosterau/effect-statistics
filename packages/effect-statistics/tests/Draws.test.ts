@@ -17,65 +17,74 @@ const assertRelative = (actual: number, expected: number, tolerance: number, lab
 
 describe("Draws", () => {
   it("diagnostics match R's posterior::summarise_draws", () =>
-    Array.forEach(fixtures, (c) => {
-      const d = Draws.fromChains(
+    Array.forEach(fixtures, (fixture) => {
+      const chains = Draws.fromChains(
         ["x"],
-        Array.map(c.chains, (chain) => [chain]),
+        Array.map(fixture.chains, (chain) => [chain]),
       );
-      const [s] = Draws.summarise(d);
-      if (s === undefined) return assert.fail("no summary");
-      assertRelative(s.mean, c.mean, 1e-12, `${c.name} mean`);
-      assertRelative(s.standardDeviation, c.sd, 1e-12, `${c.name} sd`);
-      assertRelative(s.q5, c.q5, 1e-12, `${c.name} q5`);
-      assertRelative(s.median, c.median, 1e-12, `${c.name} median`);
-      assertRelative(s.q95, c.q95, 1e-12, `${c.name} q95`);
-      assertRelative(s.rhat, c.rhat, 1e-10, `${c.name} rhat`);
-      assertRelative(s.essBulk, c.essBulk, 1e-9, `${c.name} essBulk`);
-      assertRelative(s.essTail, c.essTail, 1e-9, `${c.name} essTail`);
-      assertRelative(s.mcseMean, c.mcseMean, 1e-9, `${c.name} mcseMean`);
+      const [source] = Draws.summarise(chains);
+      if (source === undefined) return assert.fail("no summary");
+      assertRelative(source.mean, fixture.mean, 1e-12, `${fixture.name} mean`);
+      assertRelative(source.standardDeviation, fixture.sd, 1e-12, `${fixture.name} sd`);
+      assertRelative(source.q5, fixture.q5, 1e-12, `${fixture.name} q5`);
+      assertRelative(source.median, fixture.median, 1e-12, `${fixture.name} median`);
+      assertRelative(source.q95, fixture.q95, 1e-12, `${fixture.name} q95`);
+      assertRelative(source.rhat, fixture.rhat, 1e-10, `${fixture.name} rhat`);
+      assertRelative(source.essBulk, fixture.essBulk, 1e-9, `${fixture.name} essBulk`);
+      assertRelative(source.essTail, fixture.essTail, 1e-9, `${fixture.name} essTail`);
+      assertRelative(source.mcseMean, fixture.mcseMean, 1e-9, `${fixture.name} mcseMean`);
     }));
 
   it("intervals, event probabilities and count distributions", () => {
-    const d = Draws.fromRows(
+    const rows = Draws.fromRows(
       ["x"],
-      Array.makeBy(101, (i) => [i]),
+      Array.makeBy(101, (row) => [row]),
     );
-    assert.deepStrictEqual(Draws.interval(d, "x", 0.9), [5, 95]);
+    assert.deepStrictEqual(Draws.interval(rows, "x", 0.9), [5, 95]);
     // The HDI of a right-skewed sample hugs the mode.
     const skewed = Draws.fromRows(
       ["y"],
-      Array.makeBy(1000, (i) => [-Math.log(1 - (i + 0.5) / 1000)]),
+      Array.makeBy(1000, (row) => [-Math.log(1 - (row + 0.5) / 1000)]),
     );
     const [lo, hi] = Draws.interval(skewed, "y", 0.9, "hdi");
     assert.isBelow(lo, 0.001);
     assert.closeTo(hi, -Math.log(0.1), 0.01);
     assert.strictEqual(
-      Draws.probability(d, (r) => (r[0] ?? 0) >= 50),
+      Draws.probability(rows, (residuals) => (residuals[0] ?? 0) >= 50),
       51 / 101,
     );
-    const seats = Draws.countDistribution(d, (r) => Math.floor((r[0] ?? 0) / 25));
+    const seats = Draws.countDistribution(rows, (residuals) =>
+      Math.floor((residuals[0] ?? 0) / 25),
+    );
     assert.deepStrictEqual(
-      globalThis.Array.from(seats, (p) => Math.round(p * 101)),
+      globalThis.Array.from(seats, (index) => Math.round(index * 101)),
       [25, 25, 25, 25, 1],
     );
   });
 
   it("concatenates along draws and chains, and derives quantities", () => {
-    const a = Draws.fromRows(
+    const firstRows = Draws.fromRows(
       ["x", "y"],
       [
         [1, 2],
         [3, 4],
       ],
     );
-    const b = Draws.fromRows(["x", "y"], [[5, 6]]);
-    assert.deepStrictEqual(globalThis.Array.from(Draws.concat([a, b]).data), [1, 2, 3, 4, 5, 6]);
-    const chains = Draws.concat([a, a], "chains");
+    const secondRows = Draws.fromRows(["x", "y"], [[5, 6]]);
+    assert.deepStrictEqual(
+      globalThis.Array.from(Draws.concat([firstRows, secondRows]).data),
+      [1, 2, 3, 4, 5, 6],
+    );
+    const chains = Draws.concat([firstRows, firstRows], "chains");
     assert.strictEqual(chains.chains, 2);
     assert.deepStrictEqual(globalThis.Array.from(Draws.values(chains, "y")), [2, 4, 2, 4]);
-    const sum = Draws.derive(a, "sum", (r) => (r[0] ?? 0) + (r[1] ?? 0));
+    const sum = Draws.derive(
+      firstRows,
+      "sum",
+      (residuals) => (residuals[0] ?? 0) + (residuals[1] ?? 0),
+    );
     assert.deepStrictEqual(globalThis.Array.from(Draws.values(sum, "sum")), [3, 7]);
-    assert.throws(() => Draws.values(a, "z"), Draws.DrawsError);
+    assert.throws(() => Draws.values(firstRows, "z"), Draws.DrawsError);
   });
 });
 
@@ -115,17 +124,17 @@ describe("MonteCarlo", () => {
         },
       }),
     );
-    const n = run.draws;
-    assert.isAtLeast(n, Math.floor(4 / 45 / 0.002 ** 2 / 2));
-    assert.strictEqual(n % 500, 0);
-    const [s] = Draws.summarise(run);
-    assert.closeTo(s?.mean ?? 0, 1 / 3, 5 * 0.002);
-    assert.isAtMost((s?.standardDeviation ?? 0) / Math.sqrt(n), 0.002);
+    const draws = run.draws;
+    assert.isAtLeast(draws, Math.floor(4 / 45 / 0.002 ** 2 / 2));
+    assert.strictEqual(draws % 500, 0);
+    const [value] = Draws.summarise(run);
+    assert.closeTo(value?.mean ?? 0, 1 / 3, 5 * 0.002);
+    assert.isAtMost((value?.standardDeviation ?? 0) / Math.sqrt(draws), 0.002);
     // The same simulation stopped by hand at the same size gives the same draws.
     assert.deepStrictEqual(
       MonteCarlo.run({
         parameters: ["u2"],
-        draws: n,
+        draws,
         stream,
         step: (source, out) => {
           out[0] = source.nextDouble() ** 2;

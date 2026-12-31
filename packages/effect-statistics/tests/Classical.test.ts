@@ -49,14 +49,14 @@ describe("rank tests", () => {
     assertOutcome(kw, fx.kw, "kw");
     assert.strictEqual(kw.df, 2);
     assertOutcome(
-      Test.kruskalWallis(Array.map(fx.groups, (g) => Array.map(g, Math.round))),
+      Test.kruskalWallis(Array.map(fx.groups, (group) => Array.map(group, Math.round))),
       fx.kwTies,
       "ties",
     );
   });
 });
 
-const num = (v: number | string) => (v === "NA" ? Number.NaN : Number(v));
+const num = (value: number | string) => (value === "NA" ? Number.NaN : Number(value));
 
 const assertAnova = (
   actual: Test.Anova,
@@ -68,15 +68,15 @@ const assertAnova = (
   },
   label: string,
 ) => {
-  Array.forEach(actual.terms, (term, i) => {
-    assert.strictEqual(term.df, expected.df[i], `${label} ${term.term} df`);
-    assertClose(term.sumSq, expected.sumSq[i] ?? 0, 1e-9, `${label} ${term.term} SS`);
-    assertClose(term.statistic, num(expected.F[i] ?? 0), 1e-9, `${label} ${term.term} F`);
-    assertClose(term.pValue, num(expected.pValue[i] ?? 0), 1e-8, `${label} ${term.term} p`);
+  Array.forEach(actual.terms, (term, index) => {
+    assert.strictEqual(term.df, expected.df[index], `${label} ${term.term} df`);
+    assertClose(term.sumSq, expected.sumSq[index] ?? 0, 1e-9, `${label} ${term.term} SS`);
+    assertClose(term.statistic, num(expected.F[index] ?? 0), 1e-9, `${label} ${term.term} F`);
+    assertClose(term.pValue, num(expected.pValue[index] ?? 0), 1e-8, `${label} ${term.term} p`);
   });
-  const k = actual.terms.length;
-  assert.strictEqual(actual.residual.df, expected.df[k]);
-  assertClose(actual.residual.sumSq, expected.sumSq[k] ?? 0, 1e-9, `${label} residual`);
+  const length = actual.terms.length;
+  assert.strictEqual(actual.residual.df, expected.df[length]);
+  assertClose(actual.residual.sumSq, expected.sumSq[length] ?? 0, 1e-9, `${label} residual`);
 };
 
 describe("ANOVA", () => {
@@ -90,15 +90,23 @@ describe("ANOVA", () => {
   });
 
   it("two-way matches R's sequential sums of squares", () => {
-    const { a, b, y } = fx.twoWay;
-    assertAnova(assertSuccess(Test.twoWayAnova(y, a, b)), fx.twoWay.table, "balanced");
+    const { a: first, b: second, y: response } = fx.twoWay;
     assertAnova(
-      assertSuccess(Test.twoWayAnova(y, a, b, { interaction: false })),
+      assertSuccess(Test.twoWayAnova(response, first, second)),
+      fx.twoWay.table,
+      "balanced",
+    );
+    assertAnova(
+      assertSuccess(Test.twoWayAnova(response, first, second, { interaction: false })),
       fx.twoWay.additive,
       "additive",
     );
-    const u = fx.twoWayUnbalanced;
-    assertAnova(assertSuccess(Test.twoWayAnova(u.y, u.a, u.b)), u.table, "unbalanced");
+    const twoWayUnbalanced = fx.twoWayUnbalanced;
+    assertAnova(
+      assertSuccess(Test.twoWayAnova(twoWayUnbalanced.y, twoWayUnbalanced.a, twoWayUnbalanced.b)),
+      twoWayUnbalanced.table,
+      "unbalanced",
+    );
   });
 
   it("fails on an empty cell", () => {
@@ -146,45 +154,50 @@ describe("proportions and exact tests", () => {
 
 describe("normality", () => {
   it("Anderson–Darling matches nortest", () =>
-    Array.forEach(fx.ad, (c) => assertOutcome(Test.andersonDarling(c.x), c, `n = ${c.x.length}`)));
+    Array.forEach(fx.ad, (current) =>
+      assertOutcome(Test.andersonDarling(current.x), current, `n = ${current.x.length}`),
+    ));
 
   it("Shapiro–Wilk matches R across its p-value regimes", () =>
-    Array.forEach(fx.sw, (c) =>
-      assertOutcome(Test.shapiroWilk(c.x), c, `n = ${c.x.length}`, 1e-6),
+    Array.forEach(fx.sw, (current) =>
+      assertOutcome(Test.shapiroWilk(current.x), current, `n = ${current.x.length}`, 1e-6),
     ));
 });
 
 describe("correlation", () => {
   it("Pearson matches R, with the interval", () => {
-    const r = Test.pearsonTest(fx.xs, fx.ys);
-    assertOutcome(r, fx.pearson, "pearson");
-    assertClose(r.estimate, fx.pearson.estimate, 1e-12, "estimate");
-    assertClose(r.lower, fx.pearson.lower, 1e-8, "lower");
-    assertClose(r.upper, fx.pearson.upper, 1e-9, "upper");
+    const pearsonTestResult = Test.pearsonTest(fx.xs, fx.ys);
+    assertOutcome(pearsonTestResult, fx.pearson, "pearson");
+    assertClose(pearsonTestResult.estimate, fx.pearson.estimate, 1e-12, "estimate");
+    assertClose(pearsonTestResult.lower, fx.pearson.lower, 1e-8, "lower");
+    assertClose(pearsonTestResult.upper, fx.pearson.upper, 1e-9, "upper");
   });
 
   it.each([
     { method: "exact", x: fx.xs9, y: fx.ys9, expected: fx.spearman9, tolerance: 1e-12 },
     { method: "Edgeworth", x: fx.xs, y: fx.ys, expected: fx.spearman, tolerance: 1e-9 },
     { method: "ties", x: fx.xt, y: fx.yt, expected: fx.spearmanTies, tolerance: 1e-9 },
-  ])("Spearman matches R for both signs of ρ ($method)", ({ x, y, expected, tolerance }) => {
-    assertOutcome(Test.spearmanTest(x, y), expected, "positive", tolerance);
-    const negative = Test.spearmanTest(
-      x,
-      Array.map(y, (v) => -v),
-    );
-    assertClose(negative.estimate, -expected.estimate, 1e-12, "negative estimate");
-    assertClose(negative.pValue, expected.pValue, tolerance, "negative two-sided p");
-  });
+  ])(
+    "Spearman matches R for both signs of ρ ($method)",
+    ({ x: value, y: response, expected, tolerance }) => {
+      assertOutcome(Test.spearmanTest(value, response), expected, "positive", tolerance);
+      const negative = Test.spearmanTest(
+        value,
+        Array.map(response, (variance) => -variance),
+      );
+      assertClose(negative.estimate, -expected.estimate, 1e-12, "negative estimate");
+      assertClose(negative.pValue, expected.pValue, tolerance, "negative two-sided p");
+    },
+  );
 
   it("Kendall matches R: exact and with ties", () => {
-    const k = Test.kendallTest(fx.xs, fx.ys);
-    assertOutcome(k, fx.kendall, "exact");
-    assertClose(k.estimate, fx.kendall.estimate, 1e-12, "tau");
+    const firstKendallTestResult = Test.kendallTest(fx.xs, fx.ys);
+    assertOutcome(firstKendallTestResult, fx.kendall, "exact");
+    assertClose(firstKendallTestResult.estimate, fx.kendall.estimate, 1e-12, "tau");
     assertOutcome(Test.kendallTest(fx.xs9, fx.ys9), fx.kendall9, "n = 9");
-    const t = Test.kendallTest(fx.xt, fx.yt);
-    assertOutcome(t, fx.kendallTies, "ties");
-    assertClose(t.estimate, fx.kendallTies.estimate, 1e-12, "tau-b");
+    const secondKendallTestResult = Test.kendallTest(fx.xt, fx.yt);
+    assertOutcome(secondKendallTestResult, fx.kendallTies, "ties");
+    assertClose(secondKendallTestResult.estimate, fx.kendallTies.estimate, 1e-12, "tau-b");
   });
 });
 
@@ -198,17 +211,19 @@ describe("corrections", () => {
       BY: "benjaminiYekutieli",
     } as const;
     Array.forEach(Record.keys(methods), (key) =>
-      Array.forEach(globalThis.Array.from(Test.adjust(fx.p, methods[key])), (v, i) =>
-        assertClose(v, fx.adjust[key][i] ?? 0, 1e-12, `${key} ${i}`),
+      Array.forEach(globalThis.Array.from(Test.adjust(fx.p, methods[key])), (variance, index) =>
+        assertClose(variance, fx.adjust[key][index] ?? 0, 1e-12, `${key} ${index}`),
       ),
     );
   });
 });
 
 it("results round-trip through their schemas", () => {
-  const r = Test.pearsonTest(fx.xs, fx.ys);
+  const pearsonTestResult = Test.pearsonTest(fx.xs, fx.ys);
   assert.deepStrictEqual(
-    Schema.decodeSync(Test.PearsonCorrelation)(Schema.encodeSync(Test.PearsonCorrelation)(r)),
-    r,
+    Schema.decodeSync(Test.PearsonCorrelation)(
+      Schema.encodeSync(Test.PearsonCorrelation)(pearsonTestResult),
+    ),
+    pearsonTestResult,
   );
 });

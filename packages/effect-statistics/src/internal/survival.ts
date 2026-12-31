@@ -23,7 +23,7 @@ export interface Table {
 export const byTime = (time: ArrayLike<number>, indices: ReadonlyArray<number>): Array<number> =>
   Array.sort(
     indices,
-    Order.mapInput(Order.Number, (i: number) => time[i]!),
+    Order.mapInput(Order.Number, (row: number) => time[row]!),
   );
 
 /** The risk-set table of the observations `indices`. */
@@ -36,22 +36,22 @@ export const table = (
   const times: Array<number> = [];
   const events: Array<number> = [];
   const censored: Array<number> = [];
-  for (const i of sorted) {
-    const t = time[i]!;
-    if (times.at(-1) !== t) {
-      times.push(t);
+  for (const row of sorted) {
+    const timeEntry = time[row]!;
+    if (times.at(-1) !== timeEntry) {
+      times.push(timeEntry);
       events.push(0);
       censored.push(0);
     }
     const last = times.length - 1;
-    if (event[i]! > 0) events[last] = events[last]! + 1;
+    if (event[row]! > 0) events[last] = events[last]! + 1;
     else censored[last] = censored[last]! + 1;
   }
   const atRisk = new Float64Array(times.length);
   let remaining = sorted.length;
-  for (let k = 0; k < times.length; k++) {
-    atRisk[k] = remaining;
-    remaining -= events[k]! + censored[k]!;
+  for (let inner = 0; inner < times.length; inner++) {
+    atRisk[inner] = remaining;
+    remaining -= events[inner]! + censored[inner]!;
   }
   return {
     time: Float64Array.from(times),
@@ -87,69 +87,80 @@ export interface CoxStep {
  * `beta`, accumulating each stratum's risk sets from the latest time back.
  */
 // fallow-ignore-next-line complexity -- risk-set sums with tied deaths, as coxph's agfit
-export const coxStep = (d: CoxData, beta: Float64Array): CoxStep => {
-  const { x, p } = d;
+export const coxStep = (coxData: CoxData, beta: Float64Array): CoxStep => {
+  const { x: design, p: parameters } = coxData;
   let logLikelihood = 0;
-  const score = new Float64Array(p);
-  const information = new Float64Array(p * p);
-  const s1 = new Float64Array(p);
-  const s2 = new Float64Array(p * p);
-  const d1 = new Float64Array(p);
-  const d2 = new Float64Array(p * p);
-  const phi1 = new Float64Array(p);
-  for (const stratum of d.strata) {
+  const score = new Float64Array(parameters);
+  const information = new Float64Array(parameters * parameters);
+  const s1 = new Float64Array(parameters);
+  const s2 = new Float64Array(parameters * parameters);
+  const d1 = new Float64Array(parameters);
+  const d2 = new Float64Array(parameters * parameters);
+  const phi1 = new Float64Array(parameters);
+  for (const stratum of coxData.strata) {
     let s0 = 0;
     s1.fill(0);
     s2.fill(0);
-    let k = 0;
-    while (k < stratum.length) {
-      const t = d.time[stratum[k]!]!;
+    let count = 0;
+    while (count < stratum.length) {
+      const timeEntry = coxData.time[stratum[count]!]!;
       let deaths = 0;
       let d0 = 0;
       d1.fill(0);
       d2.fill(0);
-      for (; k < stratum.length && d.time[stratum[k]!] === t; k++) {
-        const i = stratum[k]!;
+      for (; count < stratum.length && coxData.time[stratum[count]!] === timeEntry; count++) {
+        const stratumEntry = stratum[count]!;
         let eta = 0;
-        for (let a = 0; a < p; a++) eta += x[i * p + a]! * beta[a]!;
-        const r = Math.exp(eta);
-        s0 += r;
-        for (let a = 0; a < p; a++) {
-          s1[a] = s1[a]! + r * x[i * p + a]!;
-          for (let b = 0; b <= a; b++)
-            s2[a * p + b] = s2[a * p + b]! + r * x[i * p + a]! * x[i * p + b]!;
+        for (let index = 0; index < parameters; index++)
+          eta += design[stratumEntry * parameters + index]! * beta[index]!;
+        const exponential = Math.exp(eta);
+        s0 += exponential;
+        for (let index = 0; index < parameters; index++) {
+          s1[index] = s1[index]! + exponential * design[stratumEntry * parameters + index]!;
+          for (let other = 0; other <= index; other++)
+            s2[index * parameters + other] =
+              s2[index * parameters + other]! +
+              exponential *
+                design[stratumEntry * parameters + index]! *
+                design[stratumEntry * parameters + other]!;
         }
-        if (d.event[i]! > 0) {
+        if (coxData.event[stratumEntry]! > 0) {
           deaths++;
-          d0 += r;
+          d0 += exponential;
           logLikelihood += eta;
-          for (let a = 0; a < p; a++) {
-            score[a] = score[a]! + x[i * p + a]!;
-            d1[a] = d1[a]! + r * x[i * p + a]!;
-            for (let b = 0; b <= a; b++)
-              d2[a * p + b] = d2[a * p + b]! + r * x[i * p + a]! * x[i * p + b]!;
+          for (let index = 0; index < parameters; index++) {
+            score[index] = score[index]! + design[stratumEntry * parameters + index]!;
+            d1[index] = d1[index]! + exponential * design[stratumEntry * parameters + index]!;
+            for (let other = 0; other <= index; other++)
+              d2[index * parameters + other] =
+                d2[index * parameters + other]! +
+                exponential *
+                  design[stratumEntry * parameters + index]! *
+                  design[stratumEntry * parameters + other]!;
           }
         }
       }
-      for (let m = 0; m < deaths; m++) {
-        const f = d.ties === "efron" ? m / deaths : 0;
-        const phi0 = s0 - f * d0;
+      for (let index = 0; index < deaths; index++) {
+        const quotient = coxData.ties === "efron" ? index / deaths : 0;
+        const phi0 = s0 - quotient * d0;
         logLikelihood -= Math.log(phi0);
-        for (let a = 0; a < p; a++) {
-          phi1[a] = (s1[a]! - f * d1[a]!) / phi0;
-          score[a] = score[a]! - phi1[a]!;
+        for (let amount = 0; amount < parameters; amount++) {
+          phi1[amount] = (s1[amount]! - quotient * d1[amount]!) / phi0;
+          score[amount] = score[amount]! - phi1[amount]!;
         }
-        for (let a = 0; a < p; a++)
-          for (let b = 0; b <= a; b++)
-            information[a * p + b] =
-              information[a * p + b]! +
-              (s2[a * p + b]! - f * d2[a * p + b]!) / phi0 -
-              phi1[a]! * phi1[b]!;
+        for (let amount = 0; amount < parameters; amount++)
+          for (let other = 0; other <= amount; other++)
+            information[amount * parameters + other] =
+              information[amount * parameters + other]! +
+              (s2[amount * parameters + other]! - quotient * d2[amount * parameters + other]!) /
+                phi0 -
+              phi1[amount]! * phi1[other]!;
       }
     }
   }
-  for (let a = 0; a < p; a++)
-    for (let b = 0; b < a; b++) information[b * p + a] = information[a * p + b]!;
+  for (let index = 0; index < parameters; index++)
+    for (let other = 0; other < index; other++)
+      information[other * parameters + index] = information[index * parameters + other]!;
   return { logLikelihood, score, information };
 };
 
@@ -161,30 +172,31 @@ export interface Hazard {
 
 /** The baseline cumulative hazard at each distinct time of one stratum (uncentred), as R's `basehaz`. */
 export const baselineHazard = (
-  d: CoxData,
+  coxData: CoxData,
   stratum: ReadonlyArray<number>,
   eta: Float64Array,
 ): Hazard => {
   const times: Array<number> = [];
   const increments: Array<number> = [];
   let s0 = 0;
-  let k = 0;
-  while (k < stratum.length) {
-    const t = d.time[stratum[k]!]!;
+  let count = 0;
+  while (count < stratum.length) {
+    const timeEntry = coxData.time[stratum[count]!]!;
     let deaths = 0;
     let d0 = 0;
-    for (; k < stratum.length && d.time[stratum[k]!] === t; k++) {
-      const r = Math.exp(eta[stratum[k]!]!);
-      s0 += r;
-      if (d.event[stratum[k]!]! > 0) {
+    for (; count < stratum.length && coxData.time[stratum[count]!] === timeEntry; count++) {
+      const exponential = Math.exp(eta[stratum[count]!]!);
+      s0 += exponential;
+      if (coxData.event[stratum[count]!]! > 0) {
         deaths++;
-        d0 += r;
+        d0 += exponential;
       }
     }
-    let h = 0;
-    for (let m = 0; m < deaths; m++) h += 1 / (s0 - (d.ties === "efron" ? m / deaths : 0) * d0);
-    times.push(t);
-    increments.push(h);
+    let step = 0;
+    for (let index = 0; index < deaths; index++)
+      step += 1 / (s0 - (coxData.ties === "efron" ? index / deaths : 0) * d0);
+    times.push(timeEntry);
+    increments.push(step);
   }
   times.reverse();
   increments.reverse();
@@ -200,19 +212,29 @@ export type Distribution = "extreme" | "logistic" | "gaussian";
 const LOG_SQRT_2PI = 0.5 * Math.log(2 * Math.PI);
 
 /** `log f(z)`, `log S(z)` and their derivatives in `z`, for the standardised error. */
-const errorTerms = (dist: Distribution, z: number) => {
+const errorTerms = (dist: Distribution, score: number) => {
   if (dist === "extreme") {
-    const e = Math.exp(z);
-    return { logF: z - e, dLogF: 1 - e, logS: -e, dLogS: -e };
+    const exponential = Math.exp(score);
+    return {
+      logF: score - exponential,
+      dLogF: 1 - exponential,
+      logS: -exponential,
+      dLogS: -exponential,
+    };
   }
   if (dist === "logistic") {
-    const s = Special.expit(z);
-    const log1pe = Special.log1pExp(z);
-    return { logF: z - 2 * log1pe, dLogF: 1 - 2 * s, logS: -log1pe, dLogS: -s };
+    const expitValue = Special.expit(score);
+    const log1pe = Special.log1pExp(score);
+    return {
+      logF: score - 2 * log1pe,
+      dLogF: 1 - 2 * expitValue,
+      logS: -log1pe,
+      dLogS: -expitValue,
+    };
   }
-  const logS = Math.log(0.5 * Special.erfc(z / Math.SQRT2));
-  const logPhi = -0.5 * z * z - LOG_SQRT_2PI;
-  return { logF: logPhi, dLogF: -z, logS, dLogS: -Math.exp(logPhi - logS) };
+  const logS = Math.log(0.5 * Special.erfc(score / Math.SQRT2));
+  const logPhi = -0.5 * score * score - LOG_SQRT_2PI;
+  return { logF: logPhi, dLogF: -score, logS, dLogS: -Math.exp(logPhi - logS) };
 };
 
 export interface AftData {
@@ -229,27 +251,29 @@ export interface AftData {
  * or in `β` alone when `fixedScale` is given.
  */
 export const aftLogLikelihood = (
-  d: AftData,
+  aftData: AftData,
   theta: Float64Array,
   fixedScale: Option.Option<number>,
   gradient: Float64Array,
 ): number => {
-  const { x, n, p } = d;
+  const { x: design, n: count, p: parameters } = aftData;
   const free = Option.isNone(fixedScale);
-  const logSigma = Option.match(fixedScale, { onNone: () => theta[p]!, onSome: Math.log });
+  const logSigma = Option.match(fixedScale, { onNone: () => theta[parameters]!, onSome: Math.log });
   const sigma = Math.exp(logSigma);
   gradient.fill(0);
   let total = 0;
-  for (let i = 0; i < n; i++) {
+  for (let row = 0; row < count; row++) {
     let eta = 0;
-    for (let a = 0; a < p; a++) eta += x[i * p + a]! * theta[a]!;
-    const z = (d.logTime[i]! - eta) / sigma;
-    const terms = errorTerms(d.dist, z);
-    const failed = d.event[i]! > 0;
-    total += failed ? terms.logF - logSigma - d.logTime[i]! : terms.logS;
-    const g = failed ? terms.dLogF : terms.dLogS;
-    for (let a = 0; a < p; a++) gradient[a] = gradient[a]! - (g * x[i * p + a]!) / sigma;
-    if (free) gradient[p] = gradient[p]! - g * z - (failed ? 1 : 0);
+    for (let index = 0; index < parameters; index++)
+      eta += design[row * parameters + index]! * theta[index]!;
+    const quotient = (aftData.logTime[row]! - eta) / sigma;
+    const terms = errorTerms(aftData.dist, quotient);
+    const failed = aftData.event[row]! > 0;
+    total += failed ? terms.logF - logSigma - aftData.logTime[row]! : terms.logS;
+    const dLogF = failed ? terms.dLogF : terms.dLogS;
+    for (let index = 0; index < parameters; index++)
+      gradient[index] = gradient[index]! - (dLogF * design[row * parameters + index]!) / sigma;
+    if (free) gradient[parameters] = gradient[parameters]! - dLogF * quotient - (failed ? 1 : 0);
   }
   return total;
 };

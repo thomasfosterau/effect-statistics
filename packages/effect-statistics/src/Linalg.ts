@@ -130,10 +130,10 @@ const require = (ok: boolean, operation: string, reason: string): void => {
   if (!ok) throw new DimensionError({ operation, reason });
 };
 
-const shape = (m: Matrix) => `${m.rows} × ${m.cols}`;
+const shape = (matrix: Matrix) => `${matrix.rows} × ${matrix.cols}`;
 
-const requireSquare = (a: Matrix, operation: string) =>
-  require(a.rows === a.cols, operation, `needs a square matrix, got ${shape(a)}`);
+const requireSquare = (matrix: Matrix, operation: string) =>
+  require(matrix.rows === matrix.cols, operation, `needs a square matrix, got ${shape(matrix)}`);
 
 /**
  * A `rows × cols` matrix over `data` (row-major, not copied), or zeros.
@@ -198,9 +198,9 @@ export const fromRows = (rows: ReadonlyArray<ArrayLike<number>>): Matrix => {
  * @category conversions
  * @since 0.2.0
  */
-export const toRows = (m: Matrix): Array<Array<number>> =>
-  Array.from({ length: m.rows }, (_, i) =>
-    Array.from(m.data.subarray(i * m.cols, (i + 1) * m.cols)),
+export const toRows = (matrix: Matrix): Array<Array<number>> =>
+  Array.from({ length: matrix.rows }, (_, row) =>
+    Array.from(matrix.data.subarray(row * matrix.cols, (row + 1) * matrix.cols)),
   );
 
 /**
@@ -216,7 +216,7 @@ export const toRows = (m: Matrix): Array<Array<number>> =>
  * @category constructors
  * @since 0.2.0
  */
-export const identity = (n: number): Matrix => diagonal(new Float64Array(n).fill(1));
+export const identity = (columns: number): Matrix => diagonal(new Float64Array(columns).fill(1));
 
 /**
  * A square matrix with `values` on its diagonal.
@@ -232,10 +232,10 @@ export const identity = (n: number): Matrix => diagonal(new Float64Array(n).fill
  * @since 0.2.0
  */
 export const diagonal = (values: ArrayLike<number>): Matrix => {
-  const n = values.length;
-  const m = make(n, n);
-  Array.from(values, (v, i) => (m.data[i * n + i] = v));
-  return m;
+  const count = values.length;
+  const matrix = make(count, count);
+  Array.from(values, (index, row) => (matrix.data[row * count + row] = index));
+  return matrix;
 };
 
 /**
@@ -251,8 +251,8 @@ export const diagonal = (values: ArrayLike<number>): Matrix => {
  * @category getters
  * @since 0.2.0
  */
-export const get = (m: Matrix, i: number, j: number): number =>
-  m.data[i * m.cols + j] ?? Number.NaN;
+export const get = (matrix: Matrix, row: number, column: number): number =>
+  matrix.data[row * matrix.cols + column] ?? Number.NaN;
 
 /**
  * The transpose.
@@ -267,8 +267,12 @@ export const get = (m: Matrix, i: number, j: number): number =>
  * @category operations
  * @since 0.2.0
  */
-export const transpose = (m: Matrix): Matrix =>
-  make(m.cols, m.rows, Kernel.transpose(m.data, m.rows, m.cols, new Float64Array(m.data.length)));
+export const transpose = (matrix: Matrix): Matrix =>
+  make(
+    matrix.cols,
+    matrix.rows,
+    Kernel.transpose(matrix.data, matrix.rows, matrix.cols, new Float64Array(matrix.data.length)),
+  );
 
 /**
  * The product `a · b`.
@@ -286,12 +290,20 @@ export const transpose = (m: Matrix): Matrix =>
  * @category operations
  * @since 0.2.0
  */
-export const multiply = (a: Matrix, b: Matrix): Matrix => {
-  require(a.cols === b.rows, "multiply", `cannot multiply ${shape(a)} by ${shape(b)}`);
+export const multiply = (left: Matrix, right: Matrix): Matrix => {
+  require(left.cols ===
+    right.rows, "multiply", `cannot multiply ${shape(left)} by ${shape(right)}`);
   return make(
-    a.rows,
-    b.cols,
-    Kernel.matmul(a.data, b.data, a.rows, a.cols, b.cols, new Float64Array(a.rows * b.cols)),
+    left.rows,
+    right.cols,
+    Kernel.matmul(
+      left.data,
+      right.data,
+      left.rows,
+      left.cols,
+      right.cols,
+      new Float64Array(left.rows * right.cols),
+    ),
   );
 };
 
@@ -310,9 +322,17 @@ export const multiply = (a: Matrix, b: Matrix): Matrix => {
  * @category operations
  * @since 0.2.0
  */
-export const multiplyVector = (a: Matrix, x: ArrayLike<number>): Float64Array => {
-  require(x.length === a.cols, "multiplyVector", `needs ${a.cols} entries, got ${x.length}`);
-  return Kernel.matmul(a.data, Float64Array.from(x), a.rows, a.cols, 1, new Float64Array(a.rows));
+export const multiplyVector = (matrix: Matrix, values: ArrayLike<number>): Float64Array => {
+  require(values.length ===
+    matrix.cols, "multiplyVector", `needs ${matrix.cols} entries, got ${values.length}`);
+  return Kernel.matmul(
+    matrix.data,
+    Float64Array.from(values),
+    matrix.rows,
+    matrix.cols,
+    1,
+    new Float64Array(matrix.rows),
+  );
 };
 
 /**
@@ -334,16 +354,16 @@ export interface Lu {
   readonly solve: (b: ArrayLike<number>) => Float64Array;
 }
 
-const luOf = (a: Matrix, operation: string) => {
-  requireSquare(a, operation);
-  return Kernel.lu(a.data, a.rows);
+const luOf = (matrix: Matrix, operation: string) => {
+  requireSquare(matrix, operation);
+  return Kernel.lu(matrix.data, matrix.rows);
 };
 
 /**
  * The LU factorisation of a square matrix, with partial pivoting.
  *
  * Fails with a `SingularMatrixError` when a pivot is negligible (below
- * `n · ε` times the largest entry); throws a `DimensionError` unless `a` is
+ * `n · ε` times the largest entry); throws a `DimensionError` unless `matrix` is
  * square.
  *
  * @example
@@ -358,19 +378,25 @@ const luOf = (a: Matrix, operation: string) => {
  * @category decompositions
  * @since 0.2.0
  */
-export const lu = (a: Matrix): Result.Result<Lu, SingularMatrixError> => {
-  const f = luOf(a, "lu");
-  if (f.singular) return Result.fail(new SingularMatrixError({ operation: "lu" }));
-  const n = a.rows;
-  const { lower, upper } = Kernel.luFactors(f);
+export const lu = (matrix: Matrix): Result.Result<Lu, SingularMatrixError> => {
+  const luOfResult = luOf(matrix, "lu");
+  if (luOfResult.singular) return Result.fail(new SingularMatrixError({ operation: "lu" }));
+  const rows = matrix.rows;
+  const { lower, upper } = Kernel.luFactors(luOfResult);
   return Result.succeed({
-    lower: make(n, n, lower),
-    upper: make(n, n, upper),
-    permutation: f.pivots,
-    determinant: Kernel.luDeterminant(f),
-    solve: (b) => {
-      require(b.length === n, "solve", `needs ${n} entries, got ${b.length}`);
-      return Kernel.luSolve(f, Float64Array.from(b), 1, new Float64Array(n));
+    lower: make(rows, rows, lower),
+    upper: make(rows, rows, upper),
+    permutation: luOfResult.pivots,
+    determinant: Kernel.luDeterminant(luOfResult),
+    solve: (rightHandSide) => {
+      require(rightHandSide.length ===
+        rows, "solve", `needs ${rows} entries, got ${rightHandSide.length}`);
+      return Kernel.luSolve(
+        luOfResult,
+        Float64Array.from(rightHandSide),
+        1,
+        new Float64Array(rows),
+      );
     },
   });
 };
@@ -378,8 +404,8 @@ export const lu = (a: Matrix): Result.Result<Lu, SingularMatrixError> => {
 /**
  * Solves `a · x = b` for `x`, by LU with partial pivoting.
  *
- * Fails with a `SingularMatrixError` when `a` is singular to working
- * precision; throws a `DimensionError` unless `a` is square and `b` has
+ * Fails with a `SingularMatrixError` when `matrix` is singular to working
+ * precision; throws a `DimensionError` unless `matrix` is square and `rightHandSide` has
  * `a.rows` entries.
  *
  * @example
@@ -393,10 +419,13 @@ export const lu = (a: Matrix): Result.Result<Lu, SingularMatrixError> => {
  * @since 0.2.0
  */
 export const solve = (
-  a: Matrix,
-  b: ArrayLike<number>,
+  matrix: Matrix,
+  rightHandSide: ArrayLike<number>,
 ): Result.Result<Float64Array, SingularMatrixError> =>
-  Result.map(solveMatrix(a, make(b.length, 1, Float64Array.from(b))), (x) => x.data);
+  Result.map(
+    solveMatrix(matrix, make(rightHandSide.length, 1, Float64Array.from(rightHandSide))),
+    (item) => item.data,
+  );
 
 /**
  * Solves `a · X = B` for a matrix of right-hand sides.
@@ -415,12 +444,20 @@ export const solve = (
  * @category solvers
  * @since 0.2.0
  */
-export const solveMatrix = (a: Matrix, b: Matrix): Result.Result<Matrix, SingularMatrixError> => {
-  const f = luOf(a, "solve");
-  require(b.rows === a.rows, "solve", `right-hand side has ${b.rows} rows, needs ${a.rows}`);
-  if (f.singular) return Result.fail(new SingularMatrixError({ operation: "solve" }));
+export const solveMatrix = (
+  left: Matrix,
+  right: Matrix,
+): Result.Result<Matrix, SingularMatrixError> => {
+  const luOfResult = luOf(left, "solve");
+  require(right.rows ===
+    left.rows, "solve", `right-hand side has ${right.rows} rows, needs ${left.rows}`);
+  if (luOfResult.singular) return Result.fail(new SingularMatrixError({ operation: "solve" }));
   return Result.succeed(
-    make(b.rows, b.cols, Kernel.luSolve(f, b.data, b.cols, new Float64Array(b.data.length))),
+    make(
+      right.rows,
+      right.cols,
+      Kernel.luSolve(luOfResult, right.data, right.cols, new Float64Array(right.data.length)),
+    ),
   );
 };
 
@@ -441,17 +478,17 @@ export const solveMatrix = (a: Matrix, b: Matrix): Result.Result<Matrix, Singula
  * @category solvers
  * @since 0.2.0
  */
-export const inverse = (a: Matrix): Result.Result<Matrix, SingularMatrixError> => {
-  const f = luOf(a, "inverse");
-  return f.singular
+export const inverse = (matrix: Matrix): Result.Result<Matrix, SingularMatrixError> => {
+  const luOfResult = luOf(matrix, "inverse");
+  return luOfResult.singular
     ? Result.fail(new SingularMatrixError({ operation: "inverse" }))
-    : Result.succeed(make(a.rows, a.rows, Kernel.luInverse(f)));
+    : Result.succeed(make(matrix.rows, matrix.rows, Kernel.luInverse(luOfResult)));
 };
 
 /**
  * The determinant, by LU; `0` for a singular matrix.
  *
- * Throws a `DimensionError` unless `a` is square.
+ * Throws a `DimensionError` unless `matrix` is square.
  *
  * @example
  * ```ts
@@ -463,9 +500,9 @@ export const inverse = (a: Matrix): Result.Result<Matrix, SingularMatrixError> =
  * @category solvers
  * @since 0.2.0
  */
-export const determinant = (a: Matrix): number => {
-  const f = luOf(a, "determinant");
-  return f.singular ? 0 : Kernel.luDeterminant(f);
+export const determinant = (matrix: Matrix): number => {
+  const luOfResult = luOf(matrix, "determinant");
+  return luOfResult.singular ? 0 : Kernel.luDeterminant(luOfResult);
 };
 
 /**
@@ -505,32 +542,32 @@ export interface Cholesky {
  * @category decompositions
  * @since 0.2.0
  */
-export const cholesky = (a: Matrix): Result.Result<Cholesky, NotPositiveDefiniteError> => {
-  requireSquare(a, "cholesky");
-  const n = a.rows;
-  const factor = Kernel.cholesky(a.data, n);
+export const cholesky = (matrix: Matrix): Result.Result<Cholesky, NotPositiveDefiniteError> => {
+  requireSquare(matrix, "cholesky");
+  const rows = matrix.rows;
+  const factor = Kernel.cholesky(matrix.data, rows);
   if (Option.isNone(factor)) return Result.fail(new NotPositiveDefiniteError());
-  const l = factor.value;
-  const lower = make(n, n, l);
-  const check = (b: ArrayLike<number>) =>
-    require(b.length === n, "cholesky", `needs ${n} entries, got ${b.length}`);
+  const value = factor.value;
+  const lower = make(rows, rows, value);
+  const check = (rightHandSide: ArrayLike<number>) =>
+    require(rightHandSide.length ===
+      rows, "cholesky", `needs ${rows} entries, got ${rightHandSide.length}`);
   return Result.succeed({
     lower,
-    logDeterminant: Array.from({ length: n }, (_, i) => Math.log(l[i * n + i] ?? 0)).reduce(
-      (s, x) => s + 2 * x,
-      0,
-    ),
-    solve: (b) => {
-      check(b);
+    logDeterminant: Array.from({ length: rows }, (_, row) =>
+      Math.log(value[row * rows + row] ?? 0),
+    ).reduce((total, blockStart) => total + 2 * blockStart, 0),
+    solve: (rightHandSide) => {
+      check(rightHandSide);
       return Kernel.backSubstituteTransposed(
-        l,
-        n,
-        Kernel.forwardSubstitute(l, n, Float64Array.from(b)),
+        value,
+        rows,
+        Kernel.forwardSubstitute(value, rows, Float64Array.from(rightHandSide)),
       );
     },
-    solveLower: (b) => {
-      check(b);
-      return Kernel.forwardSubstitute(l, n, Float64Array.from(b));
+    solveLower: (rightHandSide) => {
+      check(rightHandSide);
+      return Kernel.forwardSubstitute(value, rows, Float64Array.from(rightHandSide));
     },
   });
 };
@@ -564,10 +601,11 @@ export interface Qr {
  * @category decompositions
  * @since 0.2.0
  */
-export const qr = (a: Matrix): Qr => {
-  require(a.rows >= a.cols, "qr", `needs at least as many rows as columns, got ${shape(a)}`);
-  const f = Kernel.qr(a.data, a.rows, a.cols);
-  return { q: make(a.rows, a.cols, f.q), r: make(a.cols, a.cols, f.r) };
+export const qr = (matrix: Matrix): Qr => {
+  require(matrix.rows >=
+    matrix.cols, "qr", `needs at least as many rows as columns, got ${shape(matrix)}`);
+  const field = Kernel.qr(matrix.data, matrix.rows, matrix.cols);
+  return { q: make(matrix.rows, matrix.cols, field.q), r: make(matrix.cols, matrix.cols, field.r) };
 };
 
 /**
@@ -605,23 +643,27 @@ export interface LeastSquares {
  * @since 0.2.0
  */
 export const leastSquares = (
-  a: Matrix,
-  b: ArrayLike<number>,
+  matrix: Matrix,
+  rightHandSide: ArrayLike<number>,
 ): Result.Result<LeastSquares, SingularMatrixError> => {
-  require(b.length === a.rows, "leastSquares", `needs ${a.rows} entries, got ${b.length}`);
-  require(a.rows >=
-    a.cols, "leastSquares", `needs at least as many rows as columns, got ${shape(a)}`);
-  const n = a.cols;
-  const { r: rData, solution } = Kernel.qrSolve(a.data, a.rows, n, b);
-  const r = make(n, n, rData);
-  const diagonalScale = Kernel.maxAbs(r.data);
-  const rankDeficient = Array.from({ length: n }, (_, i) => Math.abs(r.data[i * n + i] ?? 0)).some(
-    (d) => !(d > Math.max(a.rows, n) * 2.220446049250313e-16 * diagonalScale),
+  require(rightHandSide.length ===
+    matrix.rows, "leastSquares", `needs ${matrix.rows} entries, got ${rightHandSide.length}`);
+  require(matrix.rows >=
+    matrix.cols, "leastSquares", `needs at least as many rows as columns, got ${shape(matrix)}`);
+  const cols = matrix.cols;
+  const { r: rData, solution } = Kernel.qrSolve(matrix.data, matrix.rows, cols, rightHandSide);
+  const result = make(cols, cols, rData);
+  const diagonalScale = Kernel.maxAbs(result.data);
+  const rankDeficient = Array.from({ length: cols }, (_, row) =>
+    Math.abs(result.data[row * cols + row] ?? 0),
+  ).some(
+    (dataStart) =>
+      !(dataStart > Math.max(matrix.rows, cols) * 2.220446049250313e-16 * diagonalScale),
   );
   if (rankDeficient) return Result.fail(new SingularMatrixError({ operation: "leastSquares" }));
-  const fitted = multiplyVector(a, solution);
-  const residualSumOfSquares = Kernel.sumSquaredDifferences(b, fitted);
-  return Result.succeed({ solution, residualSumOfSquares, r });
+  const fitted = multiplyVector(matrix, solution);
+  const residualSumOfSquares = Kernel.sumSquaredDifferences(rightHandSide, fitted);
+  return Result.succeed({ solution, residualSumOfSquares, r: result });
 };
 
 /**
@@ -644,7 +686,7 @@ export interface Eigen {
  * largest eigenvalue. Use `eigenvaluesSymmetric` when the vectors aren't
  * needed: it is about three times faster.
  *
- * Throws a `DimensionError` unless `a` is square.
+ * Throws a `DimensionError` unless `matrix` is square.
  *
  * @example
  * ```ts
@@ -656,10 +698,10 @@ export interface Eigen {
  * @category decompositions
  * @since 0.2.0
  */
-export const eigenSymmetric = (a: Matrix): Eigen => {
-  requireSquare(a, "eigenSymmetric");
-  const e = Kernel.symmetricEigen(a.data, a.rows);
-  return { values: e.values, vectors: make(a.rows, a.rows, e.vectors) };
+export const eigenSymmetric = (matrix: Matrix): Eigen => {
+  requireSquare(matrix, "eigenSymmetric");
+  const eigen = Kernel.symmetricEigen(matrix.data, matrix.rows);
+  return { values: eigen.values, vectors: make(matrix.rows, matrix.rows, eigen.vectors) };
 };
 
 /**
@@ -667,7 +709,7 @@ export const eigenSymmetric = (a: Matrix): Eigen => {
  * (only its upper triangle is read): the same values `eigenSymmetric` gives,
  * at about a third of the cost.
  *
- * Throws a `DimensionError` unless `a` is square.
+ * Throws a `DimensionError` unless `matrix` is square.
  *
  * @example
  * ```ts
@@ -679,7 +721,7 @@ export const eigenSymmetric = (a: Matrix): Eigen => {
  * @category decompositions
  * @since 0.3.0
  */
-export const eigenvaluesSymmetric = (a: Matrix): Float64Array => {
-  requireSquare(a, "eigenvaluesSymmetric");
-  return Kernel.symmetricEigenvalues(a.data, a.rows);
+export const eigenvaluesSymmetric = (matrix: Matrix): Float64Array => {
+  requireSquare(matrix, "eigenvaluesSymmetric");
+  return Kernel.symmetricEigenvalues(matrix.data, matrix.rows);
 };

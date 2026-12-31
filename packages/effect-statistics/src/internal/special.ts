@@ -16,13 +16,13 @@ const SQRT_2PI = 2.5066282746310002;
 const MAX_ITERATIONS = 100_000;
 
 /** Lentz's guard: keeps a continued fraction's terms away from zero. */
-const awayFromZero = (v: number): number => (Math.abs(v) < FPMIN ? FPMIN : v);
+const awayFromZero = (variance: number): number => (Math.abs(variance) < FPMIN ? FPMIN : variance);
 
 /** A rough `Φ⁻¹` of the smaller tail (Abramowitz and Stegun 26.2.22), as a starting point. */
-const roughNormalQuantile = (p: number, q: number): number => {
-  const t = Math.sqrt(-2 * Math.log(p < 0.5 ? p : q));
-  const z = (2.30753 + t * 0.27061) / (1 + t * (0.99229 + t * 0.04481)) - t;
-  return p < 0.5 ? -z : z;
+const roughNormalQuantile = (left: number, right: number): number => {
+  const root = Math.sqrt(-2 * Math.log(left < 0.5 ? left : right));
+  const difference = (2.30753 + root * 0.27061) / (1 + root * (0.99229 + root * 0.04481)) - root;
+  return left < 0.5 ? -difference : difference;
 };
 
 const LANCZOS = [
@@ -31,169 +31,195 @@ const LANCZOS = [
   1.5056327351493116e-7,
 ] as const;
 
-const lanczos = (x: number): number => {
-  const z = x - 1;
+const lanczos = (value: number): number => {
+  const difference = value - 1;
   let sum = LANCZOS[0];
-  for (let i = 1; i < 9; i++) sum += LANCZOS[i]! / (z + i);
-  const t = z + 7.5;
-  return LN_SQRT_2PI + (z + 0.5) * Math.log(t) - t + Math.log(sum);
+  for (let row = 1; row < 9; row++) sum += LANCZOS[row]! / (difference + row);
+  const statistic = difference + 7.5;
+  return LN_SQRT_2PI + (difference + 0.5) * Math.log(statistic) - statistic + Math.log(sum);
 };
 
 /**
  * The Stirling correction `ln Γ(z) − ((z − ½) ln z − z + ln √(2π))`, which
  * tends to `1 / (12z)`.
  */
-export const stirlerr = (z: number): number => {
-  if (z >= 15) {
-    const r = 1 / z;
-    const r2 = r * r;
-    return r * (1 / 12 - r2 * (1 / 360 - r2 * (1 / 1260 - r2 * (1 / 1680 - (r2 * 1) / 1188))));
+export const stirlerr = (zScore: number): number => {
+  if (zScore >= 15) {
+    const quotient = 1 / zScore;
+    const r2 = quotient * quotient;
+    return (
+      quotient * (1 / 12 - r2 * (1 / 360 - r2 * (1 / 1260 - r2 * (1 / 1680 - (r2 * 1) / 1188))))
+    );
   }
-  return lanczos(z) - (z - 0.5) * Math.log(z) + z - LN_SQRT_2PI;
+  return lanczos(zScore) - (zScore - 0.5) * Math.log(zScore) + zScore - LN_SQRT_2PI;
 };
 
 /** `ln |Γ(x)|`: Lanczos below 15, Stirling with its correction above. */
-export const logGamma = (x: number): number => {
-  if (Number.isNaN(x)) return Number.NaN;
-  if (x === Infinity) return Infinity;
-  if (x <= 0 && Number.isInteger(x)) return Infinity;
-  if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - logGamma(1 - x);
-  if (x >= 15) return (x - 0.5) * Math.log(x) - x + LN_SQRT_2PI + stirlerr(x);
-  return lanczos(x);
+export const logGamma = (value: number): number => {
+  if (Number.isNaN(value)) return Number.NaN;
+  if (value === Infinity) return Infinity;
+  if (value <= 0 && Number.isInteger(value)) return Infinity;
+  if (value < 0.5)
+    return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * value))) - logGamma(1 - value);
+  if (value >= 15) return (value - 0.5) * Math.log(value) - value + LN_SQRT_2PI + stirlerr(value);
+  return lanczos(value);
 };
 
 /** `Γ(x)`, signed. */
-export const gammaFn = (x: number): number => {
-  if (Number.isInteger(x) && x > 0 && x <= 171) {
+export const gammaFn = (value: number): number => {
+  if (Number.isInteger(value) && value > 0 && value <= 171) {
     let result = 1;
-    for (let i = 2; i < x; i++) result *= i;
+    for (let row = 2; row < value; row++) result *= row;
     return result;
   }
-  if (x <= 0 && Number.isInteger(x)) return Number.NaN;
-  const magnitude = Math.exp(logGamma(x));
+  if (value <= 0 && Number.isInteger(value)) return Number.NaN;
+  const magnitude = Math.exp(logGamma(value));
   // Γ is negative on (−2k − 1, −2k).
-  return x < 0 && Math.floor(x) % 2 !== 0 ? -magnitude : magnitude;
+  return value < 0 && Math.floor(value) % 2 !== 0 ? -magnitude : magnitude;
 };
 
 /** `ln B(a, b)`, without cancellation when both are large. */
-export const logBeta = (a: number, b: number): number => {
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
-  const c = a + b;
+export const logBeta = (left: number, right: number): number => {
+  const lo = Math.min(left, right);
+  const hi = Math.max(left, right);
+  const sum = left + right;
   if (lo >= 15) {
     return (
-      (lo - 0.5) * Math.log(lo / c) +
-      hi * Math.log1p(-lo / c) -
+      (lo - 0.5) * Math.log(lo / sum) +
+      hi * Math.log1p(-lo / sum) -
       0.5 * Math.log(hi) +
       LN_SQRT_2PI +
       stirlerr(lo) +
       stirlerr(hi) -
-      stirlerr(c)
+      stirlerr(sum)
     );
   }
   if (hi >= 15) {
     // ln Γ(hi) − ln Γ(hi + lo), by Stirling, then ln Γ(lo) directly.
     const diff =
-      (hi - 0.5) * Math.log1p(-lo / c) - lo * Math.log(c) + lo + stirlerr(hi) - stirlerr(c);
+      (hi - 0.5) * Math.log1p(-lo / sum) - lo * Math.log(sum) + lo + stirlerr(hi) - stirlerr(sum);
     return logGamma(lo) + diff;
   }
-  return logGamma(a) + logGamma(b) - logGamma(c);
+  return logGamma(left) + logGamma(right) - logGamma(sum);
 };
 
 /** `ψ(x)`, the digamma function. */
 export const digamma = (xIn: number): number => {
-  let x = xIn;
-  if (Number.isNaN(x) || x === -Infinity) return Number.NaN;
-  if (x <= 0 && Number.isInteger(x)) return Number.NaN;
+  let currentXIn = xIn;
+  if (Number.isNaN(currentXIn) || currentXIn === -Infinity) return Number.NaN;
+  if (currentXIn <= 0 && Number.isInteger(currentXIn)) return Number.NaN;
   let result = 0;
-  if (x < 0) {
-    result = -Math.PI / Math.tan(Math.PI * x);
-    x = 1 - x;
+  if (currentXIn < 0) {
+    result = -Math.PI / Math.tan(Math.PI * currentXIn);
+    currentXIn = 1 - currentXIn;
   }
-  while (x < 12) {
-    result -= 1 / x;
-    x += 1;
+  while (currentXIn < 12) {
+    result -= 1 / currentXIn;
+    currentXIn += 1;
   }
-  const f = 1 / (x * x);
+  const quotient = 1 / (currentXIn * currentXIn);
   return (
     result +
-    Math.log(x) -
-    0.5 / x -
-    f * (1 / 12 - f * (1 / 120 - f * (1 / 252 - f * (1 / 240 - f / 132))))
+    Math.log(currentXIn) -
+    0.5 / currentXIn -
+    quotient *
+      (1 / 12 - quotient * (1 / 120 - quotient * (1 / 252 - quotient * (1 / 240 - quotient / 132))))
   );
 };
 
 /** `ψ′(x)`, the trigamma function. */
 export const trigamma = (xIn: number): number => {
-  let x = xIn;
-  if (Number.isNaN(x)) return Number.NaN;
-  if (x <= 0 && Number.isInteger(x)) return Infinity;
-  if (x < 0) {
-    const s = Math.PI / Math.sin(Math.PI * x);
-    return -trigamma(1 - x) + s * s;
+  let currentXIn = xIn;
+  if (Number.isNaN(currentXIn)) return Number.NaN;
+  if (currentXIn <= 0 && Number.isInteger(currentXIn)) return Infinity;
+  if (currentXIn < 0) {
+    const spread = Math.PI / Math.sin(Math.PI * currentXIn);
+    return -trigamma(1 - currentXIn) + spread * spread;
   }
   let result = 0;
-  while (x < 12) {
-    result += 1 / (x * x);
-    x += 1;
+  while (currentXIn < 12) {
+    result += 1 / (currentXIn * currentXIn);
+    currentXIn += 1;
   }
-  const r = 1 / x;
-  const f = r * r;
-  return result + r + f / 2 + r * f * (1 / 6 - f * (1 / 30 - f * (1 / 42 - f / 30)));
+  const quotient = 1 / currentXIn;
+  const product = quotient * quotient;
+  return (
+    result +
+    quotient +
+    product / 2 +
+    quotient * product * (1 / 6 - product * (1 / 30 - product * (1 / 42 - product / 30)))
+  );
 };
 
 /** `ln(1 + t) − t`, accurate for small `t`. */
-export const log1pmx = (t: number): number => {
-  if (Math.abs(t) > 0.25) return Math.log1p(t) - t;
+export const log1pmx = (statistic: number): number => {
+  if (Math.abs(statistic) > 0.25) return Math.log1p(statistic) - statistic;
   // ln(1 + t) = 2 atanh(y) with y = t / (2 + t); its leading term 2y − t is −t² / (2 + t).
-  const y = t / (2 + t);
-  const y2 = y * y;
-  let term = y * y2;
+  const quotient = statistic / (2 + statistic);
+  const y2 = quotient * quotient;
+  let term = quotient * y2;
   let sum = 0;
-  for (let k = 3; ; k += 2) {
-    const next = term / k;
+  for (let inner = 3; ; inner += 2) {
+    const next = term / inner;
     sum += next;
     if (Math.abs(next) <= Math.abs(sum) * EPS) break;
     term *= y2;
   }
-  return (-t * t) / (2 + t) + 2 * sum;
+  return (-statistic * statistic) / (2 + statistic) + 2 * sum;
 };
 
 /** Loader's deviance `k ln(k / m) + m − k`, accurate when `k ≈ m`. */
-const bd0 = (k: number, m: number): number => {
-  if (k === 0) return m;
-  if (m === 0) return Infinity;
-  const t = (k - m) / m;
-  return m * (log1pmx(t) + t * Math.log1p(t));
+const bd0 = (component: number, mean: number): number => {
+  if (component === 0) return mean;
+  if (mean === 0) return Infinity;
+  const quotient = (component - mean) / mean;
+  return mean * (log1pmx(quotient) + quotient * Math.log1p(quotient));
 };
 
 /** `ln` of the Poisson mass at real `k` with mean `lambda`. */
-export const logPoissonRaw = (k: number, lambda: number): number => {
-  if (lambda === 0) return k === 0 ? 0 : -Infinity;
-  if (k === 0) return -lambda;
+export const logPoissonRaw = (component: number, lambda: number): number => {
+  if (lambda === 0) return component === 0 ? 0 : -Infinity;
+  if (component === 0) return -lambda;
   if (!Number.isFinite(lambda)) return -Infinity;
-  return -stirlerr(k) - bd0(k, lambda) - 0.5 * (LN_2PI + Math.log(k));
+  return -stirlerr(component) - bd0(component, lambda) - 0.5 * (LN_2PI + Math.log(component));
 };
 
-/** With `p` or `q` zero the mass is a point at `0` or `n`. */
-const logBinomialDegenerate = (k: number, n: number, p: number): number =>
-  k === (p === 0 ? 0 : n) ? 0 : -Infinity;
+/** With `probability` or `q` zero the mass is a point at `0` or `count`. */
+const logBinomialDegenerate = (component: number, count: number, probability: number): number =>
+  component === (probability === 0 ? 0 : count) ? 0 : -Infinity;
 
 /** The mass at `k = 0` or `k = n`: `qⁿ` or `pⁿ`, through `log1p` when the base is near 1. */
-const logBinomialEnd = (k: number, n: number, p: number, q: number): number => {
-  if (n === 0) return 0;
-  const base = k === 0 ? q : p;
-  const other = k === 0 ? p : q;
-  return other < 0.1 ? n * Math.log1p(-other) : n * Math.log(base);
+const logBinomialEnd = (
+  component: number,
+  count: number,
+  probability: number,
+  quantile: number,
+): number => {
+  if (count === 0) return 0;
+  const base = component === 0 ? quantile : probability;
+  const other = component === 0 ? probability : quantile;
+  return other < 0.1 ? count * Math.log1p(-other) : count * Math.log(base);
 };
 
 /** `ln` of the binomial mass at real `k` of `n` with probabilities `p`, `q = 1 − p`. */
-export const logBinomialRaw = (k: number, n: number, p: number, q: number): number => {
-  if (p === 0 || q === 0) return logBinomialDegenerate(k, n, p);
-  if (k < 0 || k > n) return -Infinity;
-  if (k === 0 || k === n) return logBinomialEnd(k, n, p, q);
-  const lc = stirlerr(n) - stirlerr(k) - stirlerr(n - k) - bd0(k, n * p) - bd0(n - k, n * q);
-  const lf = LN_2PI + Math.log(k) + Math.log1p(-k / n);
+export const logBinomialRaw = (
+  component: number,
+  count: number,
+  probability: number,
+  quantile: number,
+): number => {
+  if (probability === 0 || quantile === 0)
+    return logBinomialDegenerate(component, count, probability);
+  if (component < 0 || component > count) return -Infinity;
+  if (component === 0 || component === count)
+    return logBinomialEnd(component, count, probability, quantile);
+  const lc =
+    stirlerr(count) -
+    stirlerr(component) -
+    stirlerr(count - component) -
+    bd0(component, count * probability) -
+    bd0(count - component, count * quantile);
+  const lf = LN_2PI + Math.log(component) + Math.log1p(-component / count);
   return lc - 0.5 * lf;
 };
 
@@ -204,247 +230,292 @@ export const logBinomialRaw = (k: number, n: number, p: number, q: number): numb
 const logGammaMemo = new Float64Array([Number.NaN, Number.NaN]);
 const logBetaMemo = new Float64Array([Number.NaN, Number.NaN, Number.NaN]);
 
-const logGammaOfShape = (a: number): number => {
-  if (a !== logGammaMemo[0]) {
-    logGammaMemo[1] = logGamma(a);
-    logGammaMemo[0] = a;
+const logGammaOfShape = (amount: number): number => {
+  if (amount !== logGammaMemo[0]) {
+    logGammaMemo[1] = logGamma(amount);
+    logGammaMemo[0] = amount;
   }
   return logGammaMemo[1]!;
 };
 
-const logBetaOfShape = (a: number, b: number): number => {
-  if (a !== logBetaMemo[0] || b !== logBetaMemo[1]) {
-    logBetaMemo[2] = logBeta(a, b);
-    logBetaMemo[0] = a;
-    logBetaMemo[1] = b;
+const logBetaOfShape = (left: number, right: number): number => {
+  if (left !== logBetaMemo[0] || right !== logBetaMemo[1]) {
+    logBetaMemo[2] = logBeta(left, right);
+    logBetaMemo[0] = left;
+    logBetaMemo[1] = right;
   }
   return logBetaMemo[2]!;
 };
 
 /** `a ln x − x − ln Γ(a)`, the incomplete gamma functions' common factor. */
-const logGammaPrefix = (a: number, x: number): number =>
-  a < 10
-    ? a * Math.log(x) - x - logGammaOfShape(a)
-    : -bd0(a, x) + 0.5 * Math.log(a) - LN_SQRT_2PI - stirlerr(a);
+const logGammaPrefix = (amount: number, value: number): number =>
+  amount < 10
+    ? amount * Math.log(value) - value - logGammaOfShape(amount)
+    : -bd0(amount, value) + 0.5 * Math.log(amount) - LN_SQRT_2PI - stirlerr(amount);
 
-const gammaSeries = (a: number, x: number): number => {
-  let ap = a;
-  let del = 1 / a;
+const gammaSeries = (amount: number, value: number): number => {
+  let ap = amount;
+  let del = 1 / amount;
   let sum = del;
-  for (let i = 0; i < MAX_ITERATIONS; i++) {
+  for (let row = 0; row < MAX_ITERATIONS; row++) {
     ap += 1;
-    del *= x / ap;
+    del *= value / ap;
     sum += del;
     if (Math.abs(del) < Math.abs(sum) * EPS) break;
   }
-  return sum * Math.exp(logGammaPrefix(a, x));
+  return sum * Math.exp(logGammaPrefix(amount, value));
 };
 
-const gammaContinuedFraction = (a: number, x: number): number => {
-  let b = x + 1 - a;
-  let c = 1 / FPMIN;
-  let d = 1 / b;
-  let h = d;
-  for (let i = 1; i < MAX_ITERATIONS; i++) {
-    const an = -i * (i - a);
-    b += 2;
-    d = 1 / awayFromZero(an * d + b);
-    c = awayFromZero(b + an / c);
-    const del = d * c;
-    h *= del;
+const gammaContinuedFraction = (amount: number, value: number): number => {
+  let difference = value + 1 - amount;
+  let firstQuotient = 1 / FPMIN;
+  let secondQuotient = 1 / difference;
+  let step = secondQuotient;
+  for (let row = 1; row < MAX_ITERATIONS; row++) {
+    const an = -row * (row - amount);
+    difference += 2;
+    secondQuotient = 1 / awayFromZero(an * secondQuotient + difference);
+    firstQuotient = awayFromZero(difference + an / firstQuotient);
+    const del = secondQuotient * firstQuotient;
+    step *= del;
     if (Math.abs(del - 1) < EPS) break;
   }
-  return Math.exp(logGammaPrefix(a, x)) * h;
+  return Math.exp(logGammaPrefix(amount, value)) * step;
 };
 
 /** The regularised lower incomplete gamma function `P(a, x)`. */
-export const gammaP = (a: number, x: number): number => {
-  if (Number.isNaN(a) || Number.isNaN(x)) return Number.NaN;
-  if (x <= 0) return 0;
-  if (x === Infinity) return 1;
-  return x < a + 1 ? gammaSeries(a, x) : 1 - gammaContinuedFraction(a, x);
+export const gammaP = (amount: number, value: number): number => {
+  if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
+  if (value <= 0) return 0;
+  if (value === Infinity) return 1;
+  return value < amount + 1
+    ? gammaSeries(amount, value)
+    : 1 - gammaContinuedFraction(amount, value);
 };
 
 /** The regularised upper incomplete gamma function `Q(a, x) = 1 − P(a, x)`. */
-export const gammaQ = (a: number, x: number): number => {
-  if (Number.isNaN(a) || Number.isNaN(x)) return Number.NaN;
-  if (x <= 0) return 1;
-  if (x === Infinity) return 0;
-  return x < a + 1 ? 1 - gammaSeries(a, x) : gammaContinuedFraction(a, x);
+export const gammaQ = (amount: number, value: number): number => {
+  if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
+  if (value <= 0) return 1;
+  if (value === Infinity) return 0;
+  return value < amount + 1
+    ? 1 - gammaSeries(amount, value)
+    : gammaContinuedFraction(amount, value);
 };
 
 /** `x` with `P(a, x) = p` (or `Q(a, x) = q`, given `q = 1 − p` exactly). Halley's method. */
 // fallow-ignore-next-line complexity -- Numerical Recipes' invgammp, kept step for step
-export const gammaPInverse = (a: number, p: number, q = 1 - p): number => {
-  if (Number.isNaN(a) || Number.isNaN(p)) return Number.NaN;
-  if (p <= 0) return 0;
-  if (q <= 0) return Infinity;
-  const lnGammaA = logGammaOfShape(a);
-  const a1 = a - 1;
-  const lna1 = a > 1 ? Math.log(a1) : 0;
-  const afac = a > 1 ? Math.exp(a1 * (lna1 - 1) - lnGammaA) : 0;
-  let x: number;
-  if (a > 1) {
-    const z = roughNormalQuantile(p, q);
-    x = Math.max(1e-3, a * (1 - 1 / (9 * a) - z / (3 * Math.sqrt(a))) ** 3);
+export const gammaPInverse = (
+  amount: number,
+  probability: number,
+  difference = 1 - probability,
+): number => {
+  if (Number.isNaN(amount) || Number.isNaN(probability)) return Number.NaN;
+  if (probability <= 0) return 0;
+  if (difference <= 0) return Infinity;
+  const lnGammaA = logGammaOfShape(amount);
+  const a1 = amount - 1;
+  const lna1 = amount > 1 ? Math.log(a1) : 0;
+  const afac = amount > 1 ? Math.exp(a1 * (lna1 - 1) - lnGammaA) : 0;
+  let value: number;
+  if (amount > 1) {
+    const zScore = roughNormalQuantile(probability, difference);
+    value = Math.max(1e-3, amount * (1 - 1 / (9 * amount) - zScore / (3 * Math.sqrt(amount))) ** 3);
   } else {
-    const t = 1 - a * (0.253 + a * 0.12);
-    x = p < t ? (p / t) ** (1 / a) : 1 - Math.log1p(-(p - t) / (1 - t));
+    const statistic = 1 - amount * (0.253 + amount * 0.12);
+    value =
+      probability < statistic
+        ? (probability / statistic) ** (1 / amount)
+        : 1 - Math.log1p(-(probability - statistic) / (1 - statistic));
   }
-  for (let j = 0; j < 100; j++) {
-    if (x <= 0) return 0;
+  for (let column = 0; column < 100; column++) {
+    if (value <= 0) return 0;
     // Work on whichever tail is smaller, so the error is relative to it.
-    const err = p < 0.5 ? gammaP(a, x) - p : q - gammaQ(a, x);
+    const err =
+      probability < 0.5 ? gammaP(amount, value) - probability : difference - gammaQ(amount, value);
     const density =
-      a > 1
-        ? afac * Math.exp(-(x - a1) + a1 * (Math.log(x) - lna1))
-        : Math.exp(-x + a1 * Math.log(x) - lnGammaA);
+      amount > 1
+        ? afac * Math.exp(-(value - a1) + a1 * (Math.log(value) - lna1))
+        : Math.exp(-value + a1 * Math.log(value) - lnGammaA);
     if (density === 0) break;
-    const u = err / density;
-    const step = u / (1 - 0.5 * Math.min(1, u * ((a - 1) / x - 1)));
-    x -= step;
-    if (x <= 0) x = 0.5 * (x + step);
-    if (Math.abs(step) < EPS * 4 * x) break;
+    const quotient = err / density;
+    const step = quotient / (1 - 0.5 * Math.min(1, quotient * ((amount - 1) / value - 1)));
+    value -= step;
+    if (value <= 0) value = 0.5 * (value + step);
+    if (Math.abs(step) < EPS * 4 * value) break;
   }
-  return x;
+  return value;
 };
 
-/** `ln(x^a (1 − x)^b / B(a, b))`, without cancellation for large `a` and `b`. */
-const logBetaPrefix = (a: number, b: number, x: number, y: number): number => {
-  if (Math.min(a, b) < 10) {
-    const lnX = x < 0.5 ? Math.log(x) : Math.log1p(-y);
-    const lnY = y < 0.5 ? Math.log(y) : Math.log1p(-x);
-    return a * lnX + b * lnY - logBetaOfShape(a, b);
+/** `ln(x^a (1 − x)^b / B(a, b))`, without cancellation for large `first` and `second`. */
+const logBetaPrefix = (first: number, second: number, value: number, response: number): number => {
+  if (Math.min(first, second) < 10) {
+    const lnX = value < 0.5 ? Math.log(value) : Math.log1p(-response);
+    const lnY = response < 0.5 ? Math.log(response) : Math.log1p(-value);
+    return first * lnX + second * lnY - logBetaOfShape(first, second);
   }
-  const c = a + b;
+  const sum = first + second;
   return (
-    -bd0(a, x * c) -
-    bd0(b, y * c) +
-    0.5 * Math.log((a / c) * b) -
+    -bd0(first, value * sum) -
+    bd0(second, response * sum) +
+    0.5 * Math.log((first / sum) * second) -
     LN_SQRT_2PI -
-    stirlerr(a) -
-    stirlerr(b) +
-    stirlerr(c)
+    stirlerr(first) -
+    stirlerr(second) +
+    stirlerr(sum)
   );
 };
 
-const betaContinuedFraction = (a: number, b: number, x: number): number => {
-  const qab = a + b;
-  const qap = a + 1;
-  const qam = a - 1;
-  let c = 1;
-  let d = 1 / awayFromZero(1 - (qab * x) / qap);
-  let h = d;
-  for (let m = 1; m < MAX_ITERATIONS; m++) {
-    const m2 = 2 * m;
-    const even = (m * (b - m) * x) / ((qam + m2) * (a + m2));
-    d = 1 / awayFromZero(1 + even * d);
-    c = awayFromZero(1 + even / c);
-    h *= d * c;
-    const odd = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
-    d = 1 / awayFromZero(1 + odd * d);
-    c = awayFromZero(1 + odd / c);
-    const del = d * c;
-    h *= del;
+const betaContinuedFraction = (first: number, second: number, value: number): number => {
+  const qab = first + second;
+  const qap = first + 1;
+  const qam = first - 1;
+  let third = 1;
+  let quotient = 1 / awayFromZero(1 - (qab * value) / qap);
+  let step = quotient;
+  for (let index = 1; index < MAX_ITERATIONS; index++) {
+    const m2 = 2 * index;
+    const even = (index * (second - index) * value) / ((qam + m2) * (first + m2));
+    quotient = 1 / awayFromZero(1 + even * quotient);
+    third = awayFromZero(1 + even / third);
+    step *= quotient * third;
+    const odd = (-(first + index) * (qab + index) * value) / ((first + m2) * (qap + m2));
+    quotient = 1 / awayFromZero(1 + odd * quotient);
+    third = awayFromZero(1 + odd / third);
+    const del = quotient * third;
+    step *= del;
     if (Math.abs(del - 1) < EPS) break;
   }
-  return h;
+  return step;
 };
 
-/** `I_x(a, b)` by its continued fraction, for `x` below the mean. */
-const betaLowerTail = (a: number, b: number, x: number, y: number): number =>
-  (Math.exp(logBetaPrefix(a, b, x, y)) * betaContinuedFraction(a, b, x)) / a;
+/** `I_x(a, b)` by its continued fraction, for `value` below the mean. */
+const betaLowerTail = (first: number, second: number, value: number, response: number): number =>
+  (Math.exp(logBetaPrefix(first, second, value, response)) *
+    betaContinuedFraction(first, second, value)) /
+  first;
 
 /**
  * The regularised incomplete beta function `I_x(a, b)`. Pass `y = 1 − x` when
  * it is known more exactly than `1 − x`.
  */
-export const betaI = (a: number, b: number, x: number, y = 1 - x): number => {
-  if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(x)) return Number.NaN;
-  if (x <= 0) return 0;
-  if (y <= 0) return 1;
-  return x < (a + 1) / (a + b + 2) ? betaLowerTail(a, b, x, y) : 1 - betaLowerTail(b, a, y, x);
+export const betaI = (
+  first: number,
+  second: number,
+  value: number,
+  difference = 1 - value,
+): number => {
+  if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(value)) return Number.NaN;
+  if (value <= 0) return 0;
+  if (difference <= 0) return 1;
+  return value < (first + 1) / (first + second + 2)
+    ? betaLowerTail(first, second, value, difference)
+    : 1 - betaLowerTail(second, first, difference, value);
 };
 
 /** `1 − I_x(a, b) = I_{1−x}(b, a)`, accurate when small. */
-export const betaIComplement = (a: number, b: number, x: number, y = 1 - x): number => {
-  if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(x)) return Number.NaN;
-  if (x <= 0) return 1;
-  if (y <= 0) return 0;
-  return x < (a + 1) / (a + b + 2) ? 1 - betaLowerTail(a, b, x, y) : betaLowerTail(b, a, y, x);
+export const betaIComplement = (
+  first: number,
+  second: number,
+  value: number,
+  difference = 1 - value,
+): number => {
+  if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(value)) return Number.NaN;
+  if (value <= 0) return 1;
+  if (difference <= 0) return 0;
+  return value < (first + 1) / (first + second + 2)
+    ? 1 - betaLowerTail(first, second, value, difference)
+    : betaLowerTail(second, first, difference, value);
 };
 
 /** `x` with `I_x(a, b) = p` (given `q = 1 − p` exactly). Halley's method with a bracket. */
-export const betaIInverse = (a: number, b: number, p: number, q = 1 - p): number => {
-  if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(p)) return Number.NaN;
-  if (p <= 0) return 0;
-  if (q <= 0) return 1;
+export const betaIInverse = (
+  first: number,
+  second: number,
+  probability: number,
+  difference = 1 - probability,
+): number => {
+  if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(probability)) return Number.NaN;
+  if (probability <= 0) return 0;
+  if (difference <= 0) return 1;
   // Solve the smaller tail: I_x(a, b) = p or, by symmetry, I_{1−x}(b, a) = q.
-  if (p > 0.5) return 1 - betaIInverseLower(b, a, q, p);
-  return betaIInverseLower(a, b, p, q);
+  if (probability > 0.5) return 1 - betaIInverseLower(second, first, difference, probability);
+  return betaIInverseLower(first, second, probability, difference);
 };
 
 // fallow-ignore-next-line complexity -- Numerical Recipes' invbetai with a bisection safeguard
-const betaIInverseLower = (a: number, b: number, p: number, q: number): number => {
-  const a1 = a - 1;
-  const b1 = b - 1;
-  let x: number;
-  if (a >= 1 && b >= 1) {
-    const z = roughNormalQuantile(p, q);
-    const al = (z * z - 3) / 6;
-    const h = 2 / (1 / (2 * a - 1) + 1 / (2 * b - 1));
-    const w =
-      (z * Math.sqrt(al + h)) / h -
-      (1 / (2 * b - 1) - 1 / (2 * a - 1)) * (al + 5 / 6 - 2 / (3 * h));
-    x = a / (a + b * Math.exp(2 * w));
+const betaIInverseLower = (
+  first: number,
+  second: number,
+  probability: number,
+  quantile: number,
+): number => {
+  const a1 = first - 1;
+  const b1 = second - 1;
+  let value: number;
+  if (first >= 1 && second >= 1) {
+    const zScore = roughNormalQuantile(probability, quantile);
+    const al = (zScore * zScore - 3) / 6;
+    const quotient = 2 / (1 / (2 * first - 1) + 1 / (2 * second - 1));
+    const difference =
+      (zScore * Math.sqrt(al + quotient)) / quotient -
+      (1 / (2 * second - 1) - 1 / (2 * first - 1)) * (al + 5 / 6 - 2 / (3 * quotient));
+    value = first / (first + second * Math.exp(2 * difference));
   } else {
-    const lna = Math.log(a / (a + b));
-    const lnb = Math.log(b / (a + b));
-    const t = Math.exp(a * lna) / a;
-    const u = Math.exp(b * lnb) / b;
-    const w = t + u;
-    x = p < t / w ? (a * w * p) ** (1 / a) : 1 - (b * w * q) ** (1 / b);
+    const lna = Math.log(first / (first + second));
+    const lnb = Math.log(second / (first + second));
+    const firstQuotient = Math.exp(first * lna) / first;
+    const secondQuotient = Math.exp(second * lnb) / second;
+    const sum = firstQuotient + secondQuotient;
+    value =
+      probability < firstQuotient / sum
+        ? (first * sum * probability) ** (1 / first)
+        : 1 - (second * sum * quantile) ** (1 / second);
   }
-  if (!(x > 0 && x < 1)) x = 0.5;
-  const lnBeta = logBetaOfShape(a, b);
+  if (!(value > 0 && value < 1)) value = 0.5;
+  const lnBeta = logBetaOfShape(first, second);
   let lo = 0;
   let hi = 1;
-  for (let j = 0; j < 200; j++) {
-    const err = betaI(a, b, x) - p;
-    if (err === 0) return x;
-    if (err < 0) lo = x;
-    else hi = x;
-    const density = Math.exp(a1 * Math.log(x) + b1 * Math.log1p(-x) - lnBeta);
+  for (let column = 0; column < 200; column++) {
+    const err = betaI(first, second, value) - probability;
+    if (err === 0) return value;
+    if (err < 0) lo = value;
+    else hi = value;
+    const density = Math.exp(a1 * Math.log(value) + b1 * Math.log1p(-value) - lnBeta);
     let next: number;
     if (density > 0 && Number.isFinite(density)) {
-      const u = err / density;
-      const step = u / (1 - 0.5 * Math.min(1, u * (a1 / x - b1 / (1 - x))));
-      if (Math.abs(step) <= EPS * 4 * x) return x - step;
-      next = x - step;
+      const quotient = err / density;
+      const step = quotient / (1 - 0.5 * Math.min(1, quotient * (a1 / value - b1 / (1 - value))));
+      if (Math.abs(step) <= EPS * 4 * value) return value - step;
+      next = value - step;
     } else {
       next = Number.NaN;
     }
     if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
-    if (Math.abs(next - x) <= EPS * 4 * Math.max(x, FPMIN) || hi - lo <= EPS * 4 * hi) {
+    if (Math.abs(next - value) <= EPS * 4 * Math.max(value, FPMIN) || hi - lo <= EPS * 4 * hi) {
       return next;
     }
-    x = next;
+    value = next;
   }
-  return x;
+  return value;
 };
 
 // Horner's rule at fixed degrees, unrolled: a loop over the coefficients
 // costs twice as much. `monic` polynomials have an implicit leading 1.
-const poly4 = (x: number, c: ReadonlyArray<number>): number =>
-  (((c[0]! * x + c[1]!) * x + c[2]!) * x + c[3]!) * x + c[4]!;
-const poly5 = (x: number, c: ReadonlyArray<number>): number => poly4(x, c) * x + c[5]!;
-const poly8 = (x: number, c: ReadonlyArray<number>): number =>
-  (((poly4(x, c) * x + c[5]!) * x + c[6]!) * x + c[7]!) * x + c[8]!;
-const monic5 = (x: number, c: ReadonlyArray<number>): number =>
-  ((((x + c[0]!) * x + c[1]!) * x + c[2]!) * x + c[3]!) * x + c[4]!;
-const monic6 = (x: number, c: ReadonlyArray<number>): number => monic5(x, c) * x + c[5]!;
-const monic8 = (x: number, c: ReadonlyArray<number>): number =>
-  (monic6(x, c) * x + c[6]!) * x + c[7]!;
+const poly4 = (value: number, code: ReadonlyArray<number>): number =>
+  (((code[0]! * value + code[1]!) * value + code[2]!) * value + code[3]!) * value + code[4]!;
+const poly5 = (value: number, code: ReadonlyArray<number>): number =>
+  poly4(value, code) * value + code[5]!;
+const poly8 = (value: number, code: ReadonlyArray<number>): number =>
+  (((poly4(value, code) * value + code[5]!) * value + code[6]!) * value + code[7]!) * value +
+  code[8]!;
+const monic5 = (value: number, code: ReadonlyArray<number>): number =>
+  ((((value + code[0]!) * value + code[1]!) * value + code[2]!) * value + code[3]!) * value +
+  code[4]!;
+const monic6 = (value: number, code: ReadonlyArray<number>): number =>
+  monic5(value, code) * value + code[5]!;
+const monic8 = (value: number, code: ReadonlyArray<number>): number =>
+  (monic6(value, code) * value + code[6]!) * value + code[7]!;
 
 // Cephes' rational approximations (Moshier, as in SciPy's `xsf`): `erf` on
 // [0, 1] in `x²`, `erfc / exp(−x²)` on [1, 8] and [8, ∞).
@@ -472,60 +543,60 @@ const ERFC_S = [
 ] as const;
 
 /** `erf(x)` for `|x| ≤ 1`. */
-const erfSmall = (x: number): number => {
-  const z = x * x;
-  return (x * poly4(z, ERF_T)) / monic5(z, ERF_U);
+const erfSmall = (value: number): number => {
+  const product = value * value;
+  return (value * poly4(product, ERF_T)) / monic5(product, ERF_U);
 };
 
 /**
  * `exp(−x²)` without the relative error that rounding `x²` would cost in
  * the tail: `x = h + l` with `h` a multiple of 1/16, so `h²` is exact.
  */
-const expMinusSquare = (x: number): number => {
-  const h = Math.trunc(x * 16) / 16;
-  return Math.exp(-h * h) * Math.exp(-(x - h) * (x + h));
+const expMinusSquare = (value: number): number => {
+  const quotient = Math.trunc(value * 16) / 16;
+  return Math.exp(-quotient * quotient) * Math.exp(-(value - quotient) * (value + quotient));
 };
 
 // Past this `erfc` underflows; before it, halving `h²` keeps the product normal.
 const ERFC_UNDERFLOW = 27.3;
 
 /** `erfc(x)` for `x ≥ 0`, keeping its relative accuracy in the tail. */
-const erfcPositive = (x: number): number => {
-  if (x < 1) return 1 - erfSmall(x);
-  if (x > ERFC_UNDERFLOW) return 0;
-  if (x < 8) return expMinusSquare(x) * (poly8(x, ERFC_P) / monic8(x, ERFC_Q));
+const erfcPositive = (value: number): number => {
+  if (value < 1) return 1 - erfSmall(value);
+  if (value > ERFC_UNDERFLOW) return 0;
+  if (value < 8) return expMinusSquare(value) * (poly8(value, ERFC_P) / monic8(value, ERFC_Q));
   // exp(−h²) alone would be subnormal past x ≈ 26.6: apply it in two halves.
-  const h = Math.trunc(x * 16) / 16;
-  const half = Math.exp((-h * h) / 2);
-  const ratio = poly5(x, ERFC_R) / monic6(x, ERFC_S);
-  return half * ratio * Math.exp(-(x - h) * (x + h)) * half;
+  const quotient = Math.trunc(value * 16) / 16;
+  const half = Math.exp((-quotient * quotient) / 2);
+  const ratio = poly5(value, ERFC_R) / monic6(value, ERFC_S);
+  return half * ratio * Math.exp(-(value - quotient) * (value + quotient)) * half;
 };
 
 /**
  * `erf(x)` for `x > 1`: `1 − erfc(x)`, where `erfc(x)`'s relative error
  * hardly matters, so one `exp` of the rounded `x²` will do.
  */
-const erfLarge = (x: number): number => {
-  if (x >= 6) return 1;
-  const ratio = poly8(x, ERFC_P) / monic8(x, ERFC_Q);
-  return 1 - Math.exp(-x * x) * ratio;
+const erfLarge = (value: number): number => {
+  if (value >= 6) return 1;
+  const ratio = poly8(value, ERFC_P) / monic8(value, ERFC_Q);
+  return 1 - Math.exp(-value * value) * ratio;
 };
 
 /** The error function. */
-export const erf = (x: number): number => {
-  if (Number.isNaN(x)) return Number.NaN;
-  if (Math.abs(x) <= 1) return erfSmall(x);
-  return x > 0 ? erfLarge(x) : -erfLarge(-x);
+export const erf = (value: number): number => {
+  if (Number.isNaN(value)) return Number.NaN;
+  if (Math.abs(value) <= 1) return erfSmall(value);
+  return value > 0 ? erfLarge(value) : -erfLarge(-value);
 };
 
 /** The complementary error function `1 − erf(x)`. */
-export const erfc = (x: number): number => {
-  if (Number.isNaN(x)) return Number.NaN;
-  return x >= 0 ? erfcPositive(x) : 2 - erfcPositive(-x);
+export const erfc = (value: number): number => {
+  if (Number.isNaN(value)) return Number.NaN;
+  return value >= 0 ? erfcPositive(value) : 2 - erfcPositive(-value);
 };
 
 /** The standard normal CDF `Φ(z)`. */
-export const normalCdf = (z: number): number => 0.5 * erfc(-z / SQRT2);
+export const normalCdf = (zScore: number): number => 0.5 * erfc(-zScore / SQRT2);
 
 // Cephes' `ndtri` (Moshier, as in SciPy's `xsf`): a rational function of
 // `p − ½` in the centre, and of `1/z`, `z = √(−2 ln p)`, in two tail ranges.
@@ -557,84 +628,98 @@ const NDTRI_Q2 = [
 const EXP_MINUS_2 = 0.1353352832366127;
 
 /** `Φ⁻¹(p)` for `0 < p ≤ ½`, to a few ulps. */
-const normalQuantileLower = (p: number): number => {
-  if (p > EXP_MINUS_2) {
-    const y = p - 0.5;
-    const y2 = y * y;
-    return (y + y * ((y2 * poly4(y2, NDTRI_P0)) / monic8(y2, NDTRI_Q0))) * SQRT_2PI;
+const normalQuantileLower = (probability: number): number => {
+  if (probability > EXP_MINUS_2) {
+    const difference = probability - 0.5;
+    const y2 = difference * difference;
+    return (
+      (difference + difference * ((y2 * poly4(y2, NDTRI_P0)) / monic8(y2, NDTRI_Q0))) * SQRT_2PI
+    );
   }
-  const x = Math.sqrt(-2 * Math.log(p));
-  const z = 1 / x;
+  const root = Math.sqrt(-2 * Math.log(probability));
+  const quotient = 1 / root;
   const tail =
-    x < 8
-      ? (z * poly8(z, NDTRI_P1)) / monic8(z, NDTRI_Q1)
-      : (z * poly8(z, NDTRI_P2)) / monic8(z, NDTRI_Q2);
-  return -(x - Math.log(x) / x - tail);
+    root < 8
+      ? (quotient * poly8(quotient, NDTRI_P1)) / monic8(quotient, NDTRI_Q1)
+      : (quotient * poly8(quotient, NDTRI_P2)) / monic8(quotient, NDTRI_Q2);
+  return -(root - Math.log(root) / root - tail);
 };
 
 /** The standard normal quantile `Φ⁻¹(p)`. */
-export const normalQuantile = (p: number): number => {
-  if (Number.isNaN(p) || p < 0 || p > 1) return Number.NaN;
-  if (p === 0) return -Infinity;
-  if (p === 1) return Infinity;
-  return p <= 0.5 ? normalQuantileLower(p) : -normalQuantileLower(1 - p);
+export const normalQuantile = (probability: number): number => {
+  if (Number.isNaN(probability) || probability < 0 || probability > 1) return Number.NaN;
+  if (probability === 0) return -Infinity;
+  if (probability === 1) return Infinity;
+  return probability <= 0.5
+    ? normalQuantileLower(probability)
+    : -normalQuantileLower(1 - probability);
 };
 
 /** `z` with `1 − Φ(z) = q`, accurate for tiny `q`. */
-export const normalQuantileUpper = (q: number): number => -normalQuantile(q);
+export const normalQuantileUpper = (quantile: number): number => -normalQuantile(quantile);
 
 /** The inverse complementary error function. */
-export const erfcInverse = (y: number): number => {
-  if (Number.isNaN(y) || y < 0 || y > 2) return Number.NaN;
-  if (y === 0) return Infinity;
-  if (y === 2) return -Infinity;
-  return y <= 1 ? -normalQuantileLower(y / 2) / SQRT2 : normalQuantileLower(1 - y / 2) / SQRT2;
+export const erfcInverse = (response: number): number => {
+  if (Number.isNaN(response) || response < 0 || response > 2) return Number.NaN;
+  if (response === 0) return Infinity;
+  if (response === 2) return -Infinity;
+  return response <= 1
+    ? -normalQuantileLower(response / 2) / SQRT2
+    : normalQuantileLower(1 - response / 2) / SQRT2;
 };
 
 /** The inverse error function. */
-export const erfInverse = (y: number): number => {
-  if (Number.isNaN(y) || y < -1 || y > 1) return Number.NaN;
-  if (y === 1) return Infinity;
-  if (y === -1) return -Infinity;
-  if (Math.abs(y) >= 0.5) return y > 0 ? erfcInverse(1 - y) : -erfcInverse(1 + y);
+export const erfInverse = (response: number): number => {
+  if (Number.isNaN(response) || response < -1 || response > 1) return Number.NaN;
+  if (response === 1) return Infinity;
+  if (response === -1) return -Infinity;
+  if (Math.abs(response) >= 0.5)
+    return response > 0 ? erfcInverse(1 - response) : -erfcInverse(1 + response);
   // Near zero, Newton on erf itself keeps the relative accuracy that 1 ± y loses.
-  let x = (y * Math.sqrt(Math.PI)) / 2;
-  for (let i = 0; i < 6; i++) {
-    const step = (erf(x) - y) / ((2 / Math.sqrt(Math.PI)) * Math.exp(-x * x));
-    x -= step;
-    if (Math.abs(step) <= Math.abs(x) * EPS) break;
+  let quotient = (response * Math.sqrt(Math.PI)) / 2;
+  for (let row = 0; row < 6; row++) {
+    const step =
+      (erf(quotient) - response) / ((2 / Math.sqrt(Math.PI)) * Math.exp(-quotient * quotient));
+    quotient -= step;
+    if (Math.abs(step) <= Math.abs(quotient) * EPS) break;
   }
-  return x;
+  return quotient;
 };
 
 /** `ln Σ exp(xs)`, shifted by the maximum so it neither overflows nor underflows. */
 export const logSumExp = (xs: ArrayLike<number>): number => {
   let max = -Infinity;
-  for (let i = 0; i < xs.length; i++) if (xs[i]! > max) max = xs[i]!;
+  for (let row = 0; row < xs.length; row++) if (xs[row]! > max) max = xs[row]!;
   if (max === -Infinity || max === Infinity) return max;
   let sum = 0;
-  for (let i = 0; i < xs.length; i++) sum += Math.exp(xs[i]! - max);
+  for (let row = 0; row < xs.length; row++) sum += Math.exp(xs[row]! - max);
   return max + Math.log(sum);
 };
 
 /** `ln(1 + eˣ)`, the softplus, without overflow. */
-export const log1pExp = (x: number): number =>
-  x <= -37 ? Math.exp(x) : x <= 18 ? Math.log1p(Math.exp(x)) : x <= 33.3 ? x + Math.exp(-x) : x;
+export const log1pExp = (value: number): number =>
+  value <= -37
+    ? Math.exp(value)
+    : value <= 18
+      ? Math.log1p(Math.exp(value))
+      : value <= 33.3
+        ? value + Math.exp(-value)
+        : value;
 
 /** The logistic function `1 / (1 + e⁻ˣ)`. */
-export const expit = (x: number): number =>
-  x >= 0 ? 1 / (1 + Math.exp(-x)) : Math.exp(x) / (1 + Math.exp(x));
+export const expit = (value: number): number =>
+  value >= 0 ? 1 / (1 + Math.exp(-value)) : Math.exp(value) / (1 + Math.exp(value));
 
 /** The log-odds `ln(p / (1 − p))`. */
-export const logit = (p: number): number => Math.log(p / (1 - p));
+export const logit = (probability: number): number => Math.log(probability / (1 - probability));
 
 /** `ln C(n, k)` for real `n ≥ k ≥ 0`. */
-export const logChoose = (n: number, k: number): number =>
-  k < 0 || k > n
+export const logChoose = (count: number, component: number): number =>
+  component < 0 || component > count
     ? -Infinity
-    : k === 0 || k === n
+    : component === 0 || component === count
       ? 0
-      : -Math.log(n + 1) - logBeta(n - k + 1, k + 1);
+      : -Math.log(count + 1) - logBeta(count - component + 1, component + 1);
 
 /** A root search's outcome. */
 export interface BrentResult {
@@ -649,151 +734,157 @@ export interface BrentResult {
  */
 // fallow-ignore-next-line complexity -- Brent's published algorithm, kept branch for branch
 export const brent = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   loIn: number,
   hiIn: number,
   tolerance = 4 * EPS,
   maxIterations = 200,
 ): BrentResult => {
-  let a = loIn;
-  let b = hiIn;
-  let fa = f(a);
-  let fb = f(b);
-  if (fa === 0) return { root: a, iterations: 0, converged: true };
-  if (fb === 0) return { root: b, iterations: 0, converged: true };
+  let currentLoIn = loIn;
+  let currentHiIn = hiIn;
+  let fa = transform(currentLoIn);
+  let fb = transform(currentHiIn);
+  if (fa === 0) return { root: currentLoIn, iterations: 0, converged: true };
+  if (fb === 0) return { root: currentHiIn, iterations: 0, converged: true };
   if (fa * fb > 0) return { root: Number.NaN, iterations: 0, converged: false };
-  let c = a;
+  let third = currentLoIn;
   let fc = fa;
-  let d = b - a;
-  let e = d;
-  for (let i = 1; i <= maxIterations; i++) {
+  let difference = currentHiIn - currentLoIn;
+  let exponent = difference;
+  for (let row = 1; row <= maxIterations; row++) {
     if (fb * fc > 0) {
-      c = a;
+      third = currentLoIn;
       fc = fa;
-      d = b - a;
-      e = d;
+      difference = currentHiIn - currentLoIn;
+      exponent = difference;
     }
     if (Math.abs(fc) < Math.abs(fb)) {
-      a = b;
-      b = c;
-      c = a;
+      currentLoIn = currentHiIn;
+      currentHiIn = third;
+      third = currentLoIn;
       fa = fb;
       fb = fc;
       fc = fa;
     }
-    const tol = 2 * EPS * Math.abs(b) + 0.5 * tolerance;
-    const m = 0.5 * (c - b);
-    if (Math.abs(m) <= tol || fb === 0) return { root: b, iterations: i, converged: true };
-    if (Math.abs(e) >= tol && Math.abs(fa) > Math.abs(fb)) {
-      const s = fb / fa;
-      let p: number;
-      let q: number;
-      if (a === c) {
-        p = 2 * m * s;
-        q = 1 - s;
+    const tol = 2 * EPS * Math.abs(currentHiIn) + 0.5 * tolerance;
+    const product = 0.5 * (third - currentHiIn);
+    if (Math.abs(product) <= tol || fb === 0)
+      return { root: currentHiIn, iterations: row, converged: true };
+    if (Math.abs(exponent) >= tol && Math.abs(fa) > Math.abs(fb)) {
+      const quotient = fb / fa;
+      let probability: number;
+      let quantile: number;
+      if (currentLoIn === third) {
+        probability = 2 * product * quotient;
+        quantile = 1 - quotient;
       } else {
         const qq = fa / fc;
-        const r = fb / fc;
-        p = s * (2 * m * qq * (qq - r) - (b - a) * (r - 1));
-        q = (qq - 1) * (r - 1) * (s - 1);
+        const correlation = fb / fc;
+        probability =
+          quotient *
+          (2 * product * qq * (qq - correlation) - (currentHiIn - currentLoIn) * (correlation - 1));
+        quantile = (qq - 1) * (correlation - 1) * (quotient - 1);
       }
-      if (p > 0) q = -q;
-      else p = -p;
-      if (2 * p < Math.min(3 * m * q - Math.abs(tol * q), Math.abs(e * q))) {
-        e = d;
-        d = p / q;
+      if (probability > 0) quantile = -quantile;
+      else probability = -probability;
+      if (
+        2 * probability <
+        Math.min(3 * product * quantile - Math.abs(tol * quantile), Math.abs(exponent * quantile))
+      ) {
+        exponent = difference;
+        difference = probability / quantile;
       } else {
-        d = m;
-        e = m;
+        difference = product;
+        exponent = product;
       }
     } else {
-      d = m;
-      e = m;
+      difference = product;
+      exponent = product;
     }
-    a = b;
+    currentLoIn = currentHiIn;
     fa = fb;
-    b += Math.abs(d) > tol ? d : m > 0 ? tol : -tol;
-    fb = f(b);
+    currentHiIn += Math.abs(difference) > tol ? difference : product > 0 ? tol : -tol;
+    fb = transform(currentHiIn);
   }
-  return { root: b, iterations: maxIterations, converged: false };
+  return { root: currentHiIn, iterations: maxIterations, converged: false };
 };
 
 /**
  * `ln Φ(z)`, accurate far into the lower tail where `Φ` underflows: the
  * asymptotic series of Mills' ratio below −20.
  */
-export const logNormalCdf = (z: number): number => {
-  if (z >= -20) return Math.log(normalCdf(z));
-  const r = 1 / (z * z);
+export const logNormalCdf = (zScore: number): number => {
+  if (zScore >= -20) return Math.log(normalCdf(zScore));
+  const quotient = 1 / (zScore * zScore);
   let term = 1;
   let sum = 1;
-  for (let k = 1; k < 12; k++) {
-    term *= -(2 * k - 1) * r;
+  for (let inner = 1; inner < 12; inner++) {
+    term *= -(2 * inner - 1) * quotient;
     sum += term;
   }
-  return -0.5 * z * z - LN_SQRT_2PI - Math.log(-z) + Math.log(sum);
+  return -0.5 * zScore * zScore - LN_SQRT_2PI - Math.log(-zScore) + Math.log(sum);
 };
 
 /** `e⁻ˣ·I_ν(x)` for `ν` = 0 or 1 and `x ≥ 0`: the power series below 30, Hankel's expansion above. */
-const besselIScaled = (nu: 0 | 1, x: number): number => {
-  if (x < 30) {
-    const q = (x * x) / 4;
-    let term = nu === 0 ? 1 : x / 2;
+const besselIScaled = (nu: 0 | 1, value: number): number => {
+  if (value < 30) {
+    const quotient = (value * value) / 4;
+    let term = nu === 0 ? 1 : value / 2;
     let sum = term;
-    for (let k = 1; k < 500; k++) {
-      term *= q / (k * (k + nu));
+    for (let inner = 1; inner < 500; inner++) {
+      term *= quotient / (inner * (inner + nu));
       sum += term;
       if (term < sum * EPS) break;
     }
-    return sum * Math.exp(-x);
+    return sum * Math.exp(-value);
   }
   const mu = 4 * nu * nu;
   let term = 1;
   let sum = 1;
-  for (let k = 1; k < 200; k++) {
-    const next = (term * -(mu - (2 * k - 1) ** 2)) / (8 * k * x);
+  for (let inner = 1; inner < 200; inner++) {
+    const next = (term * -(mu - (2 * inner - 1) ** 2)) / (8 * inner * value);
     if (Math.abs(next) >= Math.abs(term)) break;
     term = next;
     sum += term;
     if (Math.abs(term) < sum * EPS) break;
   }
-  return sum / Math.sqrt(2 * Math.PI * x);
+  return sum / Math.sqrt(2 * Math.PI * value);
 };
 
 /** `e^{−|x|}·I₀(x)`, the scaled modified Bessel function of order zero. */
-export const besselI0e = (x: number): number =>
-  Number.isNaN(x)
+export const besselI0e = (value: number): number =>
+  Number.isNaN(value)
     ? Number.NaN
-    : x === Infinity || x === -Infinity
+    : value === Infinity || value === -Infinity
       ? 0
-      : besselIScaled(0, Math.abs(x));
+      : besselIScaled(0, Math.abs(value));
 
 /** `e^{−|x|}·I₁(x)`, the scaled modified Bessel function of order one. */
-export const besselI1e = (x: number): number =>
-  Number.isNaN(x)
+export const besselI1e = (value: number): number =>
+  Number.isNaN(value)
     ? Number.NaN
-    : x === Infinity || x === -Infinity
+    : value === Infinity || value === -Infinity
       ? 0
-      : Math.sign(x) * besselIScaled(1, Math.abs(x));
+      : Math.sign(value) * besselIScaled(1, Math.abs(value));
 
 /** `T(h, a)` for `0 ≤ a ≤ 1` by tanh–sinh quadrature, the peak `e^{−h²/2}` factored out. */
-const owensTUnit = (h: number, a: number): number => {
+const owensTUnit = (h: number, amount: number): number => {
   const h2 = (h * h) / 2;
   let sum = 0;
   const step = 1 / 32;
-  for (let i = -160; i <= 160; i++) {
-    const t = i * step;
-    const s = (Math.PI / 2) * Math.sinh(t);
-    const e = Math.exp(-2 * Math.abs(s));
-    const small = e / (1 + e);
+  for (let row = -160; row <= 160; row++) {
+    const firstProduct = row * step;
+    const secondProduct = (Math.PI / 2) * Math.sinh(firstProduct);
+    const exponential = Math.exp(-2 * Math.abs(secondProduct));
+    const small = exponential / (1 + exponential);
     if (small === 0) continue;
-    const u = s < 0 ? small : 1 - small;
-    const cosh = Math.cosh(s);
-    const weight = (step * (Math.PI / 4) * Math.cosh(t)) / (cosh * cosh);
-    const x2 = a * a * u * u;
+    const difference = secondProduct < 0 ? small : 1 - small;
+    const cosh = Math.cosh(secondProduct);
+    const weight = (step * (Math.PI / 4) * Math.cosh(firstProduct)) / (cosh * cosh);
+    const x2 = amount * amount * difference * difference;
     sum += (weight * Math.exp(-h2 * x2)) / (1 + x2);
   }
-  return ((a * Math.exp(-h2)) / (2 * Math.PI)) * sum;
+  return ((amount * Math.exp(-h2)) / (2 * Math.PI)) * sum;
 };
 
 /**
@@ -803,25 +894,28 @@ const owensTUnit = (h: number, a: number): number => {
  */
 export const owensT = (hIn: number, aIn: number): number => {
   if (Number.isNaN(hIn) || Number.isNaN(aIn)) return Number.NaN;
-  const h = Math.abs(hIn);
-  const a = Math.abs(aIn);
+  const firstMagnitude = Math.abs(hIn);
+  const secondMagnitude = Math.abs(aIn);
   const sign = Math.sign(aIn);
-  if (a === 0) return 0;
-  if (a === Infinity) return sign * (h === 0 ? 0.25 : 0.5 * normalCdf(-h));
-  if (a <= 1) return sign * owensTUnit(h, a);
-  const ah = a * h;
+  if (secondMagnitude === 0) return 0;
+  if (secondMagnitude === Infinity)
+    return sign * (firstMagnitude === 0 ? 0.25 : 0.5 * normalCdf(-firstMagnitude));
+  if (secondMagnitude <= 1) return sign * owensTUnit(firstMagnitude, secondMagnitude);
+  const ah = secondMagnitude * firstMagnitude;
   // Upper tails, so the two Φ products don't cancel to rounding error.
-  const qh = normalCdf(-h);
+  const qh = normalCdf(-firstMagnitude);
   const qah = normalCdf(-ah);
   const value =
-    h === 0 ? 0.25 - owensTUnit(0, 1 / a) : 0.5 * (qh + qah) - qh * qah - owensTUnit(ah, 1 / a);
+    firstMagnitude === 0
+      ? 0.25 - owensTUnit(0, 1 / secondMagnitude)
+      : 0.5 * (qh + qah) - qh * qah - owensTUnit(ah, 1 / secondMagnitude);
   return sign * value;
 };
 
 /** The multivariate log-gamma `ln Γ_p(a) = p(p − 1)/4 · ln π + Σⱼ ln Γ(a + (1 − j)/2)`. */
-export const logMultivariateGamma = (p: number, a: number): number => {
-  let sum = (p * (p - 1) * Math.log(Math.PI)) / 4;
-  for (let j = 1; j <= p; j++) sum += logGamma(a + (1 - j) / 2);
+export const logMultivariateGamma = (probability: number, amount: number): number => {
+  let sum = (probability * (probability - 1) * Math.log(Math.PI)) / 4;
+  for (let column = 1; column <= probability; column++) sum += logGamma(amount + (1 - column) / 2);
   return sum;
 };
 
@@ -831,25 +925,34 @@ export const logMultivariateGamma = (p: number, a: number): number => {
  * for Newton's method, good to a few significant digits or better.
  */
 const studentTQuantileStart = (df: number, twoSided: number): number => {
-  const a = 1 / (df - 0.5);
-  const b = 48 / (a * a);
-  let c = (((20700 * a) / b - 98) * a - 16) * a + 96.36;
-  const d = ((94.5 / (b + c) - 3) / b + 1) * Math.sqrt(a * Math.PI * 0.5) * df;
-  let y = (d * twoSided) ** (2 / df);
-  if (y > 0.05 + a) {
-    const x = normalQuantile(0.5 * twoSided);
-    y = x * x;
-    if (df < 5) c += 0.3 * (df - 4.5) * (x + 0.6);
-    c = (((0.05 * d * x - 5) * x - 7) * x - 2) * x + b + c;
-    y = (((((0.4 * y + 6.3) * y + 36) * y + 94.5) / c - y - 3) / b + 1) * x;
-    y = Math.expm1(a * y * y);
+  const firstQuotient = 1 / (df - 0.5);
+  const secondQuotient = 48 / (firstQuotient * firstQuotient);
+  let sum =
+    (((20700 * firstQuotient) / secondQuotient - 98) * firstQuotient - 16) * firstQuotient + 96.36;
+  const product =
+    ((94.5 / (secondQuotient + sum) - 3) / secondQuotient + 1) *
+    Math.sqrt(firstQuotient * Math.PI * 0.5) *
+    df;
+  let power = (product * twoSided) ** (2 / df);
+  if (power > 0.05 + firstQuotient) {
+    const value = normalQuantile(0.5 * twoSided);
+    power = value * value;
+    if (df < 5) sum += 0.3 * (df - 4.5) * (value + 0.6);
+    sum = (((0.05 * product * value - 5) * value - 7) * value - 2) * value + secondQuotient + sum;
+    power =
+      (((((0.4 * power + 6.3) * power + 36) * power + 94.5) / sum - power - 3) / secondQuotient +
+        1) *
+      value;
+    power = Math.expm1(firstQuotient * power * power);
   } else {
-    y =
-      ((1 / (((df + 6) / (df * y) - 0.089 * d - 0.822) * (df + 2) * 3) + 0.5 / (df + 4)) * y - 1) *
+    power =
+      ((1 / (((df + 6) / (df * power) - 0.089 * product - 0.822) * (df + 2) * 3) + 0.5 / (df + 4)) *
+        power -
+        1) *
         ((df + 1) / (df + 2)) +
-      1 / y;
+      1 / power;
   }
-  return Math.sqrt(df * y);
+  return Math.sqrt(df * power);
 };
 
 /**
@@ -860,23 +963,28 @@ const studentTQuantileStart = (df: number, twoSided: number): number => {
  */
 export const studentTUpperQuantile = (
   df: number,
-  r: number,
+  correlation: number,
   logNormaliser: number,
   upperTail: (t: number) => number,
 ): number => {
-  let t = studentTQuantileStart(df, 2 * r);
-  for (let i = 0; i < 8 && t > 0 && Number.isFinite(t); i++) {
-    const t2 = t * t;
+  let studentTQuantileStartValue = studentTQuantileStart(df, 2 * correlation);
+  for (
+    let row = 0;
+    row < 8 && studentTQuantileStartValue > 0 && Number.isFinite(studentTQuantileStartValue);
+    row++
+  ) {
+    const t2 = studentTQuantileStartValue * studentTQuantileStartValue;
     const density = Math.exp(logNormaliser - ((df + 1) / 2) * Math.log1p(t2 / df));
     // Near the centre `r − P(T > t)` cancels; `I_x(½, ν/2) = 1 − 2 P(T > t)` doesn't.
     const residual =
-      r > 0.25
-        ? (betaI(0.5, df / 2, t2 / (df + t2), df / (df + t2)) - (1 - 2 * r)) / 2
-        : r - upperTail(t);
-    const u = residual / density;
-    const step = u / (1 + (u * (df + 1) * t) / (2 * (df + t2)));
-    t -= step;
-    if (Math.abs(step) <= 1e-7 * t) return t;
+      correlation > 0.25
+        ? (betaI(0.5, df / 2, t2 / (df + t2), df / (df + t2)) - (1 - 2 * correlation)) / 2
+        : correlation - upperTail(studentTQuantileStartValue);
+    const quotient = residual / density;
+    const step =
+      quotient / (1 + (quotient * (df + 1) * studentTQuantileStartValue) / (2 * (df + t2)));
+    studentTQuantileStartValue -= step;
+    if (Math.abs(step) <= 1e-7 * studentTQuantileStartValue) return studentTQuantileStartValue;
   }
   return Number.NaN;
 };
@@ -886,11 +994,14 @@ export const studentTUpperQuantile = (
  * for `ν` = 1, 2 and 4 (Shaw's, for 4, rearranged so it keeps its digits
  * near the centre); `NaN` for any other `ν`.
  */
-export const studentTUpperQuantileClosed = (df: number, r: number): number => {
-  if (df === 1) return r > 0.25 ? Math.tan(Math.PI * (0.5 - r)) : 1 / Math.tan(Math.PI * r);
-  if (df === 2) return (1 - 2 * r) / Math.sqrt(2 * r * (1 - r));
+export const studentTUpperQuantileClosed = (df: number, correlation: number): number => {
+  if (df === 1)
+    return correlation > 0.25
+      ? Math.tan(Math.PI * (0.5 - correlation))
+      : 1 / Math.tan(Math.PI * correlation);
+  if (df === 2) return (1 - 2 * correlation) / Math.sqrt(2 * correlation * (1 - correlation));
   if (df !== 4) return Number.NaN;
-  const c = Math.sqrt(4 * r * (1 - r));
-  const theta = r < 0.25 ? Math.acos(c) : Math.asin(1 - 2 * r);
-  return 2 * Math.sqrt((2 * Math.sin((2 * theta) / 3) * Math.sin(theta / 3)) / c);
+  const root = Math.sqrt(4 * correlation * (1 - correlation));
+  const theta = correlation < 0.25 ? Math.acos(root) : Math.asin(1 - 2 * correlation);
+  return 2 * Math.sqrt((2 * Math.sin((2 * theta) / 3) * Math.sin(theta / 3)) / root);
 };

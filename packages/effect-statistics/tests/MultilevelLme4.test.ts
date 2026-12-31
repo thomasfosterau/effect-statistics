@@ -8,8 +8,8 @@ import fixtures from "./fixtures/multilevel-lme4.json" with { type: "json" };
 import { assertSuccess } from "./helpers/result.ts";
 
 /** R's JSON writer unboxes length-one vectors; box them again. */
-const list = (v: number | ReadonlyArray<number>): ReadonlyArray<number> =>
-  Predicate.isNumber(v) ? [v] : v;
+const list = (variance: number | ReadonlyArray<number>): ReadonlyArray<number> =>
+  Predicate.isNumber(variance) ? [variance] : variance;
 
 const assertRelative = (
   actual: ReadonlyArray<number>,
@@ -18,11 +18,11 @@ const assertRelative = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
+  Array.forEach(expected, (exponent, index) =>
     assert.isAtMost(
-      Math.abs((actual[i] ?? Number.NaN) - e),
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]: ${actual[i]} vs ${e}`,
+      Math.abs((actual[index] ?? Number.NaN) - exponent),
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]: ${actual[index]} vs ${exponent}`,
     ),
   );
 };
@@ -59,14 +59,14 @@ const assertMatchesLmer = (
     `${label} sigma and log-likelihood`,
   );
   assertRelative(
-    [...fit.random.flatMap((r) => r.standardDeviations), fit.sigma],
+    [...fit.random.flatMap((result) => result.standardDeviations), fit.sigma],
     expected.sds,
     1e-4,
     `${label} standard deviations`,
   );
-  Array.forEach(order, (name, k) =>
+  Array.forEach(order, (name, index) =>
     assertRelative(
-      fit.random[k]?.modes.flat() ?? [],
+      fit.random[index]?.modes.flat() ?? [],
       (expected.modes[name] ?? []).flat(),
       1e-4,
       `${label} ${name} modes`,
@@ -74,18 +74,18 @@ const assertMatchesLmer = (
   );
 };
 
-const xlogx = (x: number, y: number) => (x === 0 ? 0 : x * Math.log(y));
+const xlogx = (left: number, right: number) => (left === 0 ? 0 : left * Math.log(right));
 
 /**
  * The saturated model's log-likelihood, which lme4 leaves out of its
  * log-likelihood under adaptive quadrature.
  */
 const saturated = {
-  binomial: (y: ReadonlyArray<number>, n: ReadonlyArray<number>) =>
-    Array.reduce(y, 0, (s, yi, i) => {
-      const ni = n[i] ?? 0;
+  binomial: (response: ReadonlyArray<number>, count: ReadonlyArray<number>) =>
+    Array.reduce(response, 0, (total, yi, index) => {
+      const ni = count[index] ?? 0;
       return (
-        s +
+        total +
         logGamma(ni + 1) -
         logGamma(yi + 1) -
         logGamma(ni - yi + 1) +
@@ -93,26 +93,29 @@ const saturated = {
         xlogx(ni - yi, 1 - yi / ni)
       );
     }),
-  poisson: (y: ReadonlyArray<number>) =>
-    Array.reduce(y, 0, (s, yi) => s + xlogx(yi, yi) - yi - logGamma(yi + 1)),
+  poisson: (response: ReadonlyArray<number>) =>
+    Array.reduce(response, 0, (total, yi) => total + xlogx(yi, yi) - yi - logGamma(yi + 1)),
 };
 
 /** A treatment-coded factor's columns after the intercept. */
 const dummies = (levels: ReadonlyArray<number>, count: number) =>
-  Array.map(levels, (l) => [1, ...Array.makeBy(count - 1, (j) => (l === j + 1 ? 1 : 0))]);
+  Array.map(levels, (level) => [
+    1,
+    ...Array.makeBy(count - 1, (innerIndex) => (level === innerIndex + 1 ? 1 : 0)),
+  ]);
 
 describe("Multilevel.fitLinear", () => {
   const { sleepstudy } = fixtures;
   const sleep = (reml: boolean) =>
     assertSuccess(
       Multilevel.fitLinear(
-        Linalg.fromRows(Array.map(sleepstudy.days, (d) => [1, d])),
+        Linalg.fromRows(Array.map(sleepstudy.days, (day) => [1, day])),
         sleepstudy.reaction,
         [
           {
             name: "Subject",
             levels: sleepstudy.subject,
-            design: Linalg.fromRows(Array.map(sleepstudy.days, (d) => [1, d])),
+            design: Linalg.fromRows(Array.map(sleepstudy.days, (day) => [1, day])),
             terms: ["(Intercept)", "Days"],
           },
         ],
@@ -165,7 +168,7 @@ describe("Multilevel.fitLinear", () => {
         ...pastes.reml.modes,
         "cask:batch": Array.makeBy(
           lme4.length,
-          (l) => lme4[(l % 3) * 10 + Math.floor(l / 3)] ?? [],
+          (index) => lme4[(index % 3) * 10 + Math.floor(index / 3)] ?? [],
         ),
       },
     };

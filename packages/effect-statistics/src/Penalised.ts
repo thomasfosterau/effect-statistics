@@ -75,27 +75,33 @@ interface Prepared {
 
 const prepare = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   intercept: boolean,
   standardize: boolean,
 ): Prepared => {
-  const { cols: p, rows: n } = design;
-  const column = (j: number) => Array.makeBy(n, (i) => design.data[i * p + j] ?? 0);
+  const { cols, rows } = design;
+  const column = (innerIndex: number) =>
+    Array.makeBy(rows, (row) => design.data[row * cols + innerIndex] ?? 0);
   const mean = (xs: ReadonlyArray<number>) =>
-    intercept ? Array.reduce(xs, 0, (s, v) => s + v) / xs.length : 0;
-  const xMeans = Float64Array.from({ length: p }, (_, j) => mean(column(j)));
-  const scales = Float64Array.from({ length: p }, (_, j) => {
+    intercept ? Array.reduce(xs, 0, (total, value) => total + value) / xs.length : 0;
+  const xMeans = Float64Array.from({ length: cols }, (_, innerIndex) => mean(column(innerIndex)));
+  const scales = Float64Array.from({ length: cols }, (_, innerIndex) => {
     if (!standardize) return 1;
-    const m = xMeans[j] ?? 0;
-    const sd = Math.sqrt(Array.reduce(column(j), 0, (s, v) => s + (v - m) ** 2) / n);
+    const xMean = xMeans[innerIndex] ?? 0;
+    const sd = Math.sqrt(
+      Array.reduce(column(innerIndex), 0, (total, value) => total + (value - xMean) ** 2) / rows,
+    );
     return sd > 0 ? sd : 1;
   });
-  const yMean = mean(globalThis.Array.from(y));
+  const yMean = mean(globalThis.Array.from(responses));
   return {
-    x: Float64Array.from(design.data, (v, k) => (v - (xMeans[k % p] ?? 0)) / (scales[k % p] ?? 1)),
-    n,
-    p,
-    yc: Float64Array.from(y, (v) => v - yMean),
+    x: Float64Array.from(
+      design.data,
+      (index, count) => (index - (xMeans[count % cols] ?? 0)) / (scales[count % cols] ?? 1),
+    ),
+    n: rows,
+    p: cols,
+    yc: Float64Array.from(responses, (index) => index - yMean),
     xMeans,
     yMean,
     scales,
@@ -104,12 +110,15 @@ const prepare = (
 
 const finish = (
   prepared: Prepared,
-  w: Float64Array,
+  weights: Float64Array,
   alpha: number,
   l1Ratio: number,
   sweeps: number,
 ): Penalised => {
-  const coefficients = Float64Array.from(w, (v, j) => v / (prepared.scales[j] ?? 1));
+  const coefficients = Float64Array.from(
+    weights,
+    (index, innerIndex) => index / (prepared.scales[innerIndex] ?? 1),
+  );
   return {
     alpha,
     l1Ratio,
@@ -118,7 +127,7 @@ const finish = (
       Array.reduce(
         globalThis.Array.from(coefficients),
         0,
-        (s, c, j) => s + c * (prepared.xMeans[j] ?? 0),
+        (total, code, index) => total + code * (prepared.xMeans[index] ?? 0),
       ),
     coefficients,
     sweeps,
@@ -127,29 +136,29 @@ const finish = (
 
 const descend = (
   prepared: Prepared,
-  w: Float64Array,
+  weights: Float64Array,
   alpha: number,
   l1Ratio: number,
   options: { readonly tolerance?: number; readonly maxSweeps?: number },
 ): Result.Result<Penalised, NotConvergedError> => {
-  const { n, p, x, yc } = prepared;
-  const r = Float64Array.from(yc);
+  const { n: count, p: parameters, x: design, yc } = prepared;
+  const residuals = Float64Array.from(yc);
   Array.forEach(
-    Array.makeBy(n, (i) => i),
-    (i) => {
-      r[i] = Array.reduce(
-        globalThis.Array.from(w),
-        r[i] ?? 0,
-        (s, wj, j) => s - (x[i * p + j] ?? 0) * wj,
+    Array.makeBy(count, (row) => row),
+    (row) => {
+      residuals[row] = Array.reduce(
+        globalThis.Array.from(weights),
+        residuals[row] ?? 0,
+        (total, wj, index) => total - (design[row * parameters + index] ?? 0) * wj,
       );
     },
   );
   const sweeps = Kernel.coordinateDescent(
-    x,
-    n,
-    p,
-    w,
-    r,
+    design,
+    count,
+    parameters,
+    weights,
+    residuals,
     alpha,
     l1Ratio,
     options.tolerance ?? 1e-10,
@@ -164,7 +173,7 @@ const descend = (
           value: alpha,
         }),
       )
-    : Result.succeed(finish(prepared, w, alpha, l1Ratio, sweeps));
+    : Result.succeed(finish(prepared, weights, alpha, l1Ratio, sweeps));
 };
 
 /**
@@ -187,10 +196,15 @@ const descend = (
  */
 export const elasticNet = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: ElasticNetOptions,
 ): Result.Result<Penalised, NotConvergedError> => {
-  const prepared = prepare(design, y, options.intercept ?? true, options.standardize ?? false);
+  const prepared = prepare(
+    design,
+    responses,
+    options.intercept ?? true,
+    options.standardize ?? false,
+  );
   return descend(
     prepared,
     new Float64Array(design.cols),
@@ -219,21 +233,32 @@ export const elasticNet = (
  */
 export const ridge = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Omit<ElasticNetOptions, "l1Ratio" | "tolerance" | "maxSweeps">,
 ): Result.Result<Penalised, Linalg.SingularMatrixError> => {
-  const prepared = prepare(design, y, options.intercept ?? true, options.standardize ?? false);
-  const { n, p, x, yc } = prepared;
-  const xm = Linalg.make(n, p, x);
+  const prepared = prepare(
+    design,
+    responses,
+    options.intercept ?? true,
+    options.standardize ?? false,
+  );
+  const { n: count, p: parameters, x: values, yc } = prepared;
+  const xm = Linalg.make(count, parameters, values);
   const gram = Linalg.multiply(Linalg.transpose(xm), xm);
   const system = Linalg.make(
-    p,
-    p,
-    Float64Array.from(gram.data, (v, k) => v / n + (k % (p + 1) === 0 ? options.alpha : 0)),
+    parameters,
+    parameters,
+    Float64Array.from(
+      gram.data,
+      (index, position) => index / count + (position % (parameters + 1) === 0 ? options.alpha : 0),
+    ),
   );
-  const rhs = Float64Array.from(Linalg.multiplyVector(Linalg.transpose(xm), yc), (v) => v / n);
-  return Result.map(Linalg.solve(system, rhs), (w) =>
-    finish(prepared, Float64Array.from(w), options.alpha, 0, 0),
+  const rhs = Float64Array.from(
+    Linalg.multiplyVector(Linalg.transpose(xm), yc),
+    (index) => index / count,
+  );
+  return Result.map(Linalg.solve(system, rhs), (weights) =>
+    finish(prepared, Float64Array.from(weights), options.alpha, 0, 0),
   );
 };
 
@@ -271,20 +296,28 @@ export interface PathOptions extends Omit<ElasticNetOptions, "alpha"> {
  */
 export const path = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: PathOptions = {},
 ): Result.Result<Array<Penalised>, NotConvergedError> => {
-  const prepared = prepare(design, y, options.intercept ?? true, options.standardize ?? false);
+  const prepared = prepare(
+    design,
+    responses,
+    options.intercept ?? true,
+    options.standardize ?? false,
+  );
   const l1Ratio = options.l1Ratio ?? 0.5;
   const correlations = Kernel.correlations(prepared.x, prepared.n, prepared.p, prepared.yc);
   const alphaMax =
-    Array.reduce(globalThis.Array.from(correlations), 0, (m, c) => Math.max(m, Math.abs(c))) /
-    Math.max(l1Ratio, 1e-3);
+    Array.reduce(globalThis.Array.from(correlations), 0, (total, code) =>
+      Math.max(total, Math.abs(code)),
+    ) / Math.max(l1Ratio, 1e-3);
   const count = options.count ?? 100;
   const eps = options.eps ?? 1e-3;
   const alphas =
     options.alphas ??
-    Array.makeBy(count, (k) => alphaMax * eps ** (count === 1 ? 0 : k / (count - 1)));
-  const w = new Float64Array(prepared.p);
-  return Result.all(Array.map(alphas, (alpha) => descend(prepared, w, alpha, l1Ratio, options)));
+    Array.makeBy(count, (index) => alphaMax * eps ** (count === 1 ? 0 : index / (count - 1)));
+  const weights = new Float64Array(prepared.p);
+  return Result.all(
+    Array.map(alphas, (alpha) => descend(prepared, weights, alpha, l1Ratio, options)),
+  );
 };

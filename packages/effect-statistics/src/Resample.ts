@@ -92,8 +92,8 @@ export interface ReplicateOptions {
 export const replicates = (options: ReplicateOptions): Float64Array => {
   const from = options.from ?? 0;
   const indices = new Int32Array(options.size);
-  return Float64Array.from({ length: options.resamples }, (_, i) =>
-    options.statistic(Kernel.drawIndices(options.stream(from + i), options.size, indices)),
+  return Float64Array.from({ length: options.resamples }, (_, row) =>
+    options.statistic(Kernel.drawIndices(options.stream(from + row), options.size, indices)),
   );
 };
 
@@ -128,14 +128,14 @@ export interface Jackknife {
  */
 export const jackknife = (size: number, statistic: Statistic): Jackknife => {
   const values = Kernel.leaveOneOut(size, statistic);
-  const n = size;
-  const mean = Array.reduce(values, 0, (s, v) => s + v) / n;
-  const full = statistic(Int32Array.from({ length: n }, (_, i) => i));
-  const spread = Array.reduce(values, 0, (s, v) => s + (v - mean) ** 2);
+  const currentSize = size;
+  const mean = Array.reduce(values, 0, (total, value) => total + value) / currentSize;
+  const full = statistic(Int32Array.from({ length: currentSize }, (_, row) => row));
+  const spread = Array.reduce(values, 0, (total, value) => total + (value - mean) ** 2);
   return {
     values,
-    bias: (n - 1) * (mean - full),
-    standardError: Math.sqrt(((n - 1) / n) * spread),
+    bias: (currentSize - 1) * (mean - full),
+    standardError: Math.sqrt(((currentSize - 1) / currentSize) * spread),
   };
 };
 
@@ -190,7 +190,7 @@ export const interval = (
   const alternative = options.alternative ?? "twoSided";
   const alpha = alternative === "twoSided" ? (1 - level) / 2 : 1 - level;
   const sorted = Float64Array.from(Array.sort(globalThis.Array.from(replicates), Order.Number));
-  const at = (p: number) => Summary.quantileSorted(sorted, p, 7);
+  const at = (parameters: number) => Summary.quantileSorted(sorted, parameters, 7);
   const [p1, p2] =
     method.method === "bca"
       ? bcaLevels(sorted, observed, method.jackknife, alpha)
@@ -210,10 +210,11 @@ const bcaLevels = (
   alpha: number,
 ): readonly [number, number] => {
   const z0 = Special.normalQuantile(Kernel.fractionBelow(replicates, observed));
-  const a = Kernel.acceleration(jackknifeValues);
-  const adjusted = (z: number) => Special.normalCdf(z0 + (z0 + z) / (1 - a * (z0 + z)));
-  const z = Special.normalQuantile(alpha);
-  return [adjusted(z), adjusted(-z)];
+  const accelerationValue = Kernel.acceleration(jackknifeValues);
+  const adjusted = (value: number) =>
+    Special.normalCdf(z0 + (z0 + value) / (1 - accelerationValue * (z0 + value)));
+  const score = Special.normalQuantile(alpha);
+  return [adjusted(score), adjusted(-score)];
 };
 
 /**
@@ -275,7 +276,7 @@ export interface BootstrapOptions extends IntervalOptions {
  */
 export const bootstrap = (options: BootstrapOptions): Bootstrap => {
   const values = replicates({ ...options, resamples: options.resamples ?? 9999 });
-  const estimate = options.statistic(Int32Array.from({ length: options.size }, (_, i) => i));
+  const estimate = options.statistic(Int32Array.from({ length: options.size }, (_, row) => row));
   const moments = Summary.accumulate(values);
   const method: IntervalMethod =
     options.method === "percentile" || options.method === "basic"
@@ -333,7 +334,8 @@ const test = (
   null: values,
 });
 
-const binomial = (n: number, k: number): number => Math.round(Math.exp(Special.logChoose(n, k)));
+const binomial = (firstCount: number, secondCount: number): number =>
+  Math.round(Math.exp(Special.logChoose(firstCount, secondCount)));
 
 /**
  * Options for `permutationTest`.
@@ -380,17 +382,17 @@ export interface PermutationOptions {
  * @since 0.3.0
  */
 export const permutationTest = (options: PermutationOptions): ResamplingTest => {
-  const total = Array.reduce(options.groups, 0, (s, g) => s + g);
-  const identity = Int32Array.from({ length: total }, (_, i) => i);
+  const total = Array.reduce(options.groups, 0, (result, group) => result + group);
+  const identity = Int32Array.from({ length: total }, (_, row) => row);
   const observed = options.statistic(identity);
   const permutations = options.permutations ?? 9999;
-  const [m = 0, n = 0] = options.groups;
-  if (options.groups.length === 2 && binomial(m + n, m) <= permutations) {
-    return test(Kernel.splits(m, n, options.statistic), observed, options.alternative, true);
+  const [size = 0, count = 0] = options.groups;
+  if (options.groups.length === 2 && binomial(size + count, size) <= permutations) {
+    return test(Kernel.splits(size, count, options.statistic), observed, options.alternative, true);
   }
   const buffer = new Int32Array(total);
-  const values = Float64Array.from({ length: permutations }, (_, i) =>
-    options.statistic(Kernel.shuffle(options.stream(i), buffer)),
+  const values = Float64Array.from({ length: permutations }, (_, row) =>
+    options.statistic(Kernel.shuffle(options.stream(row), buffer)),
   );
   return test(values, observed, options.alternative);
 };
@@ -445,8 +447,8 @@ export const pairedPermutationTest = (options: PairedPermutationOptions): Resamp
     );
   }
   const buffer = new Uint8Array(options.size);
-  const values = Float64Array.from({ length: permutations }, (_, i) =>
-    options.statistic(Kernel.flips(options.stream(i), buffer)),
+  const values = Float64Array.from({ length: permutations }, (_, row) =>
+    options.statistic(Kernel.flips(options.stream(row), buffer)),
   );
   return test(values, observed, options.alternative);
 };
@@ -492,8 +494,8 @@ export interface MonteCarloTestOptions {
  */
 export const monteCarloTest = (options: MonteCarloTestOptions): ResamplingTest =>
   test(
-    Float64Array.from({ length: options.simulations ?? 9999 }, (_, i) =>
-      options.simulate(options.stream(i), i),
+    Float64Array.from({ length: options.simulations ?? 9999 }, (_, row) =>
+      options.simulate(options.stream(row), row),
     ),
     options.observed,
     options.alternative,

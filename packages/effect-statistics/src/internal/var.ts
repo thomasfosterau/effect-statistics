@@ -28,92 +28,110 @@ export interface Estimate {
  */
 // fallow-ignore-next-line complexity -- dense matrix products as plain loops
 export const estimate = (
-  y: Float64Array,
-  n: number,
-  k: number,
-  p: number,
+  responses: Float64Array,
+  count: number,
+  inner: number,
+  columns: number,
   offset: number,
 ): Option.Option<Estimate> => {
-  const nobs = n - p - offset;
-  const m = 1 + k * p;
-  const z = new Float64Array(nobs * m);
-  const target = new Float64Array(nobs * k);
-  for (let t = 0; t < nobs; t++) {
-    const row = t + p + offset;
-    z[t * m] = 1;
-    for (let lag = 1; lag <= p; lag++)
-      for (let j = 0; j < k; j++) z[t * m + 1 + (lag - 1) * k + j] = y[(row - lag) * k + j]!;
-    for (let j = 0; j < k; j++) target[t * k + j] = y[row * k + j]!;
+  const nobs = count - columns - offset;
+  const sum = 1 + inner * columns;
+  const rotation = new Float64Array(nobs * sum);
+  const target = new Float64Array(nobs * inner);
+  for (let step = 0; step < nobs; step++) {
+    const row = step + columns + offset;
+    rotation[step * sum] = 1;
+    for (let lag = 1; lag <= columns; lag++)
+      for (let column = 0; column < inner; column++)
+        rotation[step * sum + 1 + (lag - 1) * inner + column] =
+          responses[(row - lag) * inner + column]!;
+    for (let column = 0; column < inner; column++)
+      target[step * inner + column] = responses[row * inner + column]!;
   }
-  const zz = new Float64Array(m * m);
-  const zy = new Float64Array(m * k);
-  for (let t = 0; t < nobs; t++)
-    for (let a = 0; a < m; a++) {
-      const za = z[t * m + a]!;
-      for (let b = 0; b < m; b++) zz[a * m + b] = zz[a * m + b]! + za * z[t * m + b]!;
-      for (let j = 0; j < k; j++) zy[a * k + j] = zy[a * k + j]! + za * target[t * k + j]!;
+  const zz = new Float64Array(sum * sum);
+  const zy = new Float64Array(sum * inner);
+  for (let step = 0; step < nobs; step++)
+    for (let index = 0; index < sum; index++) {
+      const za = rotation[step * sum + index]!;
+      for (let other = 0; other < sum; other++)
+        zz[index * sum + other] = zz[index * sum + other]! + za * rotation[step * sum + other]!;
+      for (let column = 0; column < inner; column++)
+        zy[index * inner + column] =
+          zy[index * inner + column]! + za * target[step * inner + column]!;
     }
-  const f = Linalg.lu(zz, m);
-  if (f.singular) return Option.none();
-  const identity = new Float64Array(m * m);
-  for (let i = 0; i < m; i++) identity[i * m + i] = 1;
-  const zzInverse = Linalg.luSolve(f, identity, m, new Float64Array(m * m));
-  const b = Linalg.luSolve(f, zy, k, new Float64Array(m * k));
-  const residuals = new Float64Array(nobs * k);
-  for (let t = 0; t < nobs; t++)
-    for (let j = 0; j < k; j++) {
+  const field = Linalg.lu(zz, sum);
+  if (field.singular) return Option.none();
+  const identity = new Float64Array(sum * sum);
+  for (let row = 0; row < sum; row++) identity[row * sum + row] = 1;
+  const zzInverse = Linalg.luSolve(field, identity, sum, new Float64Array(sum * sum));
+  const luSolveResult = Linalg.luSolve(field, zy, inner, new Float64Array(sum * inner));
+  const residuals = new Float64Array(nobs * inner);
+  for (let step = 0; step < nobs; step++)
+    for (let column = 0; column < inner; column++) {
       let fitted = 0;
-      for (let a = 0; a < m; a++) fitted += z[t * m + a]! * b[a * k + j]!;
-      residuals[t * k + j] = target[t * k + j]! - fitted;
+      for (let index = 0; index < sum; index++)
+        fitted += rotation[step * sum + index]! * luSolveResult[index * inner + column]!;
+      residuals[step * inner + column] = target[step * inner + column]! - fitted;
     }
-  const sigmaMle = new Float64Array(k * k);
-  for (let t = 0; t < nobs; t++)
-    for (let i = 0; i < k; i++)
-      for (let j = 0; j < k; j++)
-        sigmaMle[i * k + j] =
-          sigmaMle[i * k + j]! + (residuals[t * k + i]! * residuals[t * k + j]!) / nobs;
-  return Option.some({ k, p, nobs, b, zzInverse, residuals, sigmaMle });
+  const sigmaMle = new Float64Array(inner * inner);
+  for (let step = 0; step < nobs; step++)
+    for (let row = 0; row < inner; row++)
+      for (let column = 0; column < inner; column++)
+        sigmaMle[row * inner + column] =
+          sigmaMle[row * inner + column]! +
+          (residuals[step * inner + row]! * residuals[step * inner + column]!) / nobs;
+  return Option.some({
+    k: inner,
+    p: columns,
+    nobs,
+    b: luSolveResult,
+    zzInverse,
+    residuals,
+    sigmaMle,
+  });
 };
 
 /** `log det Σ` for a positive-definite `Σ`, `NaN` otherwise. */
-export const logDeterminant = (sigma: Float64Array, k: number): number =>
-  Option.match(Linalg.cholesky(sigma, k), {
+export const logDeterminant = (sigma: Float64Array, inner: number): number =>
+  Option.match(Linalg.cholesky(sigma, inner), {
     onNone: () => Number.NaN,
-    onSome: (l) => {
-      let s = 0;
-      for (let i = 0; i < k; i++) s += 2 * Math.log(l[i * k + i]!);
-      return s;
+    onSome: (lower) => {
+      let accumulated = 0;
+      for (let row = 0; row < inner; row++) accumulated += 2 * Math.log(lower[row * inner + row]!);
+      return accumulated;
     },
   });
 
 /** Lag `lag`'s coefficient matrix `Aₗ` (`k × k`, row = equation). */
-export const lagMatrix = (e: Estimate, lag: number): Float64Array => {
-  const { b, k } = e;
-  const a = new Float64Array(k * k);
-  for (let i = 0; i < k; i++)
-    for (let j = 0; j < k; j++) a[i * k + j] = b[(1 + (lag - 1) * k + j) * k + i]!;
-  return a;
+export const lagMatrix = (entry: Estimate, lag: number): Float64Array => {
+  const { b: rightHandSide, k: inner } = entry;
+  const matrix = new Float64Array(inner * inner);
+  for (let row = 0; row < inner; row++)
+    for (let column = 0; column < inner; column++)
+      matrix[row * inner + column] = rightHandSide[(1 + (lag - 1) * inner + column) * inner + row]!;
+  return matrix;
 };
 
 /** The moving-average matrices `Φ₀ = I`, `Φₕ = Σ Φₕ₋ₗ Aₗ`, for `h = 0 … horizon`. */
 // fallow-ignore-next-line complexity -- dense matrix products as plain loops
-export const movingAverage = (e: Estimate, horizon: number): Array<Float64Array> => {
-  const { k, p } = e;
-  const lags = Array.from({ length: p }, (_, l) => lagMatrix(e, l + 1));
+export const movingAverage = (entry: Estimate, horizon: number): Array<Float64Array> => {
+  const { k: inner, p: columns } = entry;
+  const lags = Array.from({ length: columns }, (_, index) => lagMatrix(entry, index + 1));
   const phi: Array<Float64Array> = [];
-  const identity = new Float64Array(k * k);
-  for (let i = 0; i < k; i++) identity[i * k + i] = 1;
+  const identity = new Float64Array(inner * inner);
+  for (let row = 0; row < inner; row++) identity[row * inner + row] = 1;
   phi.push(identity);
-  for (let h = 1; h <= horizon; h++) {
-    const out = new Float64Array(k * k);
-    for (let l = 1; l <= Math.min(h, p); l++) {
-      const prev = phi[h - l]!;
-      const a = lags[l - 1]!;
-      for (let i = 0; i < k; i++)
-        for (let j = 0; j < k; j++) {
-          let s = 0;
-          for (let r = 0; r < k; r++) s += prev[i * k + r]! * a[r * k + j]!;
-          out[i * k + j] = out[i * k + j]! + s;
+  for (let index = 1; index <= horizon; index++) {
+    const out = new Float64Array(inner * inner);
+    for (let level = 1; level <= Math.min(index, columns); level++) {
+      const prev = phi[index - level]!;
+      const lag = lags[level - 1]!;
+      for (let row = 0; row < inner; row++)
+        for (let column = 0; column < inner; column++) {
+          let accumulated = 0;
+          for (let rank = 0; rank < inner; rank++)
+            accumulated += prev[row * inner + rank]! * lag[rank * inner + column]!;
+          out[row * inner + column] = out[row * inner + column]! + accumulated;
         }
     }
     phi.push(out);
@@ -122,22 +140,24 @@ export const movingAverage = (e: Estimate, horizon: number): Array<Float64Array>
 };
 
 /** Point forecasts `horizon` steps past the last `p` rows of `history` (`… × k`). */
-export const forecast = (e: Estimate, history: Float64Array, horizon: number): Float64Array => {
-  const { b, k, p } = e;
-  const rows = history.length / k;
-  const path = new Float64Array((p + horizon) * k);
-  path.set(history.subarray((rows - p) * k));
-  for (let h = 0; h < horizon; h++) {
-    const t = p + h;
-    for (let j = 0; j < k; j++) {
-      let s = b[j]!;
-      for (let lag = 1; lag <= p; lag++)
-        for (let r = 0; r < k; r++)
-          s += b[(1 + (lag - 1) * k + r) * k + j]! * path[(t - lag) * k + r]!;
-      path[t * k + j] = s;
+export const forecast = (entry: Estimate, history: Float64Array, horizon: number): Float64Array => {
+  const { b: rightHandSide, k: inner, p: columns } = entry;
+  const rows = history.length / inner;
+  const path = new Float64Array((columns + horizon) * inner);
+  path.set(history.subarray((rows - columns) * inner));
+  for (let index = 0; index < horizon; index++) {
+    const sum = columns + index;
+    for (let column = 0; column < inner; column++) {
+      let accumulated = rightHandSide[column]!;
+      for (let lag = 1; lag <= columns; lag++)
+        for (let row = 0; row < inner; row++)
+          accumulated +=
+            rightHandSide[(1 + (lag - 1) * inner + row) * inner + column]! *
+            path[(sum - lag) * inner + row]!;
+      path[sum * inner + column] = accumulated;
     }
   }
-  return path.slice(p * k);
+  return path.slice(columns * inner);
 };
 
 /** `Σ Φᵢ Σ Φᵢᵀ` over `i < h`, for each `h = 1 … horizon`. */
@@ -145,25 +165,27 @@ export const forecast = (e: Estimate, history: Float64Array, horizon: number): F
 export const forecastCovariance = (
   phi: ReadonlyArray<Float64Array>,
   sigma: Float64Array,
-  k: number,
+  inner: number,
   horizon: number,
 ): Array<Float64Array> => {
   const out: Array<Float64Array> = [];
-  const running = new Float64Array(k * k);
-  const tmp = new Float64Array(k * k);
-  for (let h = 0; h < horizon; h++) {
-    const f = phi[h]!;
-    for (let i = 0; i < k; i++)
-      for (let j = 0; j < k; j++) {
-        let s = 0;
-        for (let r = 0; r < k; r++) s += f[i * k + r]! * sigma[r * k + j]!;
-        tmp[i * k + j] = s;
+  const running = new Float64Array(inner * inner);
+  const tmp = new Float64Array(inner * inner);
+  for (let index = 0; index < horizon; index++) {
+    const phiEntry = phi[index]!;
+    for (let row = 0; row < inner; row++)
+      for (let column = 0; column < inner; column++) {
+        let accumulated = 0;
+        for (let rank = 0; rank < inner; rank++)
+          accumulated += phiEntry[row * inner + rank]! * sigma[rank * inner + column]!;
+        tmp[row * inner + column] = accumulated;
       }
-    for (let i = 0; i < k; i++)
-      for (let j = 0; j < k; j++) {
-        let s = 0;
-        for (let r = 0; r < k; r++) s += tmp[i * k + r]! * f[j * k + r]!;
-        running[i * k + j] = running[i * k + j]! + s;
+    for (let row = 0; row < inner; row++)
+      for (let column = 0; column < inner; column++) {
+        let accumulated = 0;
+        for (let rank = 0; rank < inner; rank++)
+          accumulated += tmp[row * inner + rank]! * phiEntry[column * inner + rank]!;
+        running[row * inner + column] = running[row * inner + column]! + accumulated;
       }
     out.push(Float64Array.from(running));
   }
@@ -173,16 +195,17 @@ export const forecastCovariance = (
 /** `Φ·L` for each `Φ`, with `L` the lower Cholesky factor of `Σ`. */
 export const orthogonalise = (
   phi: ReadonlyArray<Float64Array>,
-  l: Float64Array,
-  k: number,
+  lower: Float64Array,
+  inner: number,
 ): Array<Float64Array> =>
-  phi.map((f) => {
-    const out = new Float64Array(k * k);
-    for (let i = 0; i < k; i++)
-      for (let j = 0; j < k; j++) {
-        let s = 0;
-        for (let r = 0; r < k; r++) s += f[i * k + r]! * l[r * k + j]!;
-        out[i * k + j] = s;
+  phi.map((values) => {
+    const out = new Float64Array(inner * inner);
+    for (let row = 0; row < inner; row++)
+      for (let column = 0; column < inner; column++) {
+        let accumulated = 0;
+        for (let rank = 0; rank < inner; rank++)
+          accumulated += values[row * inner + rank]! * lower[rank * inner + column]!;
+        out[row * inner + column] = accumulated;
       }
     return out;
   });

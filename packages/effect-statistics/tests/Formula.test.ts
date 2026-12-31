@@ -28,21 +28,21 @@ describe("Formula.design", () => {
       const design = assertSuccess(Formula.design(model.formula, data));
       assert.deepStrictEqual(design.columns, model.columns);
       assert.deepStrictEqual(design.assign, model.assign);
-      Linalg.toRows(design.x).forEach((row, i) =>
-        row.forEach((v, j) =>
+      Linalg.toRows(design.x).forEach((row, index) =>
+        row.forEach((variance, column) =>
           assert.closeTo(
-            v,
-            model.matrix[i]?.[j] ?? Number.NaN,
+            variance,
+            model.matrix[index]?.[column] ?? Number.NaN,
             1e-12,
-            `${model.formula} [${i}, ${j}]`,
+            `${model.formula} [${index}, ${column}]`,
           ),
         ),
       );
       Option.match(design.response, {
         onNone: () => assert.isNull(model.response),
-        onSome: (y) =>
-          Array.forEach(model.response ?? [], (v, i) =>
-            assert.closeTo(y[i] ?? Number.NaN, v, 1e-12),
+        onSome: (responses) =>
+          Array.forEach(model.response ?? [], (variance, index) =>
+            assert.closeTo(responses[index] ?? Number.NaN, variance, 1e-12),
           ),
       });
     }),
@@ -84,11 +84,18 @@ describe("Formula random terms", () => {
       assert.deepStrictEqual(design.columns, model.fixedColumns);
       assertMatrix(design.x, model.fixed, "fixed");
       assert.deepStrictEqual(
-        Array.map(design.random, (r) => [r.name, [...r.terms], [...r.labels]]),
-        Array.map(model.groups, (g) => [g.name, [...g.terms], [...g.levels]]),
+        Array.map(design.random, (randomTerm) => [
+          randomTerm.name,
+          [...randomTerm.terms],
+          [...randomTerm.labels],
+        ]),
+        Array.map(model.groups, (group) => [group.name, [...group.terms], [...group.levels]]),
       );
-      Array.forEach(model.groups, (g, k) =>
-        assert.deepStrictEqual(globalThis.Array.from(design.random[k]?.levels ?? []), g.index),
+      Array.forEach(model.groups, (group, index) =>
+        assert.deepStrictEqual(
+          globalThis.Array.from(design.random[index]?.levels ?? []),
+          group.index,
+        ),
       );
     }),
   );
@@ -97,7 +104,8 @@ describe("Formula random terms", () => {
     const design = assertSuccess(Formula.design("round(y) ~ x + (1 | g)", data));
     const fit = Option.match(design.response, {
       onNone: () => assert.fail("no response"),
-      onSome: (y) => Multilevel.fit(design.x, y, design.random, { family: "poisson" }),
+      onSome: (responses) =>
+        Multilevel.fit(design.x, responses, design.random, { family: "poisson" }),
     });
     assert.isTrue(Result.isSuccess(fit));
   });

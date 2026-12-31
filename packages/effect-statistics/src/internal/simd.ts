@@ -116,11 +116,13 @@ export interface SimdWorkspace extends Workspace {
 
 const kernelNames = ["matmul", "subtract", "reflect", "sweep", "project", "symv", "rank2"] as const;
 
-/** Whether `u` has the memory and every kernel `kernels.wat` exports. */
-const isKernels = (u: unknown): u is Kernels =>
-  Predicate.isObject(u) &&
-  Predicate.hasProperty(u, "memory") &&
-  kernelNames.every((name) => Predicate.hasProperty(u, name) && Predicate.isFunction(u[name]));
+/** Whether `input` has the memory and every kernel `kernels.wat` exports. */
+const isKernels = (input: unknown): input is Kernels =>
+  Predicate.isObject(input) &&
+  Predicate.hasProperty(input, "memory") &&
+  kernelNames.every(
+    (name) => Predicate.hasProperty(input, name) && Predicate.isFunction(input[name]),
+  );
 
 /** The kernels once first used: `None` where they can't compile. */
 interface Loaded {
@@ -142,23 +144,23 @@ const reserve = (doubles: number): Option.Option<readonly [Kernels, Float64Array
  * leaving the rest of `out` to the caller. False if SIMD isn't available.
  */
 export const matmulBlocks = (
-  a: Float64Array,
-  b: Float64Array,
-  k: number,
-  n: number,
+  matrix: Float64Array,
+  rightHandSide: Float64Array,
+  inner: number,
+  columns: number,
   m4: number,
   n4: number,
   out: Float64Array,
 ): boolean => {
-  const sizeA = m4 * k;
-  const sizeB = k * n;
-  const sizeOut = m4 * n;
+  const sizeA = m4 * inner;
+  const sizeB = inner * columns;
+  const sizeOut = m4 * columns;
   const memory = reserve(sizeA + sizeB + sizeOut);
   if (Option.isNone(memory)) return false;
   const [simd, f64] = memory.value;
-  f64.set(a.subarray(0, sizeA), 0);
-  f64.set(b.subarray(0, sizeB), sizeA);
-  simd.matmul(0, 8 * sizeA, 8 * (sizeA + sizeB), m4, k, n, n4);
+  f64.set(matrix.subarray(0, sizeA), 0);
+  f64.set(rightHandSide.subarray(0, sizeB), sizeA);
+  simd.matmul(0, 8 * sizeA, 8 * (sizeA + sizeB), m4, inner, columns, n4);
   out.set(f64.subarray(sizeA + sizeB, sizeA + sizeB + sizeOut));
   return true;
 };
@@ -167,11 +169,16 @@ export const matmulBlocks = (
 export const workspace = (doubles: number): Option.Option<SimdWorkspace> =>
   Option.map(reserve(doubles), ([simd, data]) => ({
     data,
-    subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) =>
-      simd.subtract(8 * a, lda, 8 * b, ldb, 8 * c, ldc, mb, k, nb),
-    reflect: (v, w, ld, rows, cols) => simd.reflect(8 * v, 8 * w, ld, rows, cols),
-    sweep: (w, ld, cols, rows, rc, rs) => simd.sweep(8 * w, ld, cols, rows, 8 * rc, 8 * rs),
-    project: (v, u, w, ld, rows, cols) => simd.project(8 * v, 8 * u, 8 * w, ld, rows, cols),
-    symv: (w, ld, n, d, e) => simd.symv(8 * w, ld, n, 8 * d, 8 * e),
-    rank2: (w, ld, n, d, e) => simd.rank2(8 * w, ld, n, 8 * d, 8 * e),
+    subtract: (leftStart, lda, rightStart, ldb, targetStart, ldc, mb, inner, nb) =>
+      simd.subtract(8 * leftStart, lda, 8 * rightStart, ldb, 8 * targetStart, ldc, mb, inner, nb),
+    reflect: (vectorStart, workStart, ld, rows, cols) =>
+      simd.reflect(8 * vectorStart, 8 * workStart, ld, rows, cols),
+    sweep: (workStart, ld, cols, rows, rc, rs) =>
+      simd.sweep(8 * workStart, ld, cols, rows, 8 * rc, 8 * rs),
+    project: (vectorStart, upperStart, workStart, ld, rows, cols) =>
+      simd.project(8 * vectorStart, 8 * upperStart, 8 * workStart, ld, rows, cols),
+    symv: (workStart, ld, columns, dataStart, offDiagonalStart) =>
+      simd.symv(8 * workStart, ld, columns, 8 * dataStart, 8 * offDiagonalStart),
+    rank2: (workStart, ld, columns, dataStart, offDiagonalStart) =>
+      simd.rank2(8 * workStart, ld, columns, 8 * dataStart, 8 * offDiagonalStart),
   }));

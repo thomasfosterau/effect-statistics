@@ -6,7 +6,7 @@ import fixtures from "./fixtures/multivariate.json" with { type: "json" };
 import { assertClose } from "./helpers/close.ts";
 import { assertSuccess } from "./helpers/result.ts";
 
-const { r, sklearn } = fixtures;
+const { r: result, sklearn } = fixtures;
 
 /** Flips each column of `rows` to agree in sign with `reference`, since eigenvectors are fixed only up to sign. */
 const aligned = (
@@ -14,10 +14,16 @@ const aligned = (
   reference: ReadonlyArray<ReadonlyArray<number>>,
 ): Array<number> => {
   const cols = reference[0]?.length ?? 0;
-  const signs = Array.makeBy(cols, (j) =>
-    Array.reduce(rows, 0, (s, row, i) => s + (row[j] ?? 0) * (reference[i]?.[j] ?? 0)) < 0 ? -1 : 1,
+  const signs = Array.makeBy(cols, (innerIndex) =>
+    Array.reduce(
+      rows,
+      0,
+      (total, row, index) => total + (row[innerIndex] ?? 0) * (reference[index]?.[innerIndex] ?? 0),
+    ) < 0
+      ? -1
+      : 1,
   );
-  return rows.flatMap((row) => Array.map(row, (v, j) => v * (signs[j] ?? 1)));
+  return rows.flatMap((row) => Array.map(row, (variance, index) => variance * (signs[index] ?? 1)));
 };
 
 describe("Multivariate.pca", () => {
@@ -38,15 +44,20 @@ describe("Multivariate.pca", () => {
   });
 
   it("matches R's prcomp(scale. = TRUE) on USArrests up to sign", () => {
-    const pca = Multivariate.pca(Linalg.fromRows(r.prcomp.x), { scale: true });
+    const pca = Multivariate.pca(Linalg.fromRows(result.prcomp.x), { scale: true });
     assertClose(
       Array.map(globalThis.Array.from(pca.variances), Math.sqrt),
-      r.prcomp.sdev,
+      result.prcomp.sdev,
       1e-10,
       "sdev",
     );
     const rotation = Linalg.toRows(Linalg.transpose(pca.components));
-    assertClose(aligned(rotation, r.prcomp.rotation), r.prcomp.rotation.flat(), 1e-10, "rotation");
+    assertClose(
+      aligned(rotation, result.prcomp.rotation),
+      result.prcomp.rotation.flat(),
+      1e-10,
+      "rotation",
+    );
   });
 
   it("keeps the leading components only", () => {
@@ -60,14 +71,19 @@ describe("Multivariate.pca", () => {
 describe("Multivariate.factorAnalysis", () => {
   const ability = (rotation: "none" | "varimax") =>
     assertSuccess(
-      Multivariate.factorAnalysisFromCovariance(Linalg.fromRows(r.ability.cov), r.ability.n, 2, {
-        rotation,
-      }),
+      Multivariate.factorAnalysisFromCovariance(
+        Linalg.fromRows(result.ability.cov),
+        result.ability.n,
+        2,
+        {
+          rotation,
+        },
+      ),
     );
 
   it("matches factanal on ability.cov without rotation", () => {
     const fit = ability("none");
-    const expected = r.ability.none;
+    const expected = result.ability.none;
     assertClose(fit.uniquenesses, expected.uniquenesses, 1e-4, "uniquenesses");
     assertClose(fit.loadings.data, expected.loadings.flat(), 1e-4, "loadings");
     assertClose(
@@ -82,19 +98,19 @@ describe("Multivariate.factorAnalysis", () => {
   it("matches factanal's varimax rotation", () => {
     assertClose(
       ability("varimax").loadings.data,
-      r.ability.varimax.loadings.flat(),
+      result.ability.varimax.loadings.flat(),
       1e-4,
       "loadings",
     );
   });
 
   it("matches factanal on the attitude data", () => {
-    const fit = assertSuccess(Multivariate.factorAnalysis(Linalg.fromRows(r.attitude.x), 2));
-    assertClose(fit.uniquenesses, r.attitude.uniquenesses, 1e-4, "uniquenesses");
-    assertClose(fit.loadings.data, r.attitude.loadings.flat(), 1e-4, "loadings");
+    const fit = assertSuccess(Multivariate.factorAnalysis(Linalg.fromRows(result.attitude.x), 2));
+    assertClose(fit.uniquenesses, result.attitude.uniquenesses, 1e-4, "uniquenesses");
+    assertClose(fit.loadings.data, result.attitude.loadings.flat(), 1e-4, "loadings");
     assertClose(
       [fit.statistic, fit.pValue],
-      [r.attitude.statistic, r.attitude.pValue],
+      [result.attitude.statistic, result.attitude.pValue],
       1e-4,
       "test",
     );
@@ -102,7 +118,11 @@ describe("Multivariate.factorAnalysis", () => {
 
   it("refuses more factors than the variables identify", () => {
     assert.throws(() =>
-      Multivariate.factorAnalysisFromCovariance(Linalg.fromRows(r.ability.cov), r.ability.n, 4),
+      Multivariate.factorAnalysisFromCovariance(
+        Linalg.fromRows(result.ability.cov),
+        result.ability.n,
+        4,
+      ),
     );
   });
 });

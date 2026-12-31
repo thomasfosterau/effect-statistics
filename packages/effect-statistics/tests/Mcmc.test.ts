@@ -14,45 +14,51 @@ const assertWithinMcse = (
   draws: Draws.Draws,
   parameter: string,
   expected: number,
-  k: number,
+  count: number,
   floor = 0,
 ) => {
-  const [s] = Draws.summarise(
-    Draws.derive(draws, parameter, (r) => r[draws.parameters.indexOf(parameter)] ?? 0),
+  const [source] = Draws.summarise(
+    Draws.derive(
+      draws,
+      parameter,
+      (momentum) => momentum[draws.parameters.indexOf(parameter)] ?? 0,
+    ),
   );
-  const mean = s?.mean ?? Number.NaN;
-  const mcse = s?.mcseMean ?? Number.NaN;
+  const mean = source?.mean ?? Number.NaN;
+  const mcse = source?.mcseMean ?? Number.NaN;
   assert.isAtMost(
     Math.abs(mean - expected),
-    k * mcse + floor,
+    count * mcse + floor,
     `${parameter}: ${mean} vs ${expected} (mcse ${mcse})`,
   );
 };
 
 const assertConverged = (draws: Draws.Draws) =>
-  Array.forEach(draws.parameters, (p) => {
-    assert.isBelow(Draws.rhat(draws, p), 1.01, `${p} R-hat`);
-    assert.isAbove(Draws.essBulk(draws, p), 400, `${p} bulk ESS`);
+  Array.forEach(draws.parameters, (parameter) => {
+    assert.isBelow(Draws.rhat(draws, parameter), 1.01, `${parameter} R-hat`);
+    assert.isAbove(Draws.essBulk(draws, parameter), 400, `${parameter} bulk ESS`);
   });
 
 const { exact, multilevel } = fixtures;
-const exactDesign = Linalg.fromRows(Array.map(exact.x, (v) => [1, v]));
+const exactDesign = Linalg.fromRows(Array.map(exact.x, (xEntry) => [1, xEntry]));
 
 describe("Mcmc", () => {
   it("Pólya-Gamma draws have the right mean", () => {
     const source = seeded(1);
-    Array.forEach([0, 0.5, 2, 7], (z) => {
-      const n = 20_000;
-      const xs = Array.makeBy(n, () => Kernel.polyaGamma(source, 1, z));
-      const mean = Array.reduce(xs, 0, (s, x) => s + x) / n;
-      const sd = Math.sqrt(Array.reduce(xs, 0, (s, x) => s + (x - mean) ** 2) / (n - 1));
-      const expected = z === 0 ? 0.25 : Math.tanh(z / 2) / (2 * z);
-      assert.isAtMost(Math.abs(mean - expected), (4 * sd) / Math.sqrt(n), `z = ${z}`);
+    Array.forEach([0, 0.5, 2, 7], (standard) => {
+      const count = 20_000;
+      const xs = Array.makeBy(count, () => Kernel.polyaGamma(source, 1, standard));
+      const mean = Array.reduce(xs, 0, (total, value) => total + value) / count;
+      const sd = Math.sqrt(
+        Array.reduce(xs, 0, (total, value) => total + (value - mean) ** 2) / (count - 1),
+      );
+      const expected = standard === 0 ? 0.25 : Math.tanh(standard / 2) / (2 * standard);
+      assert.isAtMost(Math.abs(mean - expected), (4 * sd) / Math.sqrt(count), `z = ${standard}`);
     });
     // PG(3, z) is the sum of three PG(1, z).
     const three = Array.makeBy(20_000, () => Kernel.polyaGamma(source, 3, 1));
     assert.closeTo(
-      Array.reduce(three, 0, (s, x) => s + x) / 20_000,
+      Array.reduce(three, 0, (total, value) => total + value) / 20_000,
       (3 * Math.tanh(0.5)) / 2,
       0.01,
     );
@@ -68,7 +74,9 @@ describe("Mcmc", () => {
     ];
     Array.forEach(runs, (draws) => {
       assertConverged(draws);
-      Array.forEach(parameters, (p, j) => assertWithinMcse(draws, p, exact.mean[j] ?? 0, 4));
+      Array.forEach(parameters, (parameter, index) =>
+        assertWithinMcse(draws, parameter, exact.mean[index] ?? 0, 4),
+      );
       const [s0, s1] = Draws.summarise(draws);
       assert.closeTo(s0?.standardDeviation ?? 0, exact.sd[0] ?? 0, 0.06 * (exact.sd[0] ?? 0));
       assert.closeTo(s1?.standardDeviation ?? 0, exact.sd[1] ?? 0, 0.06 * (exact.sd[1] ?? 0));
@@ -76,10 +84,10 @@ describe("Mcmc", () => {
   });
 
   it("Metropolis adapts to an acceptance rate near 0.234 in two dimensions", () => {
-    const logDensity = (x: Float64Array) => {
-      const a = x[0] ?? 0;
-      const b = x[1] ?? 0;
-      return -(a * a - 1.8 * a * b + b * b) / (2 * 0.19);
+    const logDensity = (position: Float64Array) => {
+      const acceptance = position[0] ?? 0;
+      const second = position[1] ?? 0;
+      return -(acceptance * acceptance - 1.8 * acceptance * second + second * second) / (2 * 0.19);
     };
     const run = Mcmc.metropolis(logDensity, [2, -2], {
       parameters: ["a", "b"],
@@ -91,7 +99,7 @@ describe("Mcmc", () => {
   });
 
   it("Pólya-Gamma Gibbs with random intercepts matches rstanarm's stan_glmer", () => {
-    const design = Linalg.fromRows(Array.map(multilevel.x, (v) => [1, v]));
+    const design = Linalg.fromRows(Array.map(multilevel.x, (xEntry) => [1, xEntry]));
     const run = Mcmc.logistic(design, multilevel.y, {
       stream,
       random: [{ name: "g", levels: multilevel.g, count: 15 }],
@@ -105,9 +113,9 @@ describe("Mcmc", () => {
         draws.draws,
         draws.parameters.slice(0, 3),
         Float64Array.from(
-          Array.flatMap(Array.range(0, draws.chains * draws.draws - 1), (i) =>
+          Array.flatMap(Array.range(0, draws.chains * draws.draws - 1), (row) =>
             globalThis.Array.from(
-              draws.data.subarray(i * draws.parameters.length, i * draws.parameters.length + 3),
+              draws.data.subarray(row * draws.parameters.length, row * draws.parameters.length + 3),
             ),
           ),
         ),
@@ -117,6 +125,8 @@ describe("Mcmc", () => {
     assertWithinMcse(draws, "beta[0]", multilevel.beta[0] ?? 0, 4, 0.01);
     assertWithinMcse(draws, "beta[1]", multilevel.beta[1] ?? 0, 4, 0.005);
     assertWithinMcse(draws, "sigma[g]", multilevel.sigma, 4, 0.01);
-    Array.forEach(multilevel.effects, (e, l) => assertWithinMcse(draws, `g[${l}]`, e, 4, 0.01));
+    Array.forEach(multilevel.effects, (effect, index) =>
+      assertWithinMcse(draws, `g[${index}]`, effect, 4, 0.01),
+    );
   });
 });

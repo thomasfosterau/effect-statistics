@@ -13,12 +13,12 @@ const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
+  Array.forEach(expected, (exponent, index) =>
     assert.closeTo(
-      actual[i] ?? Number.NaN,
-      e,
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]`,
+      actual[index] ?? Number.NaN,
+      exponent,
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]`,
     ),
   );
 };
@@ -41,10 +41,10 @@ const seriesOf = [
 ];
 // Missing values are left out, except at step 3, which is given as NaN.
 const observations = Array.flatMap(fixtures.y, (row, step) =>
-  Array.flatMap(row, (value, k): Array<StateSpace.Observation> => {
-    const s = seriesOf[k] ?? { loading: [], offset: 0, variance: 0 };
+  Array.flatMap(row, (value, index): Array<StateSpace.Observation> => {
+    const seriesOfEntry = seriesOf[index] ?? { loading: [], offset: 0, variance: 0 };
     if (value === null && step !== 3) return [];
-    return [{ step, value: value ?? Number.NaN, ...s }];
+    return [{ step, value: value ?? Number.NaN, ...seriesOfEntry }];
   }),
 );
 const steps = fixtures.y.length;
@@ -71,10 +71,15 @@ describe("StateSpace", () => {
   });
 
   it("observation order within a step doesn't matter", () => {
-    const a = StateSpace.smooth(trend, steps, observations);
-    const b = StateSpace.smooth(trend, steps, Array.reverse(observations));
-    assert.closeTo(a.logLikelihood, b.logLikelihood, 1e-9);
-    assertClose(b.smoothed.mean, globalThis.Array.from(a.smoothed.mean), 1e-9, "smoothed");
+    const firstSmoothed = StateSpace.smooth(trend, steps, observations);
+    const secondSmoothed = StateSpace.smooth(trend, steps, Array.reverse(observations));
+    assert.closeTo(firstSmoothed.logLikelihood, secondSmoothed.logLikelihood, 1e-9);
+    assertClose(
+      secondSmoothed.smoothed.mean,
+      globalThis.Array.from(firstSmoothed.smoothed.mean),
+      1e-9,
+      "smoothed",
+    );
   });
 
   it("forecasts continue the last prediction", () => {

@@ -73,12 +73,13 @@ const requireWeights = (
   require(weights.length ===
     values.length, operation, `needs ${values.length} weights, got ${weights.length}`);
   require(globalThis.Array.from(weights).every(
-    (w) => w >= 0 && Number.isFinite(w),
+    (weight) => weight >= 0 && Number.isFinite(weight),
   ), operation, "weights must be finite and >= 0");
 };
 
-const requireProbability = (operation: string, p: number) =>
-  require(p >= 0 && p <= 1, operation, `probabilities must be in [0, 1], got ${p}`);
+const requireProbability = (operation: string, parameters: number) =>
+  require(parameters >= 0 &&
+    parameters <= 1, operation, `probabilities must be in [0, 1], got ${parameters}`);
 
 /**
  * What weights mean, which decides the variance's bias correction (as Julia's
@@ -186,8 +187,8 @@ export const combine: (a: Moments, b: Moments) => Moments = Kernel.combine;
  * @category moments
  * @since 0.2.0
  */
-export const add = (m: Moments, value: number, weight = 1): Moments =>
-  weight === 0 ? m : Kernel.combine(m, Kernel.accumulate([value], [weight]));
+export const add = (match: Moments, value: number, weight = 1): Moments =>
+  weight === 0 ? match : Kernel.combine(match, Kernel.accumulate([value], [weight]));
 
 /**
  * The variance from a summary. With no `kind` it treats observations as
@@ -208,14 +209,14 @@ export const add = (m: Moments, value: number, weight = 1): Moments =>
  * @since 0.2.0
  */
 export const variance = (
-  m: Moments,
+  match: Moments,
   options: { readonly kind?: WeightKind; readonly corrected?: boolean } = {},
 ): number => {
-  if (options.corrected === false) return m.m2 / m.weight;
+  if (options.corrected === false) return match.m2 / match.weight;
   return Match.value(options.kind ?? "frequency").pipe(
-    Match.when("analytic", () => m.m2 / (m.weight - m.weight2 / m.weight)),
-    Match.when("probability", () => ((m.m2 / m.weight) * m.count) / (m.count - 1)),
-    Match.when("frequency", () => m.m2 / (m.weight - 1)),
+    Match.when("analytic", () => match.m2 / (match.weight - match.weight2 / match.weight)),
+    Match.when("probability", () => ((match.m2 / match.weight) * match.count) / (match.count - 1)),
+    Match.when("frequency", () => match.m2 / (match.weight - 1)),
     Match.exhaustive,
   );
 };
@@ -234,9 +235,9 @@ export const variance = (
  * @since 0.2.0
  */
 export const standardDeviation = (
-  m: Moments,
+  match: Moments,
   options: { readonly kind?: WeightKind; readonly corrected?: boolean } = {},
-): number => Math.sqrt(variance(m, options));
+): number => Math.sqrt(variance(match, options));
 
 /**
  * The (population) skewness `g₁ = √W · m3 / m2^{3/2}`, as SciPy's
@@ -252,7 +253,8 @@ export const standardDeviation = (
  * @category moments
  * @since 0.2.0
  */
-export const skewness = (m: Moments): number => (Math.sqrt(m.weight) * m.m3) / m.m2 ** 1.5;
+export const skewness = (match: Moments): number =>
+  (Math.sqrt(match.weight) * match.m3) / match.m2 ** 1.5;
 
 /**
  * The (population) excess kurtosis `W · m4 / m2² − 3`, as SciPy's
@@ -268,7 +270,8 @@ export const skewness = (m: Moments): number => (Math.sqrt(m.weight) * m.m3) / m
  * @category moments
  * @since 0.2.0
  */
-export const kurtosis = (m: Moments): number => (m.weight * m.m4) / (m.m2 * m.m2) - 3;
+export const kurtosis = (match: Moments): number =>
+  (match.weight * match.m4) / (match.m2 * match.m2) - 3;
 
 /**
  * The mean of `values`, optionally weighted.
@@ -314,9 +317,13 @@ export type QuantileType = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
  * @category quantiles
  * @since 0.2.0
  */
-export const quantile = (values: ArrayLike<number>, p: number, type: QuantileType = 7): number => {
-  requireProbability("quantile", p);
-  return Kernel.quantileInPlace(new Float64Array(values), p, type);
+export const quantile = (
+  values: ArrayLike<number>,
+  parameters: number,
+  type: QuantileType = 7,
+): number => {
+  requireProbability("quantile", parameters);
+  return Kernel.quantileInPlace(new Float64Array(values), parameters, type);
 };
 
 /**
@@ -340,7 +347,7 @@ export const quantiles = (
   ps: ArrayLike<number>,
   type: QuantileType = 7,
 ): Float64Array => {
-  globalThis.Array.from(ps, (p) => requireProbability("quantiles", p));
+  globalThis.Array.from(ps, (index) => requireProbability("quantiles", index));
   return Kernel.quantilesInPlace(new Float64Array(values), ps, type);
 };
 
@@ -361,11 +368,11 @@ export const quantiles = (
 export const median = (values: ArrayLike<number>): number => quantile(values, 0.5);
 
 /**
- * The weighted `p` quantile by the inverted CDF: the smallest value whose
+ * The weighted `parameters` quantile by the inverted CDF: the smallest value whose
  * cumulative weight reaches `p · Σw` (NumPy's `quantile(weights=,
  * method="inverted_cdf")`). With equal weights it is type 1.
  *
- * Throws a `SummaryError` unless `p` is in `[0, 1]` and the weights match the
+ * Throws a `SummaryError` unless `parameters` is in `[0, 1]` and the weights match the
  * values and are finite and non-negative.
  *
  * @example
@@ -382,13 +389,13 @@ export const median = (values: ArrayLike<number>): number => quantile(values, 0.
 export const weightedQuantile = (
   values: ArrayLike<number>,
   weights: ArrayLike<number>,
-  p: number,
+  parameters: number,
 ): number => {
-  requireProbability("weightedQuantile", p);
+  requireProbability("weightedQuantile", parameters);
   requireWeights("weightedQuantile", values, weights);
   if (Kernel.hasNaN(values)) return Number.NaN;
-  const total = globalThis.Array.from(weights).reduce((s, w) => s + w, 0);
-  return Kernel.weightedQuantile(values, weights, Kernel.argsort(values), total, p);
+  const total = globalThis.Array.from(weights).reduce((result, weight) => result + weight, 0);
+  return Kernel.weightedQuantile(values, weights, Kernel.argsort(values), total, parameters);
 };
 
 /**
@@ -416,16 +423,16 @@ export const ecdf = (
   requireWeights("ecdf", values, weights);
   if (Kernel.hasNaN(values)) return () => Number.NaN;
   const order = Kernel.argsort(values);
-  const sorted = Float64Array.from(order, (i) => values[i] ?? Number.NaN);
+  const sorted = Float64Array.from(order, (row) => values[row] ?? Number.NaN);
   const cumulative = new Float64Array(order.length);
   globalThis.Array.from(order).reduce(
-    (total, i, k) => (cumulative[k] = total + (weights?.[i] ?? 1)),
+    (total, row, index) => (cumulative[index] = total + (weights?.[row] ?? 1)),
     0,
   );
   const total = cumulative[order.length - 1] ?? 0;
-  return (x) => {
-    const k = Kernel.upperBound(sorted, x);
-    return k === 0 ? 0 : (cumulative[k - 1] ?? 0) / total;
+  return (value) => {
+    const count = Kernel.upperBound(sorted, value);
+    return count === 0 ? 0 : (cumulative[count - 1] ?? 0) / total;
   };
 };
 
@@ -458,23 +465,23 @@ const binCount = (
   lo: number,
   hi: number,
 ) => {
-  const n = values.length;
+  const count = values.length;
   const range = hi - lo;
-  if (n === 0 || range === 0) return 1;
+  if (count === 0 || range === 0) return 1;
   const sd = Math.sqrt(variance(moments(values), { corrected: false }));
   const iqr = quantile(values, 0.75) - quantile(values, 0.25);
-  const sturges = range / (Math.log2(n) + 1);
-  const fd = (2 * iqr) / Math.cbrt(n);
+  const sturges = range / (Math.log2(count) + 1);
+  const fd = (2 * iqr) / Math.cbrt(count);
   const width =
     rule === "sturges"
       ? sturges
       : rule === "scott"
-        ? ((24 * Math.sqrt(Math.PI)) / n) ** (1 / 3) * sd
+        ? ((24 * Math.sqrt(Math.PI)) / count) ** (1 / 3) * sd
         : rule === "fd"
           ? fd
           : // NumPy's "auto": Freedman–Diaconis, kept from going below half the
             // square-root rule's width, unless Sturges is narrower.
-            Math.min(Math.max(fd, range / Math.sqrt(n) / 2), sturges);
+            Math.min(Math.max(fd, range / Math.sqrt(count) / 2), sturges);
   return width > 0 ? Math.ceil(range / width) : 1;
 };
 
@@ -511,7 +518,7 @@ export const histogram = (
       : Float64Array.from(bins);
   require(edges.length >= 2 &&
     edges.every(
-      (e, i) => i === 0 || e > (edges[i - 1] ?? -Infinity),
+      (edge, index) => index === 0 || edge > (edges[index - 1] ?? -Infinity),
     ), "histogram", "edges must increase");
   return { edges, counts: Kernel.histogram(values, edges, options.weights) };
 };
@@ -529,12 +536,14 @@ const uniformEdges = (
       ? [lo0 - 0.5, hi0 + 0.5]
       : [lo0, hi0];
   const inRange =
-    range === undefined ? values : globalThis.Array.from(values).filter((x) => x >= lo && x <= hi);
+    range === undefined
+      ? values
+      : globalThis.Array.from(values).filter((value) => value >= lo && value <= hi);
   const count = Predicate.isNumber(bins) ? bins : binCount(inRange, bins, lo, hi);
   require(Number.isSafeInteger(count) &&
     count > 0, "histogram", `bin count must be a positive integer, got ${count}`);
-  return Float64Array.from({ length: count + 1 }, (_, i) =>
-    i === count ? hi : lo + (i * (hi - lo)) / count,
+  return Float64Array.from({ length: count + 1 }, (_, row) =>
+    row === count ? hi : lo + (row * (hi - lo)) / count,
   );
 };
 
@@ -556,19 +565,20 @@ const uniformEdges = (
  * @since 0.2.0
  */
 export const covariance = (
-  x: ArrayLike<number>,
-  y: ArrayLike<number>,
+  design: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: { readonly weights?: ArrayLike<number>; readonly corrected?: boolean } = {},
 ): number => {
-  require(x.length === y.length, "covariance", `lengths differ: ${x.length} and ${y.length}`);
-  requireWeights("covariance", x, options.weights);
-  const w = (i: number) => options.weights?.[i] ?? 1;
-  const mx = mean(x, options.weights);
-  const my = mean(y, options.weights);
-  const { cross, total } = globalThis.Array.from(x).reduce(
-    (acc, xi, i) => ({
-      cross: acc.cross + w(i) * (xi - mx) * ((y[i] ?? Number.NaN) - my),
-      total: acc.total + w(i),
+  require(design.length ===
+    responses.length, "covariance", `lengths differ: ${design.length} and ${responses.length}`);
+  requireWeights("covariance", design, options.weights);
+  const callback = (row: number) => options.weights?.[row] ?? 1;
+  const mx = mean(design, options.weights);
+  const my = mean(responses, options.weights);
+  const { cross, total } = globalThis.Array.from(design).reduce(
+    (acc, xi, index) => ({
+      cross: acc.cross + callback(index) * (xi - mx) * ((responses[index] ?? Number.NaN) - my),
+      total: acc.total + callback(index),
     }),
     { cross: 0, total: 0 },
   );
@@ -592,13 +602,14 @@ export const covariance = (
  * @since 0.2.0
  */
 export const correlation = (
-  x: ArrayLike<number>,
-  y: ArrayLike<number>,
+  design: ArrayLike<number>,
+  responses: ArrayLike<number>,
   weights?: ArrayLike<number>,
 ): number => {
   const options = weights === undefined ? {} : { weights };
   return (
-    covariance(x, y, options) / Math.sqrt(covariance(x, x, options) * covariance(y, y, options))
+    covariance(design, responses, options) /
+    Math.sqrt(covariance(design, design, options) * covariance(responses, responses, options))
   );
 };
 
@@ -621,19 +632,19 @@ export const covarianceMatrix = (
   columns: ReadonlyArray<ArrayLike<number>>,
   options: { readonly weights?: ArrayLike<number>; readonly corrected?: boolean } = {},
 ): Linalg.Matrix => {
-  const k = columns.length;
-  const entries = Array.flatMap(Array.range(0, k - 1), (i) =>
-    Array.map(Array.range(0, k - 1), (j) =>
-      j < i ? Number.NaN : covariance(columns[i] ?? [], columns[j] ?? [], options),
+  const length = columns.length;
+  const entries = Array.flatMap(Array.range(0, length - 1), (row) =>
+    Array.map(Array.range(0, length - 1), (column) =>
+      column < row ? Number.NaN : covariance(columns[row] ?? [], columns[column] ?? [], options),
     ),
   );
   // Fill the lower triangle from the upper.
-  const data = Float64Array.from(entries, (v, idx) => {
-    const i = Math.floor(idx / k);
-    const j = idx % k;
-    return j < i ? (entries[j * k + i] ?? Number.NaN) : v;
+  const data = Float64Array.from(entries, (index, idx) => {
+    const whole = Math.floor(idx / length);
+    const remainder = idx % length;
+    return remainder < whole ? (entries[remainder * length + whole] ?? Number.NaN) : index;
   });
-  return k === 0 ? Linalg.make(0, 0) : Linalg.make(k, k, data);
+  return length === 0 ? Linalg.make(0, 0) : Linalg.make(length, length, data);
 };
 
 /**
@@ -695,8 +706,8 @@ export const lorenz = (values: ArrayLike<number>, weights?: ArrayLike<number>): 
 export const gini = (values: ArrayLike<number>, weights?: ArrayLike<number>): number =>
   Kernel.gini(lorenz(values, weights));
 
-const requireKeys = (operation: string, keys: ArrayLike<number>, n: number, groups: number) => {
-  require(keys.length === n, operation, `needs ${n} keys, got ${keys.length}`);
+const requireKeys = (operation: string, keys: ArrayLike<number>, count: number, groups: number) => {
+  require(keys.length === count, operation, `needs ${count} keys, got ${keys.length}`);
   require(Number.isSafeInteger(groups) &&
     groups >= 0, operation, `groups must be a non-negative integer, got ${groups}`);
 };
@@ -771,11 +782,11 @@ export const groupMean = (
   requireKeys("groupMean", keys, values.length, groups);
   requireWeights("groupMean", values, weights);
   const { sums, weights: totals } = Kernel.groupSums(keys, groups, values, weights);
-  return sums.map((s, g) => s / (totals[g] ?? 0));
+  return sums.map((sum, index) => sum / (totals[index] ?? 0));
 };
 
 /**
- * The `p` quantile of `values` in each group (Hyndman–Fan `type`, default
+ * The `parameters` quantile of `values` in each group (Hyndman–Fan `type`, default
  * 7); `NaN` for an empty group. One counting sort by key, then a selection
  * per group.
  *
@@ -794,14 +805,18 @@ export const groupQuantile = (
   keys: ArrayLike<number>,
   values: ArrayLike<number>,
   groups: number,
-  p: number,
+  parameters: number,
   type: QuantileType = 7,
 ): Float64Array => {
   requireKeys("groupQuantile", keys, values.length, groups);
-  requireProbability("groupQuantile", p);
+  requireProbability("groupQuantile", parameters);
   const { sorted, starts } = Kernel.byGroup(keys, values, groups);
-  return Float64Array.from({ length: groups }, (_, g) =>
-    Kernel.quantileInPlace(sorted.subarray(starts[g] ?? 0, starts[g + 1] ?? 0), p, type),
+  return Float64Array.from({ length: groups }, (_, index) =>
+    Kernel.quantileInPlace(
+      sorted.subarray(starts[index] ?? 0, starts[index + 1] ?? 0),
+      parameters,
+      type,
+    ),
   );
 };
 
@@ -862,14 +877,14 @@ export const frequencies = (values: ArrayLike<number>): Frequencies => {
   const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
   const runs = Array.chop(sorted, (rest) => {
     const head = rest[0] ?? Number.NaN;
-    const run = Array.takeWhile(rest, (v) => v === head);
+    const run = Array.takeWhile(rest, (value) => value === head);
     return [run, rest.slice(run.length)];
   });
-  const n = sorted.length;
+  const count = sorted.length;
   return {
     values: Float64Array.from(runs, (run) => run[0] ?? Number.NaN),
     counts: Float64Array.from(runs, (run) => run.length),
-    proportions: Float64Array.from(runs, (run) => run.length / n),
+    proportions: Float64Array.from(runs, (run) => run.length / count),
   };
 };
 
@@ -888,11 +903,14 @@ export const frequencies = (values: ArrayLike<number>): Frequencies => {
  * @since 0.3.0
  */
 export const mode = (values: ArrayLike<number>): number => {
-  const f = frequencies(values);
-  const best = Array.reduce(globalThis.Array.from(f.counts), -1, (b, c, i) =>
-    b < 0 || c > (f.counts[b] ?? 0) ? i : b,
+  const frequenciesResult = frequencies(values);
+  const best = Array.reduce(
+    globalThis.Array.from(frequenciesResult.counts),
+    -1,
+    (total, third, index) =>
+      total < 0 || third > (frequenciesResult.counts[total] ?? 0) ? index : total,
   );
-  return f.values[best] ?? Number.NaN;
+  return frequenciesResult.values[best] ?? Number.NaN;
 };
 
 /**
@@ -912,7 +930,7 @@ export const mode = (values: ArrayLike<number>): number => {
  */
 export const medianAbsoluteDeviation = (values: ArrayLike<number>, constant = 1.4826): number => {
   const centre = median(values);
-  return constant * median(Float64Array.from(values, (v) => Math.abs(v - centre)));
+  return constant * median(Float64Array.from(values, (index) => Math.abs(index - centre)));
 };
 
 /**
@@ -934,7 +952,7 @@ export const interquartileRange = (values: ArrayLike<number>): number => {
   return upper - lower;
 };
 
-const cut = (n: number, proportion: number) => Math.floor(n * proportion);
+const cut = (count: number, proportion: number) => Math.floor(count * proportion);
 
 /**
  * The mean after dropping `⌊n · proportion⌋` values from each end, as R's
@@ -953,9 +971,9 @@ const cut = (n: number, proportion: number) => Math.floor(n * proportion);
 export const trimmedMean = (values: ArrayLike<number>, proportion: number): number => {
   if (proportion >= 0.5) return median(values);
   const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
-  const k = cut(sorted.length, proportion);
-  const kept = sorted.slice(k, sorted.length - k);
-  return Array.reduce(kept, 0, (s, v) => s + v) / kept.length;
+  const count = cut(sorted.length, proportion);
+  const kept = sorted.slice(count, sorted.length - count);
+  return Array.reduce(kept, 0, (total, value) => total + value) / kept.length;
 };
 
 /**
@@ -974,11 +992,14 @@ export const trimmedMean = (values: ArrayLike<number>, proportion: number): numb
  */
 export const winsorizedMean = (values: ArrayLike<number>, proportion: number): number => {
   const sorted = Array.sort(globalThis.Array.from(values), Order.Number);
-  const n = sorted.length;
-  const k = cut(n, proportion);
-  const lo = sorted[k] ?? Number.NaN;
-  const hi = sorted[n - 1 - k] ?? Number.NaN;
-  return Array.reduce(sorted, 0, (s, v) => s + Math.min(hi, Math.max(lo, v))) / n;
+  const firstCount = sorted.length;
+  const secondCount = cut(firstCount, proportion);
+  const lo = sorted[secondCount] ?? Number.NaN;
+  const hi = sorted[firstCount - 1 - secondCount] ?? Number.NaN;
+  return (
+    Array.reduce(sorted, 0, (total, value) => total + Math.min(hi, Math.max(lo, value))) /
+    firstCount
+  );
 };
 
 /**

@@ -11,12 +11,12 @@ import * as Order from "effect/Order";
 import * as Special from "./internal/special.ts";
 
 const mean = (xs: ReadonlyArray<number>): number =>
-  Array.reduce(xs, 0, (s, x) => s + x) / xs.length;
+  Array.reduce(xs, 0, (total, value) => total + value) / xs.length;
 
 const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
   Array.map(
     globalThis.Array.from(probabilities),
-    (p, i) => [p, outcomes[i] ?? Number.NaN] as const,
+    (parameters, index) => [parameters, outcomes[index] ?? Number.NaN] as const,
   );
 
 /**
@@ -33,7 +33,12 @@ const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
  * @since 0.2.0
  */
 export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(Array.map(pairs(probabilities, outcomes), ([p, y]) => (p - y) ** 2));
+  mean(
+    Array.map(
+      pairs(probabilities, outcomes),
+      ([parameters, response]) => (parameters - response) ** 2,
+    ),
+  );
 
 /**
  * The mean log score `−log p(y)` of event probabilities against 0/1 outcomes,
@@ -50,7 +55,12 @@ export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<numb
  * @since 0.2.0
  */
 export const logScore = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(Array.map(pairs(probabilities, outcomes), ([p, y]) => -Math.log(y === 1 ? p : 1 - p)));
+  mean(
+    Array.map(
+      pairs(probabilities, outcomes),
+      ([parameters, response]) => -Math.log(response === 1 ? parameters : 1 - parameters),
+    ),
+  );
 
 /**
  * The CRPS of a normal forecast `N(mean, sd²)` at the outcome, in closed form
@@ -67,9 +77,11 @@ export const logScore = (probabilities: ArrayLike<number>, outcomes: ArrayLike<n
  * @since 0.2.0
  */
 export const crpsNormal = (mean: number, sd: number, outcome: number): number => {
-  const z = (outcome - mean) / sd;
-  const density = Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
-  return sd * (z * (2 * Special.normalCdf(z) - 1) + 2 * density - 1 / Math.sqrt(Math.PI));
+  const quotient = (outcome - mean) / sd;
+  const density = Math.exp(-0.5 * quotient * quotient) / Math.sqrt(2 * Math.PI);
+  return (
+    sd * (quotient * (2 * Special.normalCdf(quotient) - 1) + 2 * density - 1 / Math.sqrt(Math.PI))
+  );
 };
 
 /**
@@ -88,9 +100,13 @@ export const crpsNormal = (mean: number, sd: number, outcome: number): number =>
  */
 export const crpsDraws = (draws: ArrayLike<number>, outcome: number): number => {
   const sorted = Array.sort(globalThis.Array.from(draws), Order.Number);
-  const n = sorted.length;
-  const spread = Array.reduce(sorted, 0, (s, x, i) => s + (2 * i + 1 - n) * x);
-  return mean(Array.map(sorted, (x) => Math.abs(x - outcome))) - spread / (n * n);
+  const count = sorted.length;
+  const spread = Array.reduce(
+    sorted,
+    0,
+    (total, value, index) => total + (2 * index + 1 - count) * value,
+  );
+  return mean(Array.map(sorted, (value) => Math.abs(value - outcome))) - spread / (count * count);
 };
 
 /**
@@ -150,16 +166,17 @@ export const calibration = (
   outcomes: ArrayLike<number>,
   bins = 10,
 ): Array<CalibrationBin> => {
-  const binOf = (p: number) => Math.min(bins - 1, Math.max(0, Math.floor(p * bins)));
+  const binOf = (parameters: number) =>
+    Math.min(bins - 1, Math.max(0, Math.floor(parameters * bins)));
   const all = pairs(probabilities, outcomes);
-  return Array.makeBy(bins, (b) => {
-    const inBin = Array.filter(all, ([p]) => binOf(p) === b);
+  return Array.makeBy(bins, (index) => {
+    const inBin = Array.filter(all, ([parameters]) => binOf(parameters) === index);
     return {
-      lower: b / bins,
-      upper: (b + 1) / bins,
+      lower: index / bins,
+      upper: (index + 1) / bins,
       count: inBin.length,
-      meanForecast: mean(Array.map(inBin, ([p]) => p)),
-      observedRate: mean(Array.map(inBin, ([, y]) => y)),
+      meanForecast: mean(Array.map(inBin, ([parameters]) => parameters)),
+      observedRate: mean(Array.map(inBin, ([, response]) => response)),
     };
   });
 };

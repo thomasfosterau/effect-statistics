@@ -2,59 +2,62 @@
 import * as Special from "./special.ts";
 
 /** Counts of the Mann–Whitney U over 0 … m·n: the Gaussian binomial coefficient [m + n choose m]. */
-export const mannWhitneyCounts = (m: number, n: number): Float64Array => {
-  const size = m * n + 1;
-  let p = new Float64Array(size);
-  p[0] = 1;
-  for (let i = 1; i <= m; i++) {
+export const mannWhitneyCounts = (left: number, right: number): Float64Array => {
+  const size = left * right + 1;
+  let probabilities = new Float64Array(size);
+  probabilities[0] = 1;
+  for (let row = 1; row <= left; row++) {
     // Multiply by (1 − q^(n + i)), then divide by (1 − q^i).
     const times = new Float64Array(size);
-    for (let k = 0; k < size; k++) {
-      times[k] = p[k]! - (k >= n + i ? p[k - n - i]! : 0);
+    for (let inner = 0; inner < size; inner++) {
+      times[inner] =
+        probabilities[inner]! - (inner >= right + row ? probabilities[inner - right - row]! : 0);
     }
     const divided = new Float64Array(size);
-    for (let k = 0; k < size; k++) divided[k] = times[k]! + (k >= i ? divided[k - i]! : 0);
-    p = divided;
+    for (let inner = 0; inner < size; inner++)
+      divided[inner] = times[inner]! + (inner >= row ? divided[inner - row]! : 0);
+    probabilities = divided;
   }
-  return p;
+  return probabilities;
 };
 
 /** Counts of the signed-rank sum over 0 … n(n + 1)/2: subsets of 1 … n by their sum. */
-export const signedRankCounts = (n: number): Float64Array => {
-  const size = (n * (n + 1)) / 2 + 1;
-  const c = new Float64Array(size);
-  c[0] = 1;
-  for (let i = 1; i <= n; i++) {
-    for (let s = size - 1; s >= i; s--) c[s] = c[s]! + c[s - i]!;
+export const signedRankCounts = (count: number): Float64Array => {
+  const size = (count * (count + 1)) / 2 + 1;
+  const values = new Float64Array(size);
+  values[0] = 1;
+  for (let row = 1; row <= count; row++) {
+    for (let step = size - 1; step >= row; step--)
+      values[step] = values[step]! + values[step - row]!;
   }
-  return c;
+  return values;
 };
 
 /** Counts of permutations of n by their number of inversions (Mahonian numbers). */
-export const inversionCounts = (n: number): Float64Array => {
-  const size = (n * (n - 1)) / 2 + 1;
-  let c = new Float64Array(size);
-  c[0] = 1;
-  for (let k = 2; k <= n; k++) {
+export const inversionCounts = (count: number): Float64Array => {
+  const size = (count * (count - 1)) / 2 + 1;
+  let values = new Float64Array(size);
+  values[0] = 1;
+  for (let inner = 2; inner <= count; inner++) {
     const next = new Float64Array(size);
     let window = 0;
-    for (let s = 0; s < size; s++) {
-      window += c[s]!;
-      if (s >= k) window -= c[s - k]!;
-      next[s] = window;
+    for (let step = 0; step < size; step++) {
+      window += values[step]!;
+      if (step >= inner) window -= values[step - inner]!;
+      next[step] = window;
     }
-    c = next;
+    values = next;
   }
-  return c;
+  return values;
 };
 
 /** P(X ≤ x) from counts over 0 … max. */
-export const lowerTail = (counts: Float64Array, x: number): number => {
+export const lowerTail = (counts: Float64Array, value: number): number => {
   let total = 0;
   let below = 0;
-  for (let k = 0; k < counts.length; k++) {
-    total += counts[k]!;
-    if (k <= x) below += counts[k]!;
+  for (let inner = 0; inner < counts.length; inner++) {
+    total += counts[inner]!;
+    if (inner <= value) below += counts[inner]!;
   }
   return below / total;
 };
@@ -65,62 +68,67 @@ const EDGEWORTH = [
 
 /** P(D ≥ d) for Spearman's D = Σ(rank differences)² under independence: exact up to n = 9, then Edgeworth (AS 89). */
 // fallow-ignore-next-line complexity -- AS 89 as R's prho.c runs it
-export const spearmanUpper = (n: number, d: number): number => {
-  if (d <= 0) return 1;
-  const max = (n * (n * n - 1)) / 3;
-  if (d > max) return 0;
-  if (n <= 9) {
+export const spearmanUpper = (amount: number, dimensions: number): number => {
+  if (dimensions <= 0) return 1;
+  const max = (amount * (amount * amount - 1)) / 3;
+  if (dimensions > max) return 0;
+  if (amount <= 9) {
     // Heap's algorithm over every permutation.
-    const perm = Int32Array.from({ length: n }, (_, i) => i);
-    const state = new Int32Array(n);
+    const perm = Int32Array.from({ length: amount }, (_, index) => index);
+    const state = new Int32Array(amount);
     const sumSq = () => {
-      let s = 0;
-      for (let i = 0; i < n; i++) s += (i - perm[i]!) ** 2;
-      return s;
+      let spread = 0;
+      for (let index = 0; index < amount; index++) spread += (index - perm[index]!) ** 2;
+      return spread;
     };
-    let count = sumSq() >= d ? 1 : 0;
+    let count = sumSq() >= dimensions ? 1 : 0;
     let total = 1;
-    let i = 0;
-    while (i < n) {
-      if (state[i]! < i) {
-        const j = i % 2 === 0 ? 0 : state[i]!;
-        const t = perm[j]!;
-        perm[j] = perm[i]!;
-        perm[i] = t;
-        if (sumSq() >= d) count++;
+    let row = 0;
+    while (row < amount) {
+      if (state[row]! < row) {
+        const stateEntry = row % 2 === 0 ? 0 : state[row]!;
+        const permEntry = perm[stateEntry]!;
+        perm[stateEntry] = perm[row]!;
+        perm[row] = permEntry;
+        if (sumSq() >= dimensions) count++;
         total++;
-        state[i] = state[i]! + 1;
-        i = 0;
+        state[row] = state[row]! + 1;
+        row = 0;
       } else {
-        state[i] = 0;
-        i++;
+        state[row] = 0;
+        row++;
       }
     }
     return count / total;
   }
   const [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12] = EDGEWORTH;
-  const b = 1 / n;
-  const x = ((6 * (d - 1) * b) / (n * n - 1) - 1) * Math.sqrt(1 / b - 1);
-  let y = x * x;
-  const u =
-    x *
-    b *
+  const quotient = 1 / amount;
+  const product =
+    ((6 * (dimensions - 1) * quotient) / (amount * amount - 1) - 1) * Math.sqrt(1 / quotient - 1);
+  let response = product * product;
+  const thirdProduct =
+    product *
+    quotient *
     (c1 +
-      b * (c2 + c3 * b) +
-      y *
+      quotient * (c2 + c3 * quotient) +
+      response *
         (-c4 +
-          b * (c5 + c6 * b) -
-          y * b * (c7 + c8 * b - y * (c9 - c10 * b + y * b * (c11 - c12 * y)))));
-  y = u / Math.exp(y / 2);
-  return Math.min(1, Math.max(0, y + Special.normalCdf(-x)));
+          quotient * (c5 + c6 * quotient) -
+          response *
+            quotient *
+            (c7 +
+              c8 * quotient -
+              response * (c9 - c10 * quotient + response * quotient * (c11 - c12 * response)))));
+  response = thirdProduct / Math.exp(response / 2);
+  return Math.min(1, Math.max(0, response + Special.normalCdf(-product)));
 };
 
-const poly = (c: ReadonlyArray<number>, x: number): number => {
-  const n = c.length;
-  if (n === 1) return c[0]!;
-  let p = x * c[n - 1]!;
-  for (let j = n - 2; j > 0; j--) p = (p + c[j]!) * x;
-  return c[0]! + p;
+const poly = (code: ReadonlyArray<number>, value: number): number => {
+  const count = code.length;
+  if (count === 1) return code[0]!;
+  let product = value * code[count - 1]!;
+  for (let column = count - 2; column > 0; column--) product = (product + code[column]!) * value;
+  return code[0]! + product;
 };
 
 const SW = {
@@ -134,38 +142,39 @@ const SW = {
 } as const;
 
 /** The half of Royston's coefficients `a[1 … n/2]`, as `swilk.c` normalises them. */
-const coefficients = (n: number): Float64Array => {
-  const half = Math.floor(n / 2);
-  const a = new Float64Array(half + 1);
-  if (n === 3) {
-    a[1] = Math.SQRT1_2;
-    return a;
+const coefficients = (count: number): Float64Array => {
+  const half = Math.floor(count / 2);
+  const matrix = new Float64Array(half + 1);
+  if (count === 3) {
+    matrix[1] = Math.SQRT1_2;
+    return matrix;
   }
-  const an25 = n + 0.25;
+  const an25 = count + 0.25;
   let summ2 = 0;
-  for (let i = 1; i <= half; i++) {
-    a[i] = Special.normalQuantile((i - 0.375) / an25);
-    summ2 += a[i]! * a[i]!;
+  for (let row = 1; row <= half; row++) {
+    matrix[row] = Special.normalQuantile((row - 0.375) / an25);
+    summ2 += matrix[row]! * matrix[row]!;
   }
   summ2 *= 2;
   const ssumm2 = Math.sqrt(summ2);
-  const rsn = 1 / Math.sqrt(n);
-  const a1 = poly(SW.c1, rsn) - a[1]! / ssumm2;
+  const rsn = 1 / Math.sqrt(count);
+  const a1 = poly(SW.c1, rsn) - matrix[1]! / ssumm2;
   let first = 2;
   let fac: number;
-  if (n > 5) {
+  if (count > 5) {
     first = 3;
-    const a2 = -a[2]! / ssumm2 + poly(SW.c2, rsn);
+    const a2 = -matrix[2]! / ssumm2 + poly(SW.c2, rsn);
     fac = Math.sqrt(
-      (summ2 - 2 * a[1]! * a[1]! - 2 * a[2]! * a[2]!) / (1 - 2 * a1 * a1 - 2 * a2 * a2),
+      (summ2 - 2 * matrix[1]! * matrix[1]! - 2 * matrix[2]! * matrix[2]!) /
+        (1 - 2 * a1 * a1 - 2 * a2 * a2),
     );
-    a[2] = a2;
+    matrix[2] = a2;
   } else {
-    fac = Math.sqrt((summ2 - 2 * a[1]! * a[1]!) / (1 - 2 * a1 * a1));
+    fac = Math.sqrt((summ2 - 2 * matrix[1]! * matrix[1]!) / (1 - 2 * a1 * a1));
   }
-  a[1] = a1;
-  for (let i = first; i <= half; i++) a[i] = -a[i]! / fac;
-  return a;
+  matrix[1] = a1;
+  for (let row = first; row <= half; row++) matrix[row] = -matrix[row]! / fac;
+  return matrix;
 };
 
 export interface ShapiroWilk {
@@ -173,120 +182,128 @@ export interface ShapiroWilk {
   readonly pValue: number;
 }
 
-/** W and its p-value for sorted `x` (3 ≤ n ≤ 5000), as R's `swilk`. */
+/** W and its p-value for sorted `design` (3 ≤ n ≤ 5000), as R's `swilk`. */
 // fallow-ignore-next-line complexity -- Royston's algorithm as swilk.c writes it
-export const shapiroWilk = (x: Float64Array): ShapiroWilk => {
-  const n = x.length;
-  const a = coefficients(n);
-  const range = x[n - 1]! - x[0]!;
+export const shapiroWilk = (design: Float64Array): ShapiroWilk => {
+  const count = design.length;
+  const coefficientsResult = coefficients(count);
+  const range = design[count - 1]! - design[0]!;
   // The full antisymmetric coefficient vector, and its mean.
-  const coef = new Float64Array(n);
+  const coef = new Float64Array(count);
   let sa = 0;
-  for (let i = 0; i < n; i++) {
-    const j = n - 1 - i;
-    coef[i] = i < j ? -a[1 + i]! : i > j ? a[1 + j]! : 0;
-    sa += coef[i]!;
+  for (let row = 0; row < count; row++) {
+    const column = count - 1 - row;
+    coef[row] =
+      row < column
+        ? -coefficientsResult[1 + row]!
+        : row > column
+          ? coefficientsResult[1 + column]!
+          : 0;
+    sa += coef[row]!;
   }
-  sa /= n;
+  sa /= count;
   let sx = 0;
-  for (let i = 0; i < n; i++) sx += x[i]! / range;
-  sx /= n;
+  for (let row = 0; row < count; row++) sx += design[row]! / range;
+  sx /= count;
   let ssa = 0;
   let ssx = 0;
   let sax = 0;
-  for (let i = 0; i < n; i++) {
-    const asa = coef[i]! - sa;
-    const xsx = x[i]! / range - sx;
+  for (let row = 0; row < count; row++) {
+    const asa = coef[row]! - sa;
+    const xsx = design[row]! / range - sx;
     ssa += asa * asa;
     ssx += xsx * xsx;
     sax += asa * xsx;
   }
   const ssassx = Math.sqrt(ssa * ssx);
   const w1 = ((ssassx - sax) * (ssassx + sax)) / (ssa * ssx);
-  const w = 1 - w1;
-  if (n === 3) {
-    const pw = 1.90985931710274 * (Math.asin(Math.sqrt(w)) - 1.0471975511966);
-    return { w, pValue: Math.max(0, pw) };
+  const difference = 1 - w1;
+  if (count === 3) {
+    const pw = 1.90985931710274 * (Math.asin(Math.sqrt(difference)) - 1.0471975511966);
+    return { w: difference, pValue: Math.max(0, pw) };
   }
-  let y = Math.log(w1);
-  const lnN = Math.log(n);
-  let m: number;
-  let s: number;
-  if (n <= 11) {
-    const gamma = poly(SW.g, n);
-    if (y >= gamma) return { w, pValue: 1e-99 };
-    y = -Math.log(gamma - y);
-    m = poly(SW.c3, n);
-    s = Math.exp(poly(SW.c4, n));
+  let logarithm = Math.log(w1);
+  const lnN = Math.log(count);
+  let mean: number;
+  let spread: number;
+  if (count <= 11) {
+    const gamma = poly(SW.g, count);
+    if (logarithm >= gamma) return { w: difference, pValue: 1e-99 };
+    logarithm = -Math.log(gamma - logarithm);
+    mean = poly(SW.c3, count);
+    spread = Math.exp(poly(SW.c4, count));
   } else {
-    m = poly(SW.c5, lnN);
-    s = Math.exp(poly(SW.c6, lnN));
+    mean = poly(SW.c5, lnN);
+    spread = Math.exp(poly(SW.c6, lnN));
   }
-  return { w, pValue: Special.normalCdf(-(y - m) / s) };
+  return { w: difference, pValue: Special.normalCdf(-(logarithm - mean) / spread) };
 };
 
 /** Average ranks (1-based), as R's `rank`. */
-export const ranks = (x: ArrayLike<number>): Float64Array => {
-  const n = x.length;
-  const order = Array.from({ length: n }, (_, i) => i).sort((i, j) => x[i]! - x[j]!);
-  const r = new Float64Array(n);
-  let i = 0;
-  while (i < n) {
-    let j = i;
-    while (j + 1 < n && x[order[j + 1]!] === x[order[i]!]) j++;
-    const average = (i + j) / 2 + 1;
-    for (let k = i; k <= j; k++) r[order[k]!] = average;
-    i = j + 1;
+export const ranks = (design: ArrayLike<number>): Float64Array => {
+  const count = design.length;
+  const order = Array.from({ length: count }, (_, index) => index).sort(
+    (left, right) => design[left]! - design[right]!,
+  );
+  const residuals = new Float64Array(count);
+  let row = 0;
+  while (row < count) {
+    let column = row;
+    while (column + 1 < count && design[order[column + 1]!] === design[order[row]!]) column++;
+    const average = (row + column) / 2 + 1;
+    for (let inner = row; inner <= column; inner++) residuals[order[inner]!] = average;
+    row = column + 1;
   }
-  return r;
+  return residuals;
 };
 
 /** Σ (t³ − t) over the groups of tied values. */
-export const tieSum = (x: ArrayLike<number>): number => {
+export const tieSum = (design: ArrayLike<number>): number => {
   let total = 0;
-  for (const t of tieSizes(x)) total += t * t * t - t;
+  for (const tieSize of tieSizes(design)) total += tieSize * tieSize * tieSize - tieSize;
   return total;
 };
 
 /** The sizes of the groups of equal values. */
-export const tieSizes = (x: ArrayLike<number>): Array<number> => {
-  const v = Float64Array.from(x).sort();
+export const tieSizes = (design: ArrayLike<number>): Array<number> => {
+  const sortResult = Float64Array.from(design).sort();
   const sizes: Array<number> = [];
   let start = 0;
-  for (let i = 1; i <= v.length; i++) {
-    if (i === v.length || v[i] !== v[start]) {
-      sizes.push(i - start);
-      start = i;
+  for (let row = 1; row <= sortResult.length; row++) {
+    if (row === sortResult.length || sortResult[row] !== sortResult[start]) {
+      sizes.push(row - start);
+      start = row;
     }
   }
   return sizes;
 };
 
 /** Kendall's S: concordant minus discordant pairs, ties counting zero. */
-export const kendallS = (x: ArrayLike<number>, y: ArrayLike<number>): number => {
-  let s = 0;
-  for (let i = 0; i < x.length; i++) {
-    for (let j = i + 1; j < x.length; j++) s += Math.sign(x[i]! - x[j]!) * Math.sign(y[i]! - y[j]!);
+export const kendallS = (left: ArrayLike<number>, right: ArrayLike<number>): number => {
+  let spread = 0;
+  for (let row = 0; row < left.length; row++) {
+    for (let column = row + 1; column < left.length; column++)
+      spread += Math.sign(left[row]! - left[column]!) * Math.sign(right[row]! - right[column]!);
   }
-  return s;
+  return spread;
 };
 
-/** The Anderson–Darling A² of sorted `x` against the normal with its own mean and sd. */
-export const andersonDarling = (x: Float64Array): number => {
-  const n = x.length;
+/** The Anderson–Darling A² of sorted `design` against the normal with its own mean and sd. */
+export const andersonDarling = (design: Float64Array): number => {
+  const count = design.length;
   let mean = 0;
-  for (let i = 0; i < n; i++) mean += x[i]!;
-  mean /= n;
+  for (let row = 0; row < count; row++) mean += design[row]!;
+  mean /= count;
   let ss = 0;
-  for (let i = 0; i < n; i++) ss += (x[i]! - mean) ** 2;
-  const sd = Math.sqrt(ss / (n - 1));
-  let h = 0;
-  for (let i = 0; i < n; i++) {
-    const lo = Special.normalCdf((x[i]! - mean) / sd);
-    const hi = Special.normalCdf(-(x[n - 1 - i]! - mean) / sd);
-    h += (2 * i + 1) * (Math.log(lo) + Math.log(hi));
+  for (let row = 0; row < count; row++) ss += (design[row]! - mean) ** 2;
+  const sd = Math.sqrt(ss / (count - 1));
+  let step = 0;
+  for (let row = 0; row < count; row++) {
+    const lo = Special.normalCdf((design[row]! - mean) / sd);
+    const hi = Special.normalCdf(-(design[count - 1 - row]! - mean) / sd);
+    step += (2 * row + 1) * (Math.log(lo) + Math.log(hi));
   }
-  return -n - h / n;
+  return -count - step / count;
 };
 
 export type Adjustment =
@@ -297,34 +314,36 @@ export type Adjustment =
   | "benjaminiYekutieli";
 
 /** Adjusted p-values, as R's `p.adjust`. */
-export const adjust = (p: ArrayLike<number>, method: Adjustment): Float64Array => {
-  const n = p.length;
-  const out = new Float64Array(n);
+export const adjust = (probabilities: ArrayLike<number>, method: Adjustment): Float64Array => {
+  const count = probabilities.length;
+  const out = new Float64Array(count);
   if (method === "bonferroni") {
-    for (let i = 0; i < n; i++) out[i] = Math.min(1, n * p[i]!);
+    for (let row = 0; row < count; row++) out[row] = Math.min(1, count * probabilities[row]!);
     return out;
   }
-  const ascending = Array.from({ length: n }, (_, i) => i).sort((i, j) => p[i]! - p[j]!);
+  const ascending = Array.from({ length: count }, (_, row) => row).sort(
+    (row, right) => probabilities[row]! - probabilities[right]!,
+  );
   if (method === "holm") {
     let running = 0;
-    for (let k = 0; k < n; k++) {
-      const i = ascending[k]!;
-      running = Math.max(running, (n - k) * p[i]!);
-      out[i] = Math.min(1, running);
+    for (let inner = 0; inner < count; inner++) {
+      const ascendingEntry = ascending[inner]!;
+      running = Math.max(running, (count - inner) * probabilities[ascendingEntry]!);
+      out[ascendingEntry] = Math.min(1, running);
     }
     return out;
   }
   let harmonic = 1;
   if (method === "benjaminiYekutieli") {
     harmonic = 0;
-    for (let k = 1; k <= n; k++) harmonic += 1 / k;
+    for (let inner = 1; inner <= count; inner++) harmonic += 1 / inner;
   }
   let running = Number.POSITIVE_INFINITY;
-  for (let k = n - 1; k >= 0; k--) {
-    const i = ascending[k]!;
-    const factor = method === "hochberg" ? n - k : (harmonic * n) / (k + 1);
-    running = Math.min(running, factor * p[i]!);
-    out[i] = Math.min(1, running);
+  for (let inner = count - 1; inner >= 0; inner--) {
+    const ascendingEntry = ascending[inner]!;
+    const factor = method === "hochberg" ? count - inner : (harmonic * count) / (inner + 1);
+    running = Math.min(running, factor * probabilities[ascendingEntry]!);
+    out[ascendingEntry] = Math.min(1, running);
   }
   return out;
 };

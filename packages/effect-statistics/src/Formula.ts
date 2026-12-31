@@ -88,12 +88,12 @@ interface Expanded {
 const interning = () => {
   const variables: Array<Kernel.Expr> = [];
   const names: Array<string> = [];
-  const intern = (e: Kernel.Expr): number =>
+  const intern = (expr: Kernel.Expr): number =>
     Option.getOrElse(
-      Array.findFirstIndex(names, (n) => n === Kernel.deparse(e)),
+      Array.findFirstIndex(names, (name) => name === Kernel.deparse(expr)),
       () => {
-        variables.push(e);
-        names.push(Kernel.deparse(e));
+        variables.push(expr);
+        names.push(Kernel.deparse(expr));
         return names.length - 1;
       },
     );
@@ -103,13 +103,13 @@ const interning = () => {
 /** A sub-formula's terms over its own variables, with the intercept on unless removed. */
 const expandSide = (rhs: Kernel.Expr): Expanded => {
   const { variables, names, intern } = interning();
-  const t = Kernel.expand(rhs, intern);
+  const terms = Kernel.expand(rhs, intern);
   return {
     variables,
     names,
-    terms: Kernel.ordered(t.terms),
-    intercept: Option.getOrElse(t.intercept, () => true),
-    bars: t.bars,
+    terms: Kernel.ordered(terms.terms),
+    intercept: Option.getOrElse(terms.intercept, () => true),
+    bars: terms.bars,
   };
 };
 
@@ -120,17 +120,17 @@ const randomTerms = (bars: ReadonlyArray<Kernel.Bar>): Array<Kernel.Bar> =>
       if (!bar.separate) return [{ ...bar, group }];
       const lhs = expandSide(bar.lhs);
       const zero: Kernel.Expr = { _tag: "Num", value: 0, text: "0" };
-      const pieces: Array<Kernel.Expr> = lhs.terms.map((t) => ({
+      const pieces: Array<Kernel.Expr> = lhs.terms.map((term) => ({
         _tag: "Binary",
         op: "+",
         left: zero,
-        right: t
-          .map((v) => lhs.variables[v] ?? zero)
+        right: term
+          .map((value) => lhs.variables[value] ?? zero)
           .reduce((left, right) => ({ _tag: "Binary", op: ":", left, right })),
       }));
       const one: Kernel.Expr = { _tag: "Num", value: 1, text: "1" };
-      return [...(lhs.intercept ? [one] : []), ...pieces].map((l) => ({
-        lhs: l,
+      return [...(lhs.intercept ? [one] : []), ...pieces].map((expr) => ({
+        lhs: expr,
         group,
         separate: false,
       }));
@@ -160,10 +160,10 @@ export const parse = (text: string): Result.Result<Formula, FormulaError> =>
       return {
         text,
         response: Option.map(parsed.response, Kernel.deparse),
-        terms: side.terms.map((t) => t.map((v) => side.names[v] ?? "").join(":")),
+        terms: side.terms.map((term) => term.map((value) => side.names[value] ?? "").join(":")),
         intercept: side.intercept,
         random: randomTerms(side.bars).map(
-          (b) => `${Kernel.deparse(b.lhs)} | ${Kernel.deparse(b.group)}`,
+          (randomTerm) => `${Kernel.deparse(randomTerm.lhs)} | ${Kernel.deparse(randomTerm.group)}`,
         ),
         parsed,
       };
@@ -229,19 +229,29 @@ export interface Design {
   readonly rows: Int32Array;
 }
 
-const groupingOf = (group: Kernel.Expr, evaluate: (e: Kernel.Expr) => Kernel.Value, n: number) => {
-  const factors = Array.map(Kernel.factorsOf(group), (e) => {
-    const v = evaluate(e);
-    return Predicate.isTagged(v, "Factor")
-      ? Array.map(globalThis.Array.from(v.codes), (c) => v.levels[c] ?? "")
-      : Array.map(globalThis.Array.from(v.values), String);
+const groupingOf = (
+  group: Kernel.Expr,
+  evaluate: (e: Kernel.Expr) => Kernel.Value,
+  count: number,
+) => {
+  const factors = Array.map(Kernel.factorsOf(group), (expr) => {
+    const value = evaluate(expr);
+    return Predicate.isTagged(value, "Factor")
+      ? Array.map(globalThis.Array.from(value.codes), (code) => value.levels[code] ?? "")
+      : Array.map(globalThis.Array.from(value.values), String);
   });
-  const labels = Array.makeBy(n, (i) => Array.map(factors, (f) => f[i] ?? "").join(":"));
+  const labels = Array.makeBy(count, (row) =>
+    Array.map(factors, (factor) => factor[row] ?? "").join(":"),
+  );
   const levels = Array.dedupe(Array.sort(labels, Order.String));
-  const index = MutableHashMap.make(...Array.map(levels, (l, k) => [l, k] as const));
+  const index = MutableHashMap.make(
+    ...Array.map(levels, (level, position) => [level, position] as const),
+  );
   return {
     levels,
-    codes: Int32Array.from(labels, (l) => Option.getOrElse(MutableHashMap.get(index, l), () => -1)),
+    codes: Int32Array.from(labels, (line) =>
+      Option.getOrElse(MutableHashMap.get(index, line), () => -1),
+    ),
   };
 };
 
@@ -270,85 +280,87 @@ export const design = (
   data: Data,
   options: DesignOptions = {},
 ): Result.Result<Design, FormulaError> =>
-  Result.flatMap(Predicate.isString(formula) ? parse(formula) : Result.succeed(formula), (f) =>
+  Result.flatMap(Predicate.isString(formula) ? parse(formula) : Result.succeed(formula), (field) =>
     Result.try({
       try: (): Design => {
         const settings: Kernel.Settings = {
           levels: options.levels ?? {},
           contrasts: options.contrasts ?? {},
         };
-        const n = Array.reduce(Record.values(data), -1, (m, c) => Math.max(m, c.length));
-        const fixed = expandSide(f.parsed.rhs);
+        const firstCount = Array.reduce(Record.values(data), -1, (total, value) =>
+          Math.max(total, value.length),
+        );
+        const fixed = expandSide(field.parsed.rhs);
         const bars = randomTerms(fixed.bars);
-        const sides = Array.map(bars, (b) => expandSide(b.lhs));
-        const all = (e: Kernel.Expr) => Kernel.evaluate(e, data, n, settings);
+        const sides = Array.map(bars, (bar) => expandSide(bar.lhs));
+        const all = (expr: Kernel.Expr) => Kernel.evaluate(expr, data, firstCount, settings);
         const used = [
-          ...Option.toArray(f.parsed.response),
+          ...Option.toArray(field.parsed.response),
           ...fixed.variables,
-          ...sides.flatMap((s) => s.variables),
-          ...bars.flatMap((b) => Kernel.factorsOf(b.group)),
+          ...sides.flatMap((side) => side.variables),
+          ...bars.flatMap((bar) => Kernel.factorsOf(bar.group)),
         ];
-        const missing = Array.reduce(used, new Uint8Array(n), (mask, e) => {
-          const v = all(e);
-          if (Predicate.isTagged(v, "Numeric"))
-            Array.forEach(globalThis.Array.from(v.values), (x, i) =>
-              Number.isNaN(x) ? mask.set([1], i) : undefined,
+        const missing = Array.reduce(used, new Uint8Array(firstCount), (mask, expr) => {
+          const value = all(expr);
+          if (Predicate.isTagged(value, "Numeric"))
+            Array.forEach(globalThis.Array.from(value.values), (amount, index) =>
+              Number.isNaN(amount) ? mask.set([1], index) : undefined,
             );
           return mask;
         });
         const rows = Int32Array.from(
           Array.filter(
-            Array.makeBy(Math.max(n, 0), (i) => i),
-            (i) => missing[i] === 0,
+            Array.makeBy(Math.max(firstCount, 0), (row) => row),
+            (row) => missing[row] === 0,
           ),
         );
-        const m = rows.length;
-        const evaluate = (e: Kernel.Expr) => Kernel.subset(all(e), rows);
+        const secondCount = rows.length;
+        const evaluate = (expr: Kernel.Expr) => Kernel.subset(all(expr), rows);
         const matrix = (side: Expanded) =>
           Kernel.modelMatrix(
             side.terms,
             side.intercept,
             Array.map(side.variables, evaluate),
             side.names,
-            m,
+            secondCount,
             settings,
           );
-        const x = matrix(fixed);
-        const random = Array.map(bars, (bar, k): RandomTerm => {
-          const z = matrix(sides[k] ?? expandSide(bar.lhs));
-          const grouping = groupingOf(bar.group, evaluate, m);
+        const matrixResult = matrix(fixed);
+        const random = Array.map(bars, (bar, index): RandomTerm => {
+          const last = matrix(sides[index] ?? expandSide(bar.lhs));
+          const grouping = groupingOf(bar.group, evaluate, secondCount);
           return {
             name: Kernel.deparse(bar.group),
             levels: grouping.codes,
             count: grouping.levels.length,
-            design: Linalg.make(m, z.names.length, z.data),
-            terms: z.names,
+            design: Linalg.make(secondCount, last.names.length, last.data),
+            terms: last.names,
             labels: grouping.levels,
           };
         });
-        const response = Option.map(f.parsed.response, (e) => {
-          const v = evaluate(e);
-          if (Predicate.isTagged(v, "Factor")) {
-            if (v.levels.length !== 2)
+        const response = Option.map(field.parsed.response, (expr) => {
+          const value = evaluate(expr);
+          if (Predicate.isTagged(value, "Factor")) {
+            if (value.levels.length !== 2)
               throw new Kernel.ParseError("a categorical response needs two levels", 0);
-            return Float64Array.from(v.codes);
+            return Float64Array.from(value.codes);
           }
-          return v.values;
+          return value.values;
         });
         return {
-          formula: f,
+          formula: field,
           response,
-          x: Linalg.make(m, x.names.length, x.data),
-          columns: x.names,
-          assign: x.assign,
+          x: Linalg.make(secondCount, matrixResult.names.length, matrixResult.data),
+          columns: matrixResult.names,
+          assign: matrixResult.assign,
           random: Array.sort(
             random,
-            Order.mapInput(Order.flip(Order.Number), (r: RandomTerm) => r.count),
+            Order.mapInput(Order.flip(Order.Number), (randomTerm: RandomTerm) => randomTerm.count),
           ),
           rows,
         };
       },
       catch: (error) =>
-        failure(f.text, error instanceof Kernel.ParseError ? error.reason : String(error)),
+        failure(field.text, error instanceof Kernel.ParseError ? error.reason : String(error)),
     }),
   );

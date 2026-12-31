@@ -14,7 +14,7 @@ catalog:
   "@effect/tsgo": 0.81.1
   # The Effect line: `effect` and `@effect/vitest` share one exact version.
   "@effect/vitest": 4.2.2
-  "@enfect/oxlint": ^0.14.0
+  "@enfect/oxlint": ^0.15.0
   "@types/node": ^26.6.12
   effect: 4.2.2
   fallow: 4.1.0

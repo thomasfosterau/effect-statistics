@@ -21,24 +21,30 @@ describe("Linalg without WebAssembly", () => {
         [13, 11, 10],
         [40, 40, 40],
       ] as const,
-      ([m, k, n]) => {
+      ([value, inner, columns]) => {
         const entries = (rows: number, cols: number, seed: number) =>
           Linalg.make(
             rows,
             cols,
-            Float64Array.from({ length: rows * cols }, (_, i) => Math.sin(seed + i * 1.7)),
+            Float64Array.from({ length: rows * cols }, (_, row) => Math.sin(seed + row * 1.7)),
           );
-        const a = entries(m, k, m);
-        const b = entries(k, n, n);
-        const expected = Float64Array.from({ length: m * n }, (_, ij) =>
+        const firstMatrix = entries(value, inner, value);
+        const secondMatrix = entries(inner, columns, columns);
+        const expected = Float64Array.from({ length: value * columns }, (_, ij) =>
           Array.reduce(
-            Array.range(0, k - 1),
+            Array.range(0, inner - 1),
             0,
-            (s, p) =>
-              s + (a.data[Math.floor(ij / n) * k + p] ?? 0) * (b.data[p * n + (ij % n)] ?? 0),
+            (total, amount) =>
+              total +
+              (firstMatrix.data[Math.floor(ij / columns) * inner + amount] ?? 0) *
+                (secondMatrix.data[amount * columns + (ij % columns)] ?? 0),
           ),
         );
-        assert.deepStrictEqual(Linalg.multiply(a, b).data, expected, `${m} × ${k} by ${k} × ${n}`);
+        assert.deepStrictEqual(
+          Linalg.multiply(firstMatrix, secondMatrix).data,
+          expected,
+          `${value} × ${inner} by ${inner} × ${columns}`,
+        );
       },
     ));
 

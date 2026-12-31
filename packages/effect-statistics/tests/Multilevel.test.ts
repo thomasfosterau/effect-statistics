@@ -9,12 +9,12 @@ import { assertSuccess } from "./helpers/result.ts";
 import { seeded } from "./helpers/source.ts";
 
 /** R's JSON writer unboxes length-one vectors; box them again. */
-const list = (v: number | ReadonlyArray<number>): ReadonlyArray<number> =>
-  Predicate.isNumber(v) ? [v] : v;
+const list = (variance: number | ReadonlyArray<number>): ReadonlyArray<number> =>
+  Predicate.isNumber(variance) ? [variance] : variance;
 
 const rowsOf = (
-  v: ReadonlyArray<number | ReadonlyArray<number>>,
-): ReadonlyArray<ReadonlyArray<number>> => Array.map(v, list);
+  variance: ReadonlyArray<number | ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<number>> => Array.map(variance, list);
 
 const assertRelative = (
   actual: ReadonlyArray<number>,
@@ -22,11 +22,11 @@ const assertRelative = (
   tolerance: number,
   label: string,
 ) =>
-  Array.forEach(expected, (e, i) =>
+  Array.forEach(expected, (exponent, index) =>
     assert.isAtMost(
-      Math.abs((actual[i] ?? Number.NaN) - e),
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]: ${actual[i]} vs ${e}`,
+      Math.abs((actual[index] ?? Number.NaN) - exponent),
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]: ${actual[index]} vs ${exponent}`,
     ),
   );
 
@@ -50,13 +50,18 @@ const assertMatchesLme4 = (fit: Multilevel.Fit, expected: Expected, label: strin
     1e-8,
     `${label} log-likelihood`,
   );
-  Array.forEach(fit.random, (r, k) => {
-    assertRelative(r.standardDeviations, list(expected.sds[k] ?? []), 1e-4, `${label} sd ${k}`);
+  Array.forEach(fit.random, (result, index) => {
     assertRelative(
-      r.modes.flat(),
-      rowsOf(expected.modes[k] ?? []).flat(),
+      result.standardDeviations,
+      list(expected.sds[index] ?? []),
+      1e-4,
+      `${label} sd ${index}`,
+    );
+    assertRelative(
+      result.modes.flat(),
+      rowsOf(expected.modes[index] ?? []).flat(),
       1e-3,
-      `${label} modes ${k}`,
+      `${label} modes ${index}`,
     );
   });
 };
@@ -77,8 +82,8 @@ describe("Multilevel", () => {
 
   it("correlated random slopes match glmer", () => {
     const { slopes } = fixtures;
-    const n = slopes.y.length;
-    const z = Linalg.fromRows(Array.makeBy(n, (i) => [1, slopes.x[i] ?? 0]));
+    const count = slopes.y.length;
+    const rows = Linalg.fromRows(Array.makeBy(count, (row) => [1, slopes.x[row] ?? 0]));
     const fit = assertSuccess(
       Multilevel.fit(
         Linalg.fromRows(slopes.design),
@@ -87,7 +92,7 @@ describe("Multilevel", () => {
           {
             name: "g",
             levels: list(slopes.levels[0] ?? []),
-            design: z,
+            design: rows,
             terms: ["(Intercept)", "x"],
           },
         ],
@@ -142,7 +147,11 @@ describe("Multilevel", () => {
     const draws = fit.draws(seeded(4), 4000);
     const [intercept = 0, slope = 0] = fit.coefficients;
     const [, slopeSe = 0] = fit.standardErrors;
-    const meanOf = Draws.summarise(draws).map((s) => [s.mean, s.standardDeviation, s.mcseMean]);
+    const meanOf = Draws.summarise(draws).map((source) => [
+      source.mean,
+      source.standardDeviation,
+      source.mcseMean,
+    ]);
     const [[mean0 = 0, , mcse0 = 1] = [], [, sd1 = 0] = []] = meanOf;
     assert.closeTo(mean0, intercept, 4 * mcse0);
     assert.closeTo(sd1, slopeSe, 0.1 * slopeSe);

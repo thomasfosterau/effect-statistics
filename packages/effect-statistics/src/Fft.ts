@@ -75,16 +75,16 @@ export const inverse = (re: ArrayLike<number>, im: ArrayLike<number>): Complex =
  * @category transforms
  * @since 0.3.0
  */
-export const realForward = (x: ArrayLike<number>): Complex => {
-  const n = x.length;
-  if (n >= 2 && n % 2 === 0) return Kernel.realForwardEven(x, n);
-  const full = Kernel.transformed(x, [], Kernel.forward);
-  const half = Math.floor(n / 2) + 1;
+export const realForward = (design: ArrayLike<number>): Complex => {
+  const count = design.length;
+  if (count >= 2 && count % 2 === 0) return Kernel.realForwardEven(design, count);
+  const full = Kernel.transformed(design, [], Kernel.forward);
+  const half = Math.floor(count / 2) + 1;
   return { re: full.re.slice(0, half), im: full.im.slice(0, half) };
 };
 
 /**
- * The real signal of length `n` (default 2(m − 1)) with the given
+ * The real signal of length `product` (default 2(m − 1)) with the given
  * non-negative frequencies, as NumPy's `irfft`.
  *
  * @example
@@ -100,15 +100,16 @@ export const realForward = (x: ArrayLike<number>): Complex => {
 export const realInverse = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
-  n = 2 * (re.length - 1),
+  product = 2 * (re.length - 1),
 ): Float64Array => {
-  if (n >= 2 && n % 2 === 0) return Kernel.realInverseEven(re, im, n, 1 / n);
-  const full = Kernel.hermitian(re, im, n);
+  if (product >= 2 && product % 2 === 0)
+    return Kernel.realInverseEven(re, im, product, 1 / product);
+  const full = Kernel.hermitian(re, im, product);
   return inverse(full.re, full.im).re;
 };
 
 /**
- * The full linear convolution of `a` and `b` (length a + b − 1) through the
+ * The full linear convolution of `left` and `right` (length a + b − 1) through the
  * FFT, as NumPy's `convolve(a, b)`.
  *
  * @example
@@ -121,19 +122,19 @@ export const realInverse = (
  * @category convolution
  * @since 0.3.0
  */
-export const convolve = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
-  const length = a.length + b.length - 1;
+export const convolve = (left: ArrayLike<number>, right: ArrayLike<number>): Float64Array => {
+  const length = left.length + right.length - 1;
   if (length <= 1) {
-    return Float64Array.of((a[0] ?? 0) * (b[0] ?? 0)).subarray(0, Math.max(length, 0));
+    return Float64Array.of((left[0] ?? 0) * (right[0] ?? 0)).subarray(0, Math.max(length, 0));
   }
   // An even 2ᵃ3ᵇ5ᶜ: its real transform is a smooth complex one of half the length.
   const size = 2 * Kernel.smooth(Math.ceil(length / 2));
   // Measured costs in ns: about 1.9 per multiply-add, 3.5 · size · log₂ size for the three transforms.
-  if (1.9 * a.length * b.length < 3.5 * size * Math.log2(size) + 5000) {
-    return Kernel.convolveDirect(a, b);
+  if (1.9 * left.length * right.length < 3.5 * size * Math.log2(size) + 5000) {
+    return Kernel.convolveDirect(left, right);
   }
-  const fa = Kernel.realForwardEven(a, size);
-  const fb = Kernel.realForwardEven(b, size);
+  const fa = Kernel.realForwardEven(left, size);
+  const fb = Kernel.realForwardEven(right, size);
   Kernel.multiply(fa, fb);
   return Kernel.realInverseEven(fa.re, fa.im, size, 1 / size, length);
 };

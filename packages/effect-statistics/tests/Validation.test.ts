@@ -14,23 +14,23 @@ const assertAll = (
   tolerance: number,
   label: string,
 ) =>
-  Array.forEach(expected, (e, i) =>
-    assertClose(actual[i] ?? Number.NaN, e, tolerance, `${label} ${i}`),
+  Array.forEach(expected, (exponent, index) =>
+    assertClose(actual[index] ?? Number.NaN, exponent, tolerance, `${label} ${index}`),
   );
 
 // The fixture's deterministic posterior: the same draws R used.
 const logLik = (() => {
   const rows = Array.makeBy(fx.S, (index) => {
-    const s = index + 1;
-    const mu = 1 + 0.25 * Special.normalQuantile((s * 0.6180339887498949) % 1);
-    const sigma = Math.exp(0.15 * Special.normalQuantile((s * 0.41421356237309515) % 1));
+    const sum = index + 1;
+    const mu = 1 + 0.25 * Special.normalQuantile((sum * 0.6180339887498949) % 1);
+    const sigma = Math.exp(0.15 * Special.normalQuantile((sum * 0.41421356237309515) % 1));
     return Array.map(
       fx.y,
-      (y) => -0.5 * ((y - mu) / sigma) ** 2 - Math.log(sigma) - 0.9189385332046728,
+      (yEntry) => -0.5 * ((yEntry - mu) / sigma) ** 2 - Math.log(sigma) - 0.9189385332046728,
     );
   });
   return Draws.fromRows(
-    Array.map(fx.y, (_, i) => `y${i}`),
+    Array.map(fx.y, (_, index) => `y${index}`),
     rows,
   );
 })();
@@ -68,7 +68,7 @@ describe("PSIS-LOO", () => {
 
   it("psis matches loo::psis weights", () => {
     const column = Draws.values(logLik, "y19");
-    const result = Validation.psis(column.map((v) => -v));
+    const result = Validation.psis(column.map((variance) => -variance));
     assertAll(result.logWeights, fx.psis20.logWeights, 1e-9, "log weights");
     assertClose(result.paretoK, fx.psis20.k, 1e-8, "k");
   });
@@ -82,48 +82,50 @@ it("WAIC matches loo::waic", () => {
 });
 
 it("a model compared with itself differs by nothing", () => {
-  const a = Validation.waic(logLik);
-  assert.deepStrictEqual(Validation.difference(a, a), { difference: 0, standardError: 0 });
+  const elpd = Validation.waic(logLik);
+  assert.deepStrictEqual(Validation.difference(elpd, elpd), { difference: 0, standardError: 0 });
 });
 
 describe("cross-validation", () => {
-  const y = fx.y;
+  const fxY = fx.y;
   const normalFit = (train: Int32Array, test: Int32Array) => {
     const mean =
-      Array.reduce(globalThis.Array.from(train), 0, (s, i) => s + (y[i] ?? 0)) / train.length;
+      Array.reduce(globalThis.Array.from(train), 0, (total, row) => total + (fxY[row] ?? 0)) /
+      train.length;
     return globalThis.Array.from(
       test,
-      (i) => -0.5 * ((y[i] ?? 0) - mean) ** 2 - 0.9189385332046728,
+      (row) => -0.5 * ((fxY[row] ?? 0) - mean) ** 2 - 0.9189385332046728,
     );
   };
 
   it("leave-one-out by labels equals the closed form", () => {
-    const n = y.length;
-    const total = Array.reduce(y, 0, (s, v) => s + v);
+    const count = fxY.length;
+    const total = Array.reduce(fxY, 0, (spread, variance) => spread + variance);
     const expected = Array.reduce(
-      y,
+      fxY,
       0,
-      (s, v) => s - 0.5 * (v - (total - v) / (n - 1)) ** 2 - 0.9189385332046728,
+      (spread, variance) =>
+        spread - 0.5 * (variance - (total - variance) / (count - 1)) ** 2 - 0.9189385332046728,
     );
     const result = Validation.crossValidate(
-      Array.makeBy(n, (i) => i),
+      Array.makeBy(count, (row) => row),
       normalFit,
     );
     assertClose(result.elpd, expected, 1e-12, "elpd");
   });
 
   it("holds out each fold once", () => {
-    const seen = new Int32Array(y.length);
-    Validation.crossValidate(Validation.systematicFolds(y.length, 4), (train, test) => {
-      assert.strictEqual(train.length + test.length, y.length);
-      test.forEach((i) => {
-        seen[i] = (seen[i] ?? 0) + 1;
+    const seen = new Int32Array(fxY.length);
+    Validation.crossValidate(Validation.systematicFolds(fxY.length, 4), (train, test) => {
+      assert.strictEqual(train.length + test.length, fxY.length);
+      test.forEach((row) => {
+        seen[row] = (seen[row] ?? 0) + 1;
       });
       return normalFit(train, test);
     });
     assert.deepStrictEqual(
       globalThis.Array.from(seen),
-      Array.makeBy(y.length, () => 1),
+      Array.makeBy(fxY.length, () => 1),
     );
   });
 });

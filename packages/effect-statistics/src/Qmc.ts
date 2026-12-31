@@ -83,15 +83,22 @@ export const sobol = (
   if (!(Number.isInteger(dimension) && dimension >= 1 && dimension <= Kernel.SOBOL_DIMENSIONS)) {
     throw new QmcError({ reason: `Sobol needs 1 to ${Kernel.SOBOL_DIMENSIONS} dimensions` });
   }
-  const v = Kernel.directions(dimension);
+  const directionsResult = Kernel.directions(dimension);
   const shift =
     options.scramble === undefined
       ? new Uint32Array(dimension)
-      : Kernel.scramble(v, dimension, options.scramble);
+      : Kernel.scramble(directionsResult, dimension, options.scramble);
   return {
     dimension,
     points: (from, count) =>
-      Kernel.sobolPoints(v, shift, dimension, from, count, new Float64Array(count * dimension)),
+      Kernel.sobolPoints(
+        directionsResult,
+        shift,
+        dimension,
+        from,
+        count,
+        new Float64Array(count * dimension),
+      ),
   };
 };
 
@@ -115,14 +122,14 @@ export const halton = (dimension: number): Sequence => {
   return {
     dimension,
     points: (from, count) =>
-      Float64Array.from({ length: count * dimension }, (_, k) =>
-        Kernel.radicalInverse(from + Math.floor(k / dimension), bases[k % dimension] ?? 2),
+      Float64Array.from({ length: count * dimension }, (_, index) =>
+        Kernel.radicalInverse(from + Math.floor(index / dimension), bases[index % dimension] ?? 2),
       ),
   };
 };
 
 /**
- * A Latin hypercube sample of `n` points: each dimension's n equal strata
+ * A Latin hypercube sample of `count` points: each dimension's n equal strata
  * hold one point each, in a random order. Points sit uniformly within their
  * cells, or at the centres with `centered`, as SciPy's `qmc.LatinHypercube`.
  *
@@ -138,27 +145,27 @@ export const halton = (dimension: number): Sequence => {
  * @since 0.3.0
  */
 export const latinHypercube = (
-  n: number,
+  count: number,
   dimension: number,
   source: Source,
   options: { readonly centered?: boolean } = {},
 ): Float64Array => {
   const columns = Array.makeBy(dimension, () => {
-    const order = Array.makeBy(n, (i) => i);
+    const order = Array.makeBy(count, (row) => row);
     Array.forEach(
-      Array.makeBy(n - 1, (k) => n - 1 - k),
-      (i) => {
-        const j = Math.floor(source.nextDouble() * (i + 1));
-        const t = order[i] ?? 0;
-        order[i] = order[j] ?? 0;
-        order[j] = t;
+      Array.makeBy(count - 1, (index) => count - 1 - index),
+      (row) => {
+        const whole = Math.floor(source.nextDouble() * (row + 1));
+        const orderEntry = order[row] ?? 0;
+        order[row] = order[whole] ?? 0;
+        order[whole] = orderEntry;
       },
     );
     return order;
   });
-  return Float64Array.from({ length: n * dimension }, (_, k) => {
-    const cell = columns[k % dimension]?.[Math.floor(k / dimension)] ?? 0;
-    return (cell + (options.centered === true ? 0.5 : source.nextDouble())) / n;
+  return Float64Array.from({ length: count * dimension }, (_, index) => {
+    const cell = columns[index % dimension]?.[Math.floor(index / dimension)] ?? 0;
+    return (cell + (options.centered === true ? 0.5 : source.nextDouble())) / count;
   });
 };
 
@@ -225,9 +232,9 @@ export const stream =
         if (state.next >= point.length) {
           throw new QmcError({ reason: `point ${draw} has only ${point.length} coordinates` });
         }
-        const u = point[state.next] ?? 0;
+        const pointEntry = point[state.next] ?? 0;
         state.next += 1;
-        return u;
+        return pointEntry;
       },
     };
   };

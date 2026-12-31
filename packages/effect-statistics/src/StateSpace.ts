@@ -110,52 +110,53 @@ const fail = (reason: string): never => {
   throw new Linalg.DimensionError({ operation: "StateSpace", reason });
 };
 
-const square = (name: string, matrix: Linalg.Matrix, m: number): Float64Array => {
-  if (matrix.rows !== m || matrix.cols !== m) fail(`${name} must be ${m} × ${m}`);
+const square = (name: string, matrix: Linalg.Matrix, size: number): Float64Array => {
+  if (matrix.rows !== size || matrix.cols !== size) fail(`${name} must be ${size} × ${size}`);
   return matrix.data;
 };
 
-const vector = (name: string, m: number, values?: ArrayLike<number>): Float64Array => {
-  if (values !== undefined && values.length !== m) fail(`${name} must have ${m} entries`);
-  return Float64Array.from({ length: m }, (_, i) => values?.[i] ?? 0);
+const vector = (name: string, size: number, values?: ArrayLike<number>): Float64Array => {
+  if (values !== undefined && values.length !== size) fail(`${name} must have ${size} entries`);
+  return Float64Array.from({ length: size }, (_, row) => values?.[row] ?? 0);
 };
 
 const compile = (model: Model): Kernel.Model => {
-  const m = model.transition.rows;
+  const rows = model.transition.rows;
   return {
-    m,
-    transition: square("transition", model.transition, m),
-    intercept: vector("stateIntercept", m, model.stateIntercept),
-    covariance: square("stateCovariance", model.stateCovariance, m),
-    initialMean: vector("initialMean", m, model.initialMean),
-    initialCovariance: square("initialCovariance", model.initialCovariance, m),
+    m: rows,
+    transition: square("transition", model.transition, rows),
+    intercept: vector("stateIntercept", rows, model.stateIntercept),
+    covariance: square("stateCovariance", model.stateCovariance, rows),
+    initialMean: vector("initialMean", rows, model.initialMean),
+    initialCovariance: square("initialCovariance", model.initialCovariance, rows),
   };
 };
 
-const byStep = Order.mapInput(Order.Number, (o: Observation) => o.step);
+const byStep = Order.mapInput(Order.Number, (observation: Observation) => observation.step);
 
 const compileObservations = (
-  m: number,
+  size: number,
   steps: number,
   observations: ReadonlyArray<Observation>,
 ): Kernel.Observations => {
   const sorted = Array.sort(observations, byStep);
   const count = sorted.length;
-  const loading = new Float64Array(count * m);
-  Array.forEach(sorted, (o, k) => {
-    if (!Number.isInteger(o.step) || o.step < 0 || o.step >= steps) {
-      fail(`observation step ${o.step} outside [0, ${steps})`);
+  const loading = new Float64Array(count * size);
+  Array.forEach(sorted, (observation, index) => {
+    if (!Number.isInteger(observation.step) || observation.step < 0 || observation.step >= steps) {
+      fail(`observation step ${observation.step} outside [0, ${steps})`);
     }
-    if (o.loading.length !== m) fail(`an observation's loading must have ${m} entries`);
-    loading.set(globalThis.Array.from(o.loading), k * m);
+    if (observation.loading.length !== size)
+      fail(`an observation's loading must have ${size} entries`);
+    loading.set(globalThis.Array.from(observation.loading), index * size);
   });
   return {
     count,
-    step: Int32Array.from(sorted, (o) => o.step),
+    step: Int32Array.from(sorted, (observation) => observation.step),
     loading,
-    value: Float64Array.from(sorted, (o) => o.value),
-    variance: Float64Array.from(sorted, (o) => o.variance),
-    offset: Float64Array.from(sorted, (o) => o.offset ?? 0),
+    value: Float64Array.from(sorted, (observation) => observation.value),
+    variance: Float64Array.from(sorted, (observation) => observation.variance),
+    offset: Float64Array.from(sorted, (observation) => observation.offset ?? 0),
   };
 };
 
@@ -177,10 +178,15 @@ const run = (model: Model, steps: number, observations: ReadonlyArray<Observatio
   return { compiled, obs, kernel: Kernel.filter(compiled, steps, obs) };
 };
 
-const toFiltered = (f: Kernel.Filtered): Filtered => ({
-  predicted: states(f.steps + 1, f.m, f.predictedMean, f.predictedCovariance),
-  filtered: states(f.steps, f.m, f.filteredMean, f.filteredCovariance),
-  logLikelihood: f.logLikelihood,
+const toFiltered = (filtered: Kernel.Filtered): Filtered => ({
+  predicted: states(
+    filtered.steps + 1,
+    filtered.m,
+    filtered.predictedMean,
+    filtered.predictedCovariance,
+  ),
+  filtered: states(filtered.steps, filtered.m, filtered.filteredMean, filtered.filteredCovariance),
+  logLikelihood: filtered.logLikelihood,
 });
 
 /**
@@ -234,8 +240,11 @@ export const smooth = (
   observations: ReadonlyArray<Observation>,
 ): Smoothed => {
   const { compiled, kernel, obs } = run(model, steps, observations);
-  const s = Kernel.smooth(compiled, obs, kernel);
-  return { ...toFiltered(kernel), smoothed: states(steps, compiled.m, s.mean, s.covariance) };
+  const smoothed = Kernel.smooth(compiled, obs, kernel);
+  return {
+    ...toFiltered(kernel),
+    smoothed: states(steps, compiled.m, smoothed.mean, smoothed.covariance),
+  };
 };
 
 /**
@@ -260,23 +269,27 @@ export const smooth = (
  */
 export const forecast = (model: Model, filtered: Filtered, horizon: number): States => {
   const compiled = compile(model);
-  const { m } = compiled;
+  const { m: size } = compiled;
   const { predicted } = filtered;
   const last = predicted.steps - 1;
-  const mean = new Float64Array(horizon * m);
-  const covariance = new Float64Array(horizon * m * m);
+  const mean = new Float64Array(horizon * size);
+  const covariance = new Float64Array(horizon * size * size);
   if (horizon > 0) {
-    mean.set(predicted.mean.subarray(last * m, (last + 1) * m));
-    covariance.set(predicted.covariance.subarray(last * m * m, (last + 1) * m * m));
+    mean.set(predicted.mean.subarray(last * size, (last + 1) * size));
+    covariance.set(predicted.covariance.subarray(last * size * size, (last + 1) * size * size));
   }
   const propagated = Kernel.filter(
-    { ...compiled, initialMean: mean.slice(0, m), initialCovariance: covariance.slice(0, m * m) },
+    {
+      ...compiled,
+      initialMean: mean.slice(0, size),
+      initialCovariance: covariance.slice(0, size * size),
+    },
     Math.max(0, horizon - 1),
-    compileObservations(m, 0, []),
+    compileObservations(size, 0, []),
   );
-  mean.set(propagated.predictedMean.subarray(0, horizon * m));
-  covariance.set(propagated.predictedCovariance.subarray(0, horizon * m * m));
-  return states(horizon, m, mean, covariance);
+  mean.set(propagated.predictedMean.subarray(0, horizon * size));
+  covariance.set(propagated.predictedCovariance.subarray(0, horizon * size * size));
+  return states(horizon, size, mean, covariance);
 };
 
 /**
@@ -291,7 +304,7 @@ export interface Series {
 }
 
 /**
- * State component `i`'s mean and standard deviation at every step.
+ * State component `row`'s mean and standard deviation at every step.
  *
  * @example
  * ```ts
@@ -305,12 +318,20 @@ export interface Series {
  * @category accessors
  * @since 0.2.0
  */
-export const series = (estimates: States, i: number): Series => {
-  const m = estimates.dimension;
+export const series = (estimates: States, row: number): Series => {
+  const dimension = estimates.dimension;
   return {
-    mean: Float64Array.from({ length: estimates.steps }, (_, t) => estimates.mean[t * m + i] ?? 0),
-    standardDeviation: Float64Array.from({ length: estimates.steps }, (_, t) =>
-      Math.sqrt(Math.max(0, estimates.covariance[t * m * m + i * m + i] ?? 0)),
+    mean: Float64Array.from(
+      { length: estimates.steps },
+      (_, index) => estimates.mean[index * dimension + row] ?? 0,
+    ),
+    standardDeviation: Float64Array.from({ length: estimates.steps }, (_, index) =>
+      Math.sqrt(
+        Math.max(
+          0,
+          estimates.covariance[index * dimension * dimension + row * dimension + row] ?? 0,
+        ),
+      ),
     ),
   };
 };
@@ -351,17 +372,17 @@ export interface LocalLevelOptions {
  */
 export const localLevel = (options: LocalLevelOptions): Model => {
   const houses = options.houses ?? 0;
-  const m = 1 + houses;
-  const noise = new Float64Array(m);
+  const sum = 1 + houses;
+  const noise = new Float64Array(sum);
   noise[0] = options.levelVariance;
-  const prior = new Float64Array(m).fill(options.houseVariance ?? 0);
+  const prior = new Float64Array(sum).fill(options.houseVariance ?? 0);
   prior[0] = options.initialVariance;
-  const intercept = new Float64Array(m);
+  const intercept = new Float64Array(sum);
   intercept[0] = options.drift ?? 0;
-  const initialMean = new Float64Array(m);
+  const initialMean = new Float64Array(sum);
   initialMean[0] = options.initialMean;
   return {
-    transition: Linalg.identity(m),
+    transition: Linalg.identity(sum),
     stateCovariance: Linalg.diagonal(noise),
     stateIntercept: intercept,
     initialMean,
@@ -455,16 +476,16 @@ export const fit = (
   start: ArrayLike<number>,
   options: Optimise.GradientOptions = {},
 ): Result.Result<Fit, Optimise.NotConvergedError> => {
-  const negative = (x: Float64Array) => {
-    const { model, observations } = build(x);
+  const negative = (design: Float64Array) => {
+    const { model, observations } = build(design);
     const ll = run(model, steps, observations).kernel.logLikelihood;
     return Number.isFinite(ll) ? -ll : Number.POSITIVE_INFINITY;
   };
   return Result.map(
     Optimise.lbfgs(
-      (x, gradient) => {
-        gradient.set(Optimise.numericalGradient(negative, x));
-        return negative(x);
+      (design, gradient) => {
+        gradient.set(Optimise.numericalGradient(negative, design));
+        return negative(design);
       },
       start,
       options,

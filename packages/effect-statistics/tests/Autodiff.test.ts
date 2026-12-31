@@ -10,11 +10,17 @@ import { assertSuccess } from "./helpers/result.ts";
 type Recorded = (t: Autodiff.Tape, inputs: ReadonlyArray<Autodiff.Var>) => Autodiff.Var;
 
 /** Central differences of `f` at `x`, with steps scaled to each coordinate. */
-const finiteDifferences = (f: (x: ReadonlyArray<number>) => number, x: ReadonlyArray<number>) =>
-  x.map((xi, i) => {
-    const h = 1e-5 * Math.max(1, Math.abs(xi));
-    const at = (d: number) => f(x.map((v, j) => (j === i ? v + d : v)));
-    return (at(h) - at(-h)) / (2 * h);
+const finiteDifferences = (
+  transform: (x: ReadonlyArray<number>) => number,
+  value: ReadonlyArray<number>,
+) =>
+  value.map((xi, index) => {
+    const product = 1e-5 * Math.max(1, Math.abs(xi));
+    const at = (dimensions: number) =>
+      transform(
+        value.map((variance, column) => (column === index ? variance + dimensions : variance)),
+      );
+    return (at(product) - at(-product)) / (2 * product);
   });
 
 /** The recorded function's value equals `reference` and its gradient matches `reference`'s finite differences. */
@@ -27,16 +33,21 @@ const assertGradient = (
   const { gradient, value } = Autodiff.gradient(recorded, at);
   const expected = reference(at);
   assert.closeTo(value, expected, 1e-12 * Math.max(1, Math.abs(expected)), `${label} value`);
-  Array.forEach(finiteDifferences(reference, at), (d, i) =>
-    assert.closeTo(gradient[i] ?? Number.NaN, d, 1e-6 * Math.max(1, Math.abs(d)), `${label} ∂${i}`),
+  Array.forEach(finiteDifferences(reference, at), (finiteDifference, index) =>
+    assert.closeTo(
+      gradient[index] ?? Number.NaN,
+      finiteDifference,
+      1e-6 * Math.max(1, Math.abs(finiteDifference)),
+      `${label} ∂${index}`,
+    ),
   );
 };
 
-const c = (t: Autodiff.Tape, x: number) => t.constant(x);
+const callback = (tape: Autodiff.Tape, value: number) => tape.constant(value);
 
 /** The `i`-th input. */
-const at = (t: Autodiff.Tape, inputs: ReadonlyArray<Autodiff.Var>, i: number) =>
-  inputs[i] ?? t.constant(Number.NaN);
+const at = (tape: Autodiff.Tape, inputs: ReadonlyArray<Autodiff.Var>, row: number) =>
+  inputs[row] ?? tape.constant(Number.NaN);
 
 describe("Autodiff", () => {
   it("differentiates every operation", () => {
@@ -48,33 +59,33 @@ describe("Autodiff", () => {
         number,
       ]
     > = [
-      ["neg", (t, a) => t.neg(a), (x) => -x, 0.7],
-      ["exp", (t, a) => t.exp(a), Math.exp, 0.7],
-      ["log", (t, a) => t.log(a), Math.log, 0.7],
-      ["log1p", (t, a) => t.log1p(a), Math.log1p, -0.3],
-      ["expm1", (t, a) => t.expm1(a), Math.expm1, 0.4],
-      ["sqrt", (t, a) => t.sqrt(a), Math.sqrt, 2.5],
-      ["square", (t, a) => t.square(a), (x) => x * x, -1.5],
-      ["sin", (t, a) => t.sin(a), Math.sin, 1.1],
-      ["cos", (t, a) => t.cos(a), Math.cos, 1.1],
-      ["tanh", (t, a) => t.tanh(a), Math.tanh, 0.6],
-      ["abs", (t, a) => t.abs(a), Math.abs, -2],
-      ["expit", (t, a) => t.expit(a), Special.expit, -1.3],
-      ["log1pExp", (t, a) => t.log1pExp(a), Special.log1pExp, 2.2],
-      ["logGamma", (t, a) => t.logGamma(a), Special.logGamma, 3.3],
-      ["digamma", (t, a) => t.digamma(a), Special.digamma, 0.8],
-      ["erf", (t, a) => t.erf(a), Special.erf, 0.5],
-      ["normalCdf", (t, a) => t.normalCdf(a), Special.normalCdf, -1.2],
-      ["addConstant", (t, a) => t.addConstant(a, 4), (x) => x + 4, 1],
-      ["scale", (t, a) => t.scale(a, -3), (x) => -3 * x, 1],
-      ["powConstant", (t, a) => t.powConstant(a, 2.5), (x) => x ** 2.5, 1.7],
+      ["neg", (tape, value) => tape.neg(value), (value) => -value, 0.7],
+      ["exp", (tape, value) => tape.exp(value), Math.exp, 0.7],
+      ["log", (tape, value) => tape.log(value), Math.log, 0.7],
+      ["log1p", (tape, value) => tape.log1p(value), Math.log1p, -0.3],
+      ["expm1", (tape, value) => tape.expm1(value), Math.expm1, 0.4],
+      ["sqrt", (tape, value) => tape.sqrt(value), Math.sqrt, 2.5],
+      ["square", (tape, value) => tape.square(value), (value) => value * value, -1.5],
+      ["sin", (tape, value) => tape.sin(value), Math.sin, 1.1],
+      ["cos", (tape, value) => tape.cos(value), Math.cos, 1.1],
+      ["tanh", (tape, value) => tape.tanh(value), Math.tanh, 0.6],
+      ["abs", (tape, value) => tape.abs(value), Math.abs, -2],
+      ["expit", (tape, value) => tape.expit(value), Special.expit, -1.3],
+      ["log1pExp", (tape, value) => tape.log1pExp(value), Special.log1pExp, 2.2],
+      ["logGamma", (tape, value) => tape.logGamma(value), Special.logGamma, 3.3],
+      ["digamma", (tape, value) => tape.digamma(value), Special.digamma, 0.8],
+      ["erf", (tape, value) => tape.erf(value), Special.erf, 0.5],
+      ["normalCdf", (tape, value) => tape.normalCdf(value), Special.normalCdf, -1.2],
+      ["addConstant", (tape, value) => tape.addConstant(value, 4), (value) => value + 4, 1],
+      ["scale", (tape, value) => tape.scale(value, -3), (value) => -3 * value, 1],
+      ["powConstant", (tape, value) => tape.powConstant(value, 2.5), (value) => value ** 2.5, 1.7],
     ];
-    Array.forEach(unary, ([name, op, f, x]) =>
+    Array.forEach(unary, ([name, op, transform, value]) =>
       assertGradient(
         name,
-        (t, v) => op(t, at(t, v, 0)),
-        ([v = 0]) => f(v),
-        [x],
+        (tape, vars) => op(tape, at(tape, vars, 0)),
+        ([variance = 0]) => transform(variance),
+        [value],
       ),
     );
     const binary: ReadonlyArray<
@@ -84,35 +95,60 @@ describe("Autodiff", () => {
         (a: number, b: number) => number,
       ]
     > = [
-      ["add", (t, a, b) => t.add(a, b), (a, b) => a + b],
-      ["sub", (t, a, b) => t.sub(a, b), (a, b) => a - b],
-      ["mul", (t, a, b) => t.mul(a, b), (a, b) => a * b],
-      ["div", (t, a, b) => t.div(a, b), (a, b) => a / b],
-      ["pow", (t, a, b) => t.pow(a, b), (a, b) => a ** b],
-      ["logBeta", (t, a, b) => t.logBeta(a, b), Special.logBeta],
+      [
+        "add",
+        (tape, firstVar, secondVar) => tape.add(firstVar, secondVar),
+        (left, right) => left + right,
+      ],
+      [
+        "sub",
+        (tape, firstVar, secondVar) => tape.sub(firstVar, secondVar),
+        (left, right) => left - right,
+      ],
+      [
+        "mul",
+        (tape, firstVar, secondVar) => tape.mul(firstVar, secondVar),
+        (left, right) => left * right,
+      ],
+      [
+        "div",
+        (tape, firstVar, secondVar) => tape.div(firstVar, secondVar),
+        (left, right) => left / right,
+      ],
+      [
+        "pow",
+        (tape, firstVar, secondVar) => tape.pow(firstVar, secondVar),
+        (left, right) => left ** right,
+      ],
+      [
+        "logBeta",
+        (tape, firstVar, secondVar) => tape.logBeta(firstVar, secondVar),
+        Special.logBeta,
+      ],
     ];
-    Array.forEach(binary, ([name, op, f]) =>
+    Array.forEach(binary, ([name, op, transform]) =>
       assertGradient(
         name,
-        (t, v) => op(t, at(t, v, 0), at(t, v, 1)),
-        ([a = 0, b = 0]) => f(a, b),
+        (tape, vars) => op(tape, at(tape, vars, 0), at(tape, vars, 1)),
+        ([first = 0, second = 0]) => transform(first, second),
         [1.7, 2.3],
       ),
     );
     const xs = [0.3, -1.2, 2.5, 0.8];
     assertGradient(
       "sum",
-      (t, v) => t.sum(v),
-      (v) => v.reduce((s, x) => s + x, 0),
+      (tape, vars) => tape.sum(vars),
+      (variance) => variance.reduce((total, value) => total + value, 0),
       xs,
     );
     assertGradient(
       "dot",
-      (t, v) => t.dot(v.slice(0, 2), v.slice(2)),
-      ([a = 0, b = 0, p = 0, q = 0]) => a * p + b * q,
+      (tape, vars) => tape.dot(vars.slice(0, 2), vars.slice(2)),
+      ([first = 0, second = 0, probability = 0, quantile = 0]) =>
+        first * probability + second * quantile,
       xs,
     );
-    assertGradient("logSumExp", (t, v) => t.logSumExp(v), Special.logSumExp, xs);
+    assertGradient("logSumExp", (tape, vars) => tape.logSumExp(vars), Special.logSumExp, xs);
   });
 
   it("matches finite differences on every distribution's log density", () => {
@@ -121,80 +157,106 @@ describe("Autodiff", () => {
     > = [
       [
         "normal",
-        (t, v) => Autodiff.normalLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, m = 0, s = 0]) => Distribution.normal(m, s).logDensity(x),
+        (tape, vars) =>
+          Autodiff.normalLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1), at(tape, vars, 2)),
+        ([amount = 0, mean = 0, spread = 0]) =>
+          Distribution.normal(mean, spread).logDensity(amount),
         [1.3, 0.4, 1.7],
       ],
       [
         "lognormal",
-        (t, v) => Autodiff.lognormalLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, m = 0, s = 0]) => Distribution.lognormal(m, s).logDensity(x),
+        (tape, vars) =>
+          Autodiff.lognormalLogDensity(
+            tape,
+            at(tape, vars, 0),
+            at(tape, vars, 1),
+            at(tape, vars, 2),
+          ),
+        ([amount = 0, mean = 0, spread = 0]) =>
+          Distribution.lognormal(mean, spread).logDensity(amount),
         [2.1, 0.3, 0.8],
       ],
       [
         "exponential",
-        (t, v) => Autodiff.exponentialLogDensity(t, at(t, v, 0), at(t, v, 1)),
-        ([x = 0, r = 0]) => Distribution.exponential(r).logDensity(x),
+        (tape, vars) => Autodiff.exponentialLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1)),
+        ([amount = 0, correlation = 0]) => Distribution.exponential(correlation).logDensity(amount),
         [0.7, 1.8],
       ],
       [
         "uniform",
-        (t, v) => Autodiff.uniformLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, a = 0, b = 0]) => Distribution.uniform(a, b).logDensity(x),
+        (tape, vars) =>
+          Autodiff.uniformLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1), at(tape, vars, 2)),
+        ([amount = 0, first = 0, second = 0]) =>
+          Distribution.uniform(first, second).logDensity(amount),
         [0.5, -1, 2],
       ],
       [
         "gamma",
-        (t, v) => Autodiff.gammaLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, k = 0, s = 0]) => Distribution.gamma(k, s).logDensity(x),
+        (tape, vars) =>
+          Autodiff.gammaLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1), at(tape, vars, 2)),
+        ([amount = 0, component = 0, spread = 0]) =>
+          Distribution.gamma(component, spread).logDensity(amount),
         [2.5, 3.2, 0.9],
       ],
       [
         "beta",
-        (t, v) => Autodiff.betaLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, a = 0, b = 0]) => Distribution.beta(a, b).logDensity(x),
+        (tape, vars) =>
+          Autodiff.betaLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1), at(tape, vars, 2)),
+        ([amount = 0, first = 0, second = 0]) =>
+          Distribution.beta(first, second).logDensity(amount),
         [0.35, 2.4, 3.1],
       ],
       [
         "studentT",
-        (t, v) =>
-          Autodiff.studentTLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2), at(t, v, 3)),
-        ([x = 0, n = 0, m = 0, s = 0]) => Distribution.studentT(n, m, s).logDensity(x),
+        (tape, vars) =>
+          Autodiff.studentTLogDensity(
+            tape,
+            at(tape, vars, 0),
+            at(tape, vars, 1),
+            at(tape, vars, 2),
+            at(tape, vars, 3),
+          ),
+        ([amount = 0, count = 0, mean = 0, spread = 0]) =>
+          Distribution.studentT(count, mean, spread).logDensity(amount),
         [1.1, 4.5, -0.3, 1.4],
       ],
       [
         "pareto",
-        (t, v) => Autodiff.paretoLogDensity(t, at(t, v, 0), at(t, v, 1), at(t, v, 2)),
-        ([x = 0, a = 0, s = 0]) => Distribution.pareto(a, s).logDensity(x),
+        (tape, vars) =>
+          Autodiff.paretoLogDensity(tape, at(tape, vars, 0), at(tape, vars, 1), at(tape, vars, 2)),
+        ([amount = 0, innerAmount = 0, spread = 0]) =>
+          Distribution.pareto(innerAmount, spread).logDensity(amount),
         [3.5, 2.2, 1.3],
       ],
       [
         "poisson",
-        (t, v) => Autodiff.poissonLogDensity(t, 4, at(t, v, 0)),
-        ([l = 0]) => Distribution.poisson(l).logDensity(4),
+        (tape, vars) => Autodiff.poissonLogDensity(tape, 4, at(tape, vars, 0)),
+        ([level = 0]) => Distribution.poisson(level).logDensity(4),
         [2.7],
       ],
       [
         "binomial",
-        (t, v) => Autodiff.binomialLogDensity(t, 7, 20, at(t, v, 0)),
-        ([p = 0]) => Distribution.binomial(20, p).logDensity(7),
+        (tape, vars) => Autodiff.binomialLogDensity(tape, 7, 20, at(tape, vars, 0)),
+        ([probability = 0]) => Distribution.binomial(20, probability).logDensity(7),
         [0.42],
       ],
       [
         "negativeBinomial",
-        (t, v) => Autodiff.negativeBinomialLogDensity(t, 5, at(t, v, 0), at(t, v, 1)),
-        ([r = 0, p = 0]) => Distribution.negativeBinomial(r, p).logDensity(5),
+        (tape, vars) =>
+          Autodiff.negativeBinomialLogDensity(tape, 5, at(tape, vars, 0), at(tape, vars, 1)),
+        ([correlation = 0, probability = 0]) =>
+          Distribution.negativeBinomial(correlation, probability).logDensity(5),
         [2.5, 0.35],
       ],
       [
         "bernoulliLogit",
-        (t, v) => Autodiff.bernoulliLogitLogDensity(t, 1, at(t, v, 0)),
+        (tape, vars) => Autodiff.bernoulliLogitLogDensity(tape, 1, at(tape, vars, 0)),
         ([eta = 0]) => Distribution.binomial(1, Special.expit(eta)).logDensity(1),
         [-0.8],
       ],
       [
         "categoricalLogit",
-        (t, logits) => Autodiff.categoricalLogitLogDensity(t, 1, logits),
+        (tape, logits) => Autodiff.categoricalLogitLogDensity(tape, 1, logits),
         (logits) => Distribution.categorical(logits.map(Math.exp)).logDensity(1),
         [0.2, 1.1, -0.5],
       ],
@@ -203,16 +265,16 @@ describe("Autodiff", () => {
       assertGradient(name, recorded, reference, at),
     );
 
-    const x = [0.2, 0.3, 0.5];
+    const value = [0.2, 0.3, 0.5];
     assertGradient(
       "dirichlet",
-      (t, alpha) =>
+      (tape, alpha) =>
         Autodiff.dirichletLogDensity(
-          t,
-          x.map((v) => c(t, v)),
+          tape,
+          value.map((variance) => callback(tape, variance)),
           alpha,
         ),
-      (alpha) => Distribution.dirichlet(alpha).logDensity(x),
+      (alpha) => Distribution.dirichlet(alpha).logDensity(value),
       [1.5, 2.5, 4],
     );
 
@@ -224,42 +286,51 @@ describe("Autodiff", () => {
       ]);
     assertGradient(
       "multivariateNormalCholesky",
-      (t, v) =>
+      (tape, vars) =>
         Autodiff.multivariateNormalCholeskyLogDensity(
-          t,
-          [at(t, v, 0), at(t, v, 1)],
-          [at(t, v, 2), at(t, v, 3)],
-          [[at(t, v, 4)], [at(t, v, 5), at(t, v, 6)]],
+          tape,
+          [at(tape, vars, 0), at(tape, vars, 1)],
+          [at(tape, vars, 2), at(tape, vars, 3)],
+          [[at(tape, vars, 4)], [at(tape, vars, 5), at(tape, vars, 6)]],
         ),
-      ([x0 = 0, x1 = 0, m0 = 0, m1 = 0, ...l]) =>
-        Distribution.multivariateNormal([m0, m1], covariance(l)).logDensity([x0, x1]),
+      ([x0 = 0, x1 = 0, m0 = 0, m1 = 0, ...rest]) =>
+        Distribution.multivariateNormal([m0, m1], covariance(rest)).logDensity([x0, x1]),
       [0.9, -0.4, 0.1, 0.3, 1.4, 0.6, 0.9],
     );
   });
 
   it("drives L-BFGS to the maximum-likelihood fit", () => {
     const data = [1.2, 0.4, 2.2, 1.9, 0.8, 1.5, 0.1];
-    const nll = Autodiff.objective((t, v) =>
-      t.neg(
-        t.sum(
-          data.map((x) => Autodiff.normalLogDensity(t, c(t, x), at(t, v, 0), t.exp(at(t, v, 1)))),
+    const nll = Autodiff.objective((tape, vars) =>
+      tape.neg(
+        tape.sum(
+          data.map((datum) =>
+            Autodiff.normalLogDensity(
+              tape,
+              callback(tape, datum),
+              at(tape, vars, 0),
+              tape.exp(at(tape, vars, 1)),
+            ),
+          ),
         ),
       ),
     );
     const fit = assertSuccess(Optimise.lbfgs(nll, [0, 0]));
-    const mean = data.reduce((s, x) => s + x, 0) / data.length;
-    const variance = data.reduce((s, x) => s + (x - mean) ** 2, 0) / data.length;
+    const mean = data.reduce((total, datum) => total + datum, 0) / data.length;
+    const variance = data.reduce((total, datum) => total + (datum - mean) ** 2, 0) / data.length;
     assert.closeTo(fit.x[0] ?? Number.NaN, mean, 1e-7);
     assert.closeTo(Math.exp(2 * (fit.x[1] ?? Number.NaN)), variance, 1e-7);
   });
 
   it("reuses one tape across evaluations", () => {
-    const t = Autodiff.make();
-    const run = (v: number) => {
-      t.reset();
-      const x = t.variable(v);
-      const y = t.sum(Array.makeBy(1000, (k) => t.scale(t.sin(x), k)));
-      return t.gradient(y, [x])[0];
+    const autodiff = Autodiff.make();
+    const run = (variance: number) => {
+      autodiff.reset();
+      const firstVar = autodiff.variable(variance);
+      const secondVar = autodiff.sum(
+        Array.makeBy(1000, (index) => autodiff.scale(autodiff.sin(firstVar), index)),
+      );
+      return autodiff.gradient(secondVar, [firstVar])[0];
     };
     const first = run(0.3);
     assert.closeTo(run(0.3) ?? Number.NaN, first ?? Number.NaN, 0);

@@ -25,11 +25,11 @@ type Transform = (
   by: number,
 ) => void;
 
-/** `t`, then a pass multiplying its result by `by` unless that is 1. */
+/** `unscaled`, then a pass multiplying its result by `by` unless that is 1. */
 const scaling =
-  (t: Unscaled): Transform =>
+  (unscaled: Unscaled): Transform =>
   (xr, xi, yr, yi, by) => {
-    t(xr, xi, yr, yi);
+    unscaled(xr, xi, yr, yi);
     if (by !== 1) scaleSplit({ im: yi, re: yr }, by);
   };
 
@@ -49,13 +49,13 @@ const maxCached = 64;
 
 const cached = <A>(
   cache: MutableHashMap.MutableHashMap<number, A>,
-  n: number,
+  size: number,
   make: (n: number) => A,
 ): A =>
-  Option.getOrElse(MutableHashMap.get(cache, n), () => {
+  Option.getOrElse(MutableHashMap.get(cache, size), () => {
     if (MutableHashMap.size(cache) >= maxCached) MutableHashMap.clear(cache);
-    const plan = make(n);
-    MutableHashMap.set(cache, n, plan);
+    const plan = make(size);
+    MutableHashMap.set(cache, size, plan);
     return plan;
   });
 
@@ -75,13 +75,13 @@ unrolled[13] = Passes.radix13;
  * radix-8 pass replaces a radix-2 one, and two more help while the data stay
  * in cache (measured; beyond that, radix 8's strided streams thrash it).
  */
-const factor = (n: number): Array<number> => {
-  let rest = n;
+const factor = (size: number): Array<number> => {
+  let rest = size;
   let twos = 0;
   for (; rest % 2 === 0; rest /= 2) twos++;
-  const radices = powerOfTwo(twos, n <= 4096);
-  for (let p = 3; p * p <= rest; p += 2) {
-    for (; rest % p === 0; rest /= p) radices.push(p);
+  const radices = powerOfTwo(twos, size <= 4096);
+  for (let term = 3; term * term <= rest; term += 2) {
+    for (; rest % term === 0; rest /= term) radices.push(term);
   }
   if (rest > 1) radices.push(rest);
   return radices;
@@ -110,67 +110,75 @@ unrolledCost[8] = 2.75;
 unrolledCost[11] = 5.1;
 unrolledCost[13] = 5.4;
 
-const passCost = (p: number): number => unrolledCost[p] ?? 0.85 * p;
+const passCost = (radix: number): number => unrolledCost[radix] ?? 0.85 * radix;
 
 /** The cost of a mixed-radix transform of length n, in passCost units. */
-const cost = (n: number): number => n * factor(n).reduce((sum, p) => sum + passCost(p), 0);
+const cost = (size: number): number =>
+  size * factor(size).reduce((sum, radix) => sum + passCost(radix), 0);
 
 /** Every 2ᵃ3ᵇ5ᶜ from n up to the next power of two, smallest first. */
-const smoothFrom = (n: number): Array<number> => {
-  const limit = 2 ** Math.ceil(Math.log2(n));
+const smoothFrom = (count: number): Array<number> => {
+  const limit = 2 ** Math.ceil(Math.log2(count));
   const sizes: Array<number> = [];
   for (let f5 = 1; f5 <= limit; f5 *= 5) {
     for (let f35 = f5; f35 <= limit; f35 *= 3) {
       let size = f35;
-      while (size < n) size *= 2;
+      while (size < count) size *= 2;
       if (size <= limit) sizes.push(size);
     }
   }
-  return sizes.sort((a, b) => a - b);
+  return sizes.sort((left, right) => left - right);
 };
 
 /** The smallest 2ᵃ3ᵇ5ᶜ at least n. */
-export const smooth = (n: number): number => smoothFrom(n)[0]!;
+export const smooth = (size: number): number => smoothFrom(size)[0]!;
 
-const makePlan = (n: number): Transform => {
+const makePlan = (count: number): Transform => {
   // Bluestein's inner length: the cheapest 2ᵃ3ᵇ5ᶜ at least 2n − 1.
-  const m = smoothFrom(2 * n - 1).reduce((best, size) => (cost(size) < cost(best) ? size : best));
+  const half = smoothFrom(2 * count - 1).reduce((best, size) =>
+    cost(size) < cost(best) ? size : best,
+  );
   // Its three pointwise products cost about as much as a pass each.
-  const bluestein = 2 * cost(m) + 3 * 2 * m;
-  return bluestein < cost(n) ? makeBluestein(n, m) : makeStockham(n, factor(n));
+  const bluestein = 2 * cost(half) + 3 * 2 * half;
+  return bluestein < cost(count) ? makeBluestein(count, half) : makeStockham(count, factor(count));
 };
 
 /** The SIMD transform where it can run, else the JS passes. */
-const makeStockham = (n: number, radices: ReadonlyArray<number>): Transform => {
-  const js = scaling(makeJsStockham(n, radices));
-  return Option.getOrElse(Wasm.plan(n, js), () => js);
+const makeStockham = (size: number, radices: ReadonlyArray<number>): Transform => {
+  const js = scaling(makeJsStockham(size, radices));
+  return Option.getOrElse(Wasm.plan(size, js), () => js);
 };
 
-const makeJsStockham = (n: number, radices: ReadonlyArray<number>): Unscaled => {
+const makeJsStockham = (size: number, radices: ReadonlyArray<number>): Unscaled => {
   const twiddles = new Float64Array(
-    2 * radices.reduce((sum, p, i) => sum + (p - 1) * stride(n, radices, i + 1), 0),
+    2 *
+      radices.reduce(
+        (sum, radice, index) => sum + (radice - 1) * stride(size, radices, index + 1),
+        0,
+      ),
   );
   const passes: Array<Pass> = [];
   let offset = 0;
-  let s = 1;
-  for (const p of radices) {
+  let value = 1;
+  for (const radice of radices) {
     // Runs of length s, m apart; this pass's twiddles W^(qr), q < m, 0 < r < p, start at offset.
-    const m = n / (s * p);
+    const quotient = size / (value * radice);
     let at = offset;
-    for (let q = 0; q < m; q++) {
-      for (let r = 1; r < p; r++) {
+    for (let position = 0; position < quotient; position++) {
+      for (let row = 1; row < radice; row++) {
         // qr mod pm keeps the angle exact.
-        const angle = (-2 * Math.PI * ((q * r) % (p * m))) / (p * m);
+        const angle =
+          (-2 * Math.PI * ((position * row) % (radice * quotient))) / (radice * quotient);
         twiddles[at++] = Math.cos(angle);
         twiddles[at++] = Math.sin(angle);
       }
     }
-    passes.push(pass(p, m, s, twiddles, offset));
+    passes.push(pass(radice, quotient, value, twiddles, offset));
     offset = at;
-    s *= p;
+    value *= radice;
   }
-  const br = new Float64Array(n);
-  const bi = new Float64Array(n);
+  const br = new Float64Array(size);
+  const bi = new Float64Array(size);
   // Ping-pong between the output and scratch so that the last pass lands in the output.
   const odd = passes.length % 2 === 1;
   return (xr, xi, yr, yi) => {
@@ -195,65 +203,72 @@ const makeJsStockham = (n: number, radices: ReadonlyArray<number>): Unscaled => 
 };
 
 /** The data length m·s left after the first `from` radices. */
-const stride = (n: number, radices: ReadonlyArray<number>, from: number): number =>
-  radices.slice(0, from).reduce((rest, p) => rest / p, n);
+const stride = (size: number, radices: ReadonlyArray<number>, from: number): number =>
+  radices.slice(0, from).reduce((rest, radice) => rest / radice, size);
 
-const pass = (p: number, m: number, s: number, twiddles: Float64Array, offset: number): Pass => {
-  if (p === 8 && s === 1) {
-    return (xr, xi, yr, yi) => Passes.radix8First(xr, xi, yr, yi, m, twiddles, offset);
+const pass = (
+  radix: number,
+  half: number,
+  value: number,
+  twiddles: Float64Array,
+  offset: number,
+): Pass => {
+  if (radix === 8 && value === 1) {
+    return (xr, xi, yr, yi) => Passes.radix8First(xr, xi, yr, yi, half, twiddles, offset);
   }
-  if (p === 4 && m === 1) return (xr, xi, yr, yi) => Passes.radix4Last(xr, xi, yr, yi, s);
-  const unrolledPass = unrolled[p];
+  if (radix === 4 && half === 1)
+    return (xr, xi, yr, yi) => Passes.radix4Last(xr, xi, yr, yi, value);
+  const unrolledPass = unrolled[radix];
   if (unrolledPass !== undefined) {
-    return (xr, xi, yr, yi) => unrolledPass(xr, xi, yr, yi, m, s, twiddles, offset);
+    return (xr, xi, yr, yi) => unrolledPass(xr, xi, yr, yi, half, value, twiddles, offset);
   }
-  const h = (p - 1) >> 1;
-  const roots = new Float64Array(2 * h * h);
-  for (let r = 1; r <= h; r++) {
-    for (let j = 1; j <= h; j++) {
+  const shifted = (radix - 1) >> 1;
+  const roots = new Float64Array(2 * shifted * shifted);
+  for (let row = 1; row <= shifted; row++) {
+    for (let column = 1; column <= shifted; column++) {
       // jr mod p keeps the angle exact.
-      const angle = (2 * Math.PI * ((j * r) % p)) / p;
-      roots[2 * ((r - 1) * h + j - 1)] = Math.cos(angle);
-      roots[2 * ((r - 1) * h + j - 1) + 1] = Math.sin(angle);
+      const angle = (2 * Math.PI * ((column * row) % radix)) / radix;
+      roots[2 * ((row - 1) * shifted + column - 1)] = Math.cos(angle);
+      roots[2 * ((row - 1) * shifted + column - 1) + 1] = Math.sin(angle);
     }
   }
-  const scratch = new Float64Array(4 * p);
+  const scratch = new Float64Array(4 * radix);
   return (xr, xi, yr, yi) =>
-    Passes.radixN(xr, xi, yr, yi, m, s, twiddles, offset, p, roots, scratch);
+    Passes.radixN(xr, xi, yr, yi, half, value, twiddles, offset, radix, roots, scratch);
 };
 
 /** Bluestein's chirp-z: the length-n DFT as a convolution of smooth length m. */
-const makeBluestein = (n: number, m: number): Transform => {
-  const wr = new Float64Array(n);
-  const wi = new Float64Array(n);
-  for (let k = 0; k < n; k++) {
+const makeBluestein = (size: number, half: number): Transform => {
+  const wr = new Float64Array(size);
+  const wi = new Float64Array(size);
+  for (let frequency = 0; frequency < size; frequency++) {
     // k² mod 2n keeps the chirp's angle small and exact.
-    const angle = (-Math.PI * ((k * k) % (2 * n))) / n;
-    wr[k] = Math.cos(angle);
-    wi[k] = Math.sin(angle);
+    const angle = (-Math.PI * ((frequency * frequency) % (2 * size))) / size;
+    wr[frequency] = Math.cos(angle);
+    wi[frequency] = Math.sin(angle);
   }
   // The transform of the conjugate chirp, scaled by 1/m.
-  const br = new Float64Array(m);
-  const bi = new Float64Array(m);
-  br[0] = wr[0]! / m;
-  bi[0] = -wi[0]! / m;
-  for (let k = 1; k < n; k++) {
-    br[k] = br[m - k] = wr[k]! / m;
-    bi[k] = bi[m - k] = -wi[k]! / m;
+  const br = new Float64Array(half);
+  const bi = new Float64Array(half);
+  br[0] = wr[0]! / half;
+  bi[0] = -wi[0]! / half;
+  for (let frequency = 1; frequency < size; frequency++) {
+    br[frequency] = br[half - frequency] = wr[frequency]! / half;
+    bi[frequency] = bi[half - frequency] = -wi[frequency]! / half;
   }
-  const inner = makeStockham(m, factor(m));
+  const inner = makeStockham(half, factor(half));
   inner(br, bi, br, bi, 1);
-  const ar = new Float64Array(m);
-  const ai = new Float64Array(m);
+  const ar = new Float64Array(half);
+  const ai = new Float64Array(half);
   return scaling((xr, xi, yr, yi) => {
-    product(xr, xi, wr, wi, ar, ai, n);
-    ar.fill(0, n);
-    ai.fill(0, n);
+    product(xr, xi, wr, wi, ar, ai, size);
+    ar.fill(0, size);
+    ai.fill(0, size);
     inner(ar, ai, ar, ai, 1);
     // Multiply by the chirp's transform, then invert by the swap trick.
-    product(ar, ai, br, bi, ar, ai, m);
+    product(ar, ai, br, bi, ar, ai, half);
     inner(ai, ar, ai, ar, 1);
-    product(ar, ai, wr, wi, yr, yi, n);
+    product(ar, ai, wr, wi, yr, yi, size);
   });
 };
 
@@ -268,11 +283,11 @@ export const forward = (
   yi: Float64Array = xi,
   by = 1,
 ): void => {
-  const n = xr.length;
-  if (n === 1) {
+  const count = xr.length;
+  if (count === 1) {
     yr[0] = xr[0]! * by;
     yi[0] = xi[0]! * by;
-  } else if (n > 1) cached(plans, n, makePlan)(xr, xi, yr, yi, by);
+  } else if (count > 1) cached(plans, count, makePlan)(xr, xi, yr, yi, by);
 };
 
 /** The inverse DFT, times `by`, as `forward`. */
@@ -291,15 +306,15 @@ export const transformed = (
   direction: typeof forward,
   by = 1,
 ): Split => {
-  const n = re.length;
-  const out = split(n);
-  if (re instanceof Float64Array && im instanceof Float64Array && im.length === n) {
+  const count = re.length;
+  const out = split(count);
+  if (re instanceof Float64Array && im instanceof Float64Array && im.length === count) {
     direction(re, im, out.re, out.im, by);
     return out;
   }
   out.re.set(re);
-  if (im.length <= n) out.im.set(im);
-  else for (let i = 0; i < n; i++) out.im[i] = im[i]!;
+  if (im.length <= count) out.im.set(im);
+  else for (let row = 0; row < count; row++) out.im[row] = im[row]!;
   direction(out.re, out.im, out.re, out.im, by);
   return out;
 };
@@ -316,15 +331,15 @@ interface RealPlan {
   readonly yi: Float64Array;
 }
 
-const makeRealPlan = (n: number): RealPlan => {
-  const half = n >> 1;
-  const w = new Float64Array(2 * (half + 1));
-  for (let k = 0; k <= half; k++) {
-    w[2 * k] = Math.cos((2 * Math.PI * k) / n);
-    w[2 * k + 1] = -Math.sin((2 * Math.PI * k) / n);
+const makeRealPlan = (size: number): RealPlan => {
+  const half = size >> 1;
+  const weights = new Float64Array(2 * (half + 1));
+  for (let inner = 0; inner <= half; inner++) {
+    weights[2 * inner] = Math.cos((2 * Math.PI * inner) / size);
+    weights[2 * inner + 1] = -Math.sin((2 * Math.PI * inner) / size);
   }
   return {
-    w,
+    w: weights,
     xr: new Float64Array(half + 1),
     xi: new Float64Array(half + 1),
     zr: new Float64Array(half),
@@ -335,53 +350,53 @@ const makeRealPlan = (n: number): RealPlan => {
 };
 
 /** Two arrays of length n in one allocation, which is what costs. */
-const split = (n: number): Split => {
-  const both = new Float64Array(2 * n);
-  return { re: both.subarray(0, n), im: both.subarray(n) };
+const split = (size: number): Split => {
+  const both = new Float64Array(2 * size);
+  return { re: both.subarray(0, size), im: both.subarray(size) };
 };
 
 /**
  * The non-negative frequencies of a real signal of even length n, through a
  * complex transform of length n/2 over the interleaved even and odd samples.
  */
-export const realForwardEven = (x: ArrayLike<number>, n: number): Split =>
-  Option.getOrElse(Wasm.realForward(x, n), () => realForwardJs(x, n));
+export const realForwardEven = (design: ArrayLike<number>, size: number): Split =>
+  Option.getOrElse(Wasm.realForward(design, size), () => realForwardJs(design, size));
 
-const realForwardJs = (x: ArrayLike<number>, n: number): Split => {
-  const half = n >> 1;
-  const plan = cached(realPlans, n, makeRealPlan);
-  const { w } = plan;
+const realForwardJs = (design: ArrayLike<number>, size: number): Split => {
+  const half = size >> 1;
+  const plan = cached(realPlans, size, makeRealPlan);
+  const { w: weights } = plan;
   // Pack the even and odd samples into the plan's scratch, then transform into the result.
-  for (let j = 0; j < half; j++) {
-    plan.zr[j] = x[2 * j] ?? 0;
-    plan.zi[j] = x[2 * j + 1] ?? 0;
+  for (let column = 0; column < half; column++) {
+    plan.zr[column] = design[2 * column] ?? 0;
+    plan.zi[column] = design[2 * column + 1] ?? 0;
   }
   const { im: zi, re: zr } = split(half + 1);
   forward(plan.zr, plan.zi, zr.subarray(0, half), zi.subarray(0, half));
   zr[half] = zr[0]!;
   zi[half] = zi[0]!;
   // Pair k with half − k so both are read before either is written.
-  for (let k = 0; 2 * k <= half; k++) {
-    const j = half - k;
-    const pr = zr[k]!;
-    const pi = zi[k]!;
-    const qr = zr[j]!;
-    const qi = zi[j]!;
+  for (let inner = 0; 2 * inner <= half; inner++) {
+    const difference = half - inner;
+    const pr = zr[inner]!;
+    const pi = zi[inner]!;
+    const qr = zr[difference]!;
+    const qi = zi[difference]!;
     // E = (Zₖ + conj Zⱼ)/2, O = (Zₖ − conj Zⱼ)/2i, Xₖ = E + wᵏ O; Xⱼ mirrors it.
     const er = 0.5 * (pr + qr);
     const ei = 0.5 * (pi - qi);
     const or = 0.5 * (pi + qi);
     const oi = 0.5 * (qr - pr);
-    const wr = w[2 * k]!;
-    const wi = w[2 * k + 1]!;
+    const wr = weights[2 * inner]!;
+    const wi = weights[2 * inner + 1]!;
     const tr = wr * or - wi * oi;
     const ti = wr * oi + wi * or;
-    zr[k] = er + tr;
-    zi[k] = ei + ti;
-    if (j !== k) {
+    zr[inner] = er + tr;
+    zi[inner] = ei + ti;
+    if (difference !== inner) {
       // Xⱼ = conj(E) + wʲ conj(O) = conj(E − wᵏ O), as wʲ = −conj(wᵏ).
-      zr[j] = er - tr;
-      zi[j] = ti - ei;
+      zr[difference] = er - tr;
+      zi[difference] = ti - ei;
     }
   }
   return { re: zr, im: zi };
@@ -396,77 +411,79 @@ const realForwardJs = (x: ArrayLike<number>, n: number): Split => {
 export const realInverseEven = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
-  n: number,
+  size: number,
   by: number,
-  keep = n,
+  keep = size,
 ): Float64Array =>
-  Option.getOrElse(Wasm.realInverse(re, im, n, by, keep), () => realInverseJs(re, im, n, by, keep));
+  Option.getOrElse(Wasm.realInverse(re, im, size, by, keep), () =>
+    realInverseJs(re, im, size, by, keep),
+  );
 
 const realInverseJs = (
   re: ArrayLike<number>,
   im: ArrayLike<number>,
-  n: number,
+  size: number,
   by: number,
   keep: number,
 ): Float64Array => {
-  const half = n >> 1;
-  const plan = cached(realPlans, n, makeRealPlan);
-  const { w, xi, xr, zi, zr } = plan;
+  const half = size >> 1;
+  const plan = cached(realPlans, size, makeRealPlan);
+  const { w: weights, xi, xr, zi, zr } = plan;
   // The spectrum padded or truncated to half + 1, as irfft reads it.
-  const m = Math.min(re.length, half + 1);
-  for (let k = 0; k < m; k++) {
-    xr[k] = re[k]!;
-    xi[k] = im[k] ?? 0;
+  const smallest = Math.min(re.length, half + 1);
+  for (let inner = 0; inner < smallest; inner++) {
+    xr[inner] = re[inner]!;
+    xi[inner] = im[inner] ?? 0;
   }
-  xr.fill(0, m);
-  xi.fill(0, m);
+  xr.fill(0, smallest);
+  xi.fill(0, smallest);
   xi[0] = 0;
   xi[half] = 0;
-  for (let k = 0; 2 * k <= half; k++) {
-    const j = half - k;
-    const pr = xr[k]!;
-    const pi = xi[k]!;
-    const qr = xr[j]!;
-    const qi = xi[j]!;
+  for (let inner = 0; 2 * inner <= half; inner++) {
+    const difference = half - inner;
+    const pr = xr[inner]!;
+    const pi = xi[inner]!;
+    const qr = xr[difference]!;
+    const qi = xi[difference]!;
     // E = (Xₖ + conj Xⱼ), O = (Xₖ − conj Xⱼ) conj(wᵏ); Zₖ = E + iO (times 2).
     const er = pr + qr;
     const ei = pi - qi;
     const dr = pr - qr;
     const di = pi + qi;
-    const wr = w[2 * k]!;
-    const wi = w[2 * k + 1]!;
+    const wr = weights[2 * inner]!;
+    const wi = weights[2 * inner + 1]!;
     const or = dr * wr + di * wi;
     const oi = di * wr - dr * wi;
-    if (k < half) {
-      zr[k] = er - oi;
-      zi[k] = ei + or;
+    if (inner < half) {
+      zr[inner] = er - oi;
+      zi[inner] = ei + or;
     }
-    if (j !== k && j < half) {
+    if (difference !== inner && difference < half) {
       // Zⱼ = conj(E) + i conj(O), as wʲ = −conj(wᵏ).
-      zr[j] = er + oi;
-      zi[j] = -ei + or;
+      zr[difference] = er + oi;
+      zi[difference] = -ei + or;
     }
   }
   inverse(zr, zi, plan.yr, plan.yi);
-  const out = new Float64Array(Math.min(n, keep));
-  for (let j = 0; 2 * j < out.length; j++) {
-    out[2 * j] = plan.yr[j]! * by;
-    if (2 * j + 1 < out.length) out[2 * j + 1] = plan.yi[j]! * by;
+  const out = new Float64Array(Math.min(size, keep));
+  for (let column = 0; 2 * column < out.length; column++) {
+    out[2 * column] = plan.yr[column]! * by;
+    if (2 * column + 1 < out.length) out[2 * column + 1] = plan.yi[column]! * by;
   }
   return out;
 };
 
-const scaleSplit = (x: Split, by: number): void => {
-  const { im, re } = x;
-  for (let i = 0; i < re.length; i++) {
-    re[i] = re[i]! * by;
-    im[i] = im[i]! * by;
+const scaleSplit = (item: Split, by: number): void => {
+  const { im, re } = item;
+  for (let row = 0; row < re.length; row++) {
+    re[row] = re[row]! * by;
+    im[row] = im[row]! * by;
   }
 };
 
 /** a ← a · b, elementwise over a's length. */
-export const multiply = (a: Split, b: Split): void =>
-  product(a.re, a.im, b.re, b.im, a.re, a.im, a.re.length);
+export const multiply = (left: Split, right: Split): void =>
+  product(left.re, left.im, right.re, right.im, left.re, left.im, left.re.length);
 
 /** (or, oi) ← (ar, ai) · (br, bi) for the first n; the output may be either input. */
 const product = (
@@ -476,37 +493,38 @@ const product = (
   bi: Float64Array,
   or: Float64Array,
   oi: Float64Array,
-  n: number,
+  size: number,
 ): void => {
-  for (let k = 0; k < n; k++) {
-    const xr = ar[k]!;
-    const xi = ai[k]!;
-    or[k] = xr * br[k]! - xi * bi[k]!;
-    oi[k] = xr * bi[k]! + xi * br[k]!;
+  for (let inner = 0; inner < size; inner++) {
+    const xr = ar[inner]!;
+    const xi = ai[inner]!;
+    or[inner] = xr * br[inner]! - xi * bi[inner]!;
+    oi[inner] = xr * bi[inner]! + xi * br[inner]!;
   }
 };
 
 /** The full length-n spectrum of a real signal from its non-negative frequencies. */
-export const hermitian = (re: ArrayLike<number>, im: ArrayLike<number>, n: number): Split => {
-  const out = { re: new Float64Array(n), im: new Float64Array(n) };
+export const hermitian = (re: ArrayLike<number>, im: ArrayLike<number>, size: number): Split => {
+  const out = { re: new Float64Array(size), im: new Float64Array(size) };
   // The imaginary part at 0 drops out of a real signal.
-  for (let k = 1; k < n; k++) {
-    const mirrored = !(k < re.length && k <= n - k);
-    const j = mirrored ? n - k : k;
-    out.re[k] = re[j] ?? 0;
-    out.im[k] = mirrored ? -(im[j] ?? 0) : (im[j] ?? 0);
+  for (let inner = 1; inner < size; inner++) {
+    const mirrored = !(inner < re.length && inner <= size - inner);
+    const difference = mirrored ? size - inner : inner;
+    out.re[inner] = re[difference] ?? 0;
+    out.im[inner] = mirrored ? -(im[difference] ?? 0) : (im[difference] ?? 0);
   }
-  if (n > 0) out.re[0] = re[0] ?? 0;
+  if (size > 0) out.re[0] = re[0] ?? 0;
   return out;
 };
 
 /** The full linear convolution by the direct sum, for short kernels. */
-export const convolveDirect = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => {
-  const [long, short] = a.length >= b.length ? [a, b] : [b, a];
-  const out = new Float64Array(a.length + b.length - 1);
-  for (let j = 0; j < short.length; j++) {
-    const w = short[j]!;
-    for (let i = 0; i < long.length; i++) out[i + j] = out[i + j]! + w * long[i]!;
+export const convolveDirect = (left: ArrayLike<number>, right: ArrayLike<number>): Float64Array => {
+  const [long, short] = left.length >= right.length ? [left, right] : [right, left];
+  const out = new Float64Array(left.length + right.length - 1);
+  for (let column = 0; column < short.length; column++) {
+    const shortEntry = short[column]!;
+    for (let row = 0; row < long.length; row++)
+      out[row + column] = out[row + column]! + shortEntry * long[row]!;
   }
   return out;
 };

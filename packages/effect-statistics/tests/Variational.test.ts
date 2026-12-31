@@ -14,17 +14,22 @@ import { seeded } from "./helpers/source.ts";
 const mean = [1, -2, 3];
 const sd = [1, 2, 0.5];
 const covariance = Linalg.fromRows(
-  Array.makeBy(3, (i) => Array.makeBy(3, (j) => (sd[i] ?? 0) * (sd[j] ?? 0) * (i === j ? 1 : 0.8))),
+  Array.makeBy(3, (row) =>
+    Array.makeBy(
+      3,
+      (innerIndex) => (sd[row] ?? 0) * (sd[innerIndex] ?? 0) * (row === innerIndex ? 1 : 0.8),
+    ),
+  ),
 );
 const precision = assertSuccess(Linalg.inverse(covariance));
 
-const gaussian: Variational.GradientLogDensity = (x, g) => {
-  const r = Array.makeBy(3, (i) => (x[i] ?? 0) - (mean[i] ?? 0));
-  const pr = Linalg.multiplyVector(precision, r);
-  Array.forEach(Array.range(0, 2), (i) => {
-    g[i] = -(pr[i] ?? 0);
+const gaussian: Variational.GradientLogDensity = (position, gradient) => {
+  const makeByResult = Array.makeBy(3, (row) => (position[row] ?? 0) - (mean[row] ?? 0));
+  const pr = Linalg.multiplyVector(precision, makeByResult);
+  Array.forEach(Array.range(0, 2), (row) => {
+    gradient[row] = -(pr[row] ?? 0);
   });
-  return -0.5 * Array.reduce(r, 0, (s, ri, i) => s + ri * (pr[i] ?? 0));
+  return -0.5 * Array.reduce(makeByResult, 0, (total, ri, index) => total + ri * (pr[index] ?? 0));
 };
 
 const parameters = ["a", "b", "c"];
@@ -32,24 +37,24 @@ const parameters = ["a", "b", "c"];
 const assertClose = (label: string, actual: number, expected: number, tolerance: number) =>
   assert.closeTo(actual, expected, tolerance, `${label}: ${actual} vs ${expected}`);
 
-/** Each posteriordb parameter's mean within `k` of its sd, and the sd within `relative`. */
+/** Each posteriordb parameter's mean within `count` of its sd, and the sd within `relative`. */
 const assertNearReference = (
   draws: Draws.Draws,
   posterior: Posterior,
-  k: number,
+  count: number,
   relative: number,
 ) => {
   const reference: Readonly<Record<string, { readonly mean: number; readonly sd: number }>> =
     fixtures[posterior.name].reference;
   Array.forEach(Record.toEntries(reference), ([name, expected]) => {
-    const f = posterior.constrained[name];
-    assert.isDefined(f, name);
-    if (f === undefined) return;
-    const [s] = Draws.summarise(Draws.derive(draws, name, f));
-    assertClose(`${name} mean`, s?.mean ?? Number.NaN, expected.mean, k * expected.sd);
+    const constrainedEntry = posterior.constrained[name];
+    assert.isDefined(constrainedEntry, name);
+    if (constrainedEntry === undefined) return;
+    const [source] = Draws.summarise(Draws.derive(draws, name, constrainedEntry));
+    assertClose(`${name} mean`, source?.mean ?? Number.NaN, expected.mean, count * expected.sd);
     assertClose(
       `${name} sd`,
-      s?.standardDeviation ?? Number.NaN,
+      source?.standardDeviation ?? Number.NaN,
       expected.sd,
       relative * expected.sd,
     );
@@ -64,27 +69,27 @@ describe("Variational", { timeout: 60_000 }, () => {
       source: seeded(1),
     });
     const meanField = Variational.advi(gaussian, [0, 0, 0], { parameters, source: seeded(2) });
-    Array.forEach(Array.range(0, 2), (i) => {
-      assertClose(`full mean ${i}`, full.mean[i] ?? 0, mean[i] ?? 0, 0.05 * (sd[i] ?? 0));
+    Array.forEach(Array.range(0, 2), (row) => {
+      assertClose(`full mean ${row}`, full.mean[row] ?? 0, mean[row] ?? 0, 0.05 * (sd[row] ?? 0));
       assertClose(
-        `mean-field mean ${i}`,
-        meanField.mean[i] ?? 0,
-        mean[i] ?? 0,
-        0.05 * (sd[i] ?? 0),
+        `mean-field mean ${row}`,
+        meanField.mean[row] ?? 0,
+        mean[row] ?? 0,
+        0.05 * (sd[row] ?? 0),
       );
       // Mean-field's variances are the precision's reciprocal diagonal, not the marginal variances.
-      const conditional = 1 / Linalg.get(precision, i, i);
+      const conditional = 1 / Linalg.get(precision, row, row);
       assertClose(
-        `mean-field var ${i}`,
-        Linalg.get(meanField.covariance, i, i),
+        `mean-field var ${row}`,
+        Linalg.get(meanField.covariance, row, row),
         conditional,
         0.1 * conditional,
       );
-      Array.forEach(Array.range(0, 2), (j) => {
-        const expected = Linalg.get(covariance, i, j);
+      Array.forEach(Array.range(0, 2), (column) => {
+        const expected = Linalg.get(covariance, row, column);
         assertClose(
-          `full cov ${i}${j}`,
-          Linalg.get(full.covariance, i, j),
+          `full cov ${row}${column}`,
+          Linalg.get(full.covariance, row, column),
           expected,
           0.1 * Math.abs(expected),
         );
@@ -92,8 +97,8 @@ describe("Variational", { timeout: 60_000 }, () => {
     });
     // The full-rank family contains the posterior, so its ELBO is the log evidence and beats mean-field's.
     assert.isAbove(full.elbo, meanField.elbo);
-    const [s] = Draws.summarise(full.draws);
-    assertClose("draws' mean", s?.mean ?? 0, 1, 0.1);
+    const [source] = Draws.summarise(full.draws);
+    assertClose("draws' mean", source?.mean ?? 0, 1, 0.1);
   });
 
   it("full-rank ADVI matches posteriordb's dogs posterior", () => {
@@ -113,13 +118,13 @@ describe("Variational", { timeout: 60_000 }, () => {
       pathElboDraws: 100,
       source: seeded(4),
     });
-    Array.forEach(Array.range(0, 2), (i) => {
-      assertClose(`mean ${i}`, fit.mean[i] ?? 0, mean[i] ?? 0, 0.1 * (sd[i] ?? 0));
-      Array.forEach(Array.range(0, 2), (j) => {
-        const expected = Linalg.get(covariance, i, j);
+    Array.forEach(Array.range(0, 2), (row) => {
+      assertClose(`mean ${row}`, fit.mean[row] ?? 0, mean[row] ?? 0, 0.1 * (sd[row] ?? 0));
+      Array.forEach(Array.range(0, 2), (column) => {
+        const expected = Linalg.get(covariance, row, column);
         assertClose(
-          `cov ${i}${j}`,
-          Linalg.get(fit.covariance, i, j),
+          `cov ${row}${column}`,
+          Linalg.get(fit.covariance, row, column),
           expected,
           0.15 * Math.abs(expected),
         );

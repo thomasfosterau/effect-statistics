@@ -6,22 +6,27 @@ import * as Random from "effect/Random";
 import * as Distribution from "../src/Distribution.ts";
 import { moments, seeded } from "./helpers/source.ts";
 
-const N = 200_000;
+const total = 200_000;
 
 /** The sample moments of `n` draws are within `z` standard errors of the distribution's. */
-const assertMoments = (d: Distribution.Univariate, seed: number, n = N, z = 5) => {
-  const xs = globalThis.Array.from(d.fill(seeded(seed), new Float64Array(n)));
+const assertMoments = (
+  univariate: Distribution.Univariate,
+  seed: number,
+  count = total,
+  zScore = 5,
+) => {
+  const xs = globalThis.Array.from(univariate.fill(seeded(seed), new Float64Array(count)));
   const { mean, variance } = moments(xs);
   assert.isAtMost(
-    Math.abs(mean - d.mean),
-    z * Math.sqrt(d.variance / n) + 1e-12,
-    `mean of ${d._tag}`,
+    Math.abs(mean - univariate.mean),
+    zScore * Math.sqrt(univariate.variance / count) + 1e-12,
+    `mean of ${univariate._tag}`,
   );
   // The variance's standard error, with a generous allowance for heavy tails.
   assert.isAtMost(
-    Math.abs(variance - d.variance),
-    z * d.variance * Math.sqrt(8 / n) + 1e-12,
-    `variance of ${d._tag}`,
+    Math.abs(variance - univariate.variance),
+    zScore * univariate.variance * Math.sqrt(8 / count) + 1e-12,
+    `variance of ${univariate._tag}`,
   );
   return xs;
 };
@@ -40,13 +45,13 @@ describe("Distribution", () => {
   });
 
   it("normal: the ziggurat's frequencies match Φ in fine bins, wedges and tail included", () => {
-    const n = 2_000_000;
-    const draws = Distribution.normal().fill(seeded(4), new Float64Array(n));
+    const count = 2_000_000;
+    const draws = Distribution.normal().fill(seeded(4), new Float64Array(count));
     // 400 bins of width 0.02 over [−4, 4], each spanning a few of the 256 layers' wedges.
-    const edges = Array.makeBy(401, (i) => -4 + i * 0.02);
+    const edges = Array.makeBy(401, (row) => -4 + row * 0.02);
     const counts = new Float64Array(402);
-    Array.forEach(globalThis.Array.from(draws), (x) => {
-      const bin = x < -4 ? 0 : x >= 4 ? 401 : 1 + Math.floor((x + 4) / 0.02);
+    Array.forEach(globalThis.Array.from(draws), (value) => {
+      const bin = value < -4 ? 0 : value >= 4 ? 401 : 1 + Math.floor((value + 4) / 0.02);
       counts[bin] = (counts[bin] ?? 0) + 1;
     });
     const cdf = Distribution.normal().cdf;
@@ -56,27 +61,32 @@ describe("Distribution", () => {
     const chi2 = Array.reduce(
       expected,
       0,
-      (s, p, bin) => s + ((counts[bin] ?? 0) - n * p) ** 2 / (n * p),
+      (result, probability, bin) =>
+        result + ((counts[bin] ?? 0) - count * probability) ** 2 / (count * probability),
     );
     assert.isAtMost(chi2, 401 + 5 * Math.sqrt(2 * 401), "χ² over 402 cells");
     // Beyond the base layer's edge r ≈ 3.654 the tail algorithm takes over.
-    const r = 3.6541528853610088;
+    const correlation = 3.6541528853610088;
     const tail = Array.map(
-      Array.filter(globalThis.Array.from(draws), (x) => Math.abs(x) > r),
+      Array.filter(globalThis.Array.from(draws), (value) => Math.abs(value) > correlation),
       Math.abs,
     );
-    const p = 2 * cdf(-r);
-    assert.isAtMost(Math.abs(tail.length - n * p), 5 * Math.sqrt(n * p), "tail count");
+    const product = 2 * cdf(-correlation);
+    assert.isAtMost(
+      Math.abs(tail.length - count * product),
+      5 * Math.sqrt(count * product),
+      "tail count",
+    );
     // The mean beyond r is the inverse Mills ratio λ = φ(r) / Q(r).
-    const lambda = Math.exp(Distribution.normal().logDensity(r)) / cdf(-r);
-    const sd = Math.sqrt(1 + r * lambda - lambda * lambda);
-    const mean = Array.reduce(tail, 0, (s, x) => s + x) / tail.length;
+    const lambda = Math.exp(Distribution.normal().logDensity(correlation)) / cdf(-correlation);
+    const sd = Math.sqrt(1 + correlation * lambda - lambda * lambda);
+    const mean = Array.reduce(tail, 0, (result, value) => result + value) / tail.length;
     assert.isAtMost(Math.abs(mean - lambda), (5 * sd) / Math.sqrt(tail.length), "tail mean");
   });
 
   it("gamma: moments above and below shape 1", () => {
-    Array.forEach([0.3, 1, 2.5, 40], (shape, i) =>
-      assertAll(assertMoments(Distribution.gamma(shape, 2), 10 + i), (x) => x >= 0),
+    Array.forEach([0.3, 1, 2.5, 40], (shape, index) =>
+      assertAll(assertMoments(Distribution.gamma(shape, 2), 10 + index), (value) => value >= 0),
     );
     assert.strictEqual(Distribution.gamma(2, 3).mean, 6);
   });
@@ -88,11 +98,14 @@ describe("Distribution", () => {
       [0.9, 3],
       [30, 12],
     ] as const;
-    Array.forEach(shapes, ([a, b], i) =>
-      assertAll(assertMoments(Distribution.beta(a, b), 20 + i), (x) => x >= 0 && x <= 1),
+    Array.forEach(shapes, ([first, second], index) =>
+      assertAll(
+        assertMoments(Distribution.beta(first, second), 20 + index),
+        (value) => value >= 0 && value <= 1,
+      ),
     );
     const tiny = Distribution.beta(1e-3, 1e-3).fill(seeded(29), new Float64Array(10_000));
-    assertAll(globalThis.Array.from(tiny), (x) => x >= 0 && x <= 1);
+    assertAll(globalThis.Array.from(tiny), (value) => value >= 0 && value <= 1);
   });
 
   it("binomial: moments for small and very large n, and the edges", () => {
@@ -103,10 +116,10 @@ describe("Distribution", () => {
       [5_000_000, 0.0001],
       [1_000_000_000, 0.52],
     ] as const;
-    Array.forEach(cases, ([n, p], i) =>
+    Array.forEach(cases, ([count, probability], index) =>
       assertAll(
-        assertMoments(Distribution.binomial(n, p), 30 + i, 20_000),
-        (x) => Number.isInteger(x) && x >= 0 && x <= n,
+        assertMoments(Distribution.binomial(count, probability), 30 + index, 20_000),
+        (value) => Number.isInteger(value) && value >= 0 && value <= count,
       ),
     );
     assert.strictEqual(Distribution.binomial(0, 0.5).sample(seeded(1)), 0);
@@ -124,32 +137,43 @@ describe("Distribution", () => {
         [400, 0.85],
         [100_000, 0.5],
       ] as const,
-      ([n, p], i) => {
-        const d = Distribution.binomial(n, p);
-        const draws = d.fill(seeded(60 + i), new Int32Array(400_000));
-        const counts = new Float64Array(n + 1);
-        Array.forEach(globalThis.Array.from(draws), (k) => (counts[k] = (counts[k] ?? 0) + 1));
+      ([count, probability], index) => {
+        const univariate = Distribution.binomial(count, probability);
+        const draws = univariate.fill(seeded(60 + index), new Int32Array(400_000));
+        const counts = new Float64Array(count + 1);
+        Array.forEach(
+          globalThis.Array.from(draws),
+          (component) => (counts[component] = (counts[component] ?? 0) + 1),
+        );
         // Pearson's χ² over the cells expected to hold at least 30 draws.
         const cells = Array.filter(
-          Array.makeBy(n + 1, (k) => [k, draws.length * Math.exp(d.logDensity(k))] as const),
-          ([, e]) => e >= 30,
+          Array.makeBy(
+            count + 1,
+            (component) =>
+              [component, draws.length * Math.exp(univariate.logDensity(component))] as const,
+          ),
+          ([, exponent]) => exponent >= 30,
         );
-        const chi2 = Array.reduce(cells, 0, (s, [k, e]) => s + ((counts[k] ?? 0) - e) ** 2 / e);
+        const chi2 = Array.reduce(
+          cells,
+          0,
+          (result, [key, exponent]) => result + ((counts[key] ?? 0) - exponent) ** 2 / exponent,
+        );
         // χ² with ν degrees of freedom has mean ν and sd √(2ν): allow 5 sd.
         assert.isAtMost(
           chi2,
           cells.length + 5 * Math.sqrt(2 * cells.length),
-          `binomial(${n}, ${p})`,
+          `binomial(${count}, ${probability})`,
         );
       },
     );
   });
 
   it("poisson: moments on both sides of the method switch", () => {
-    Array.forEach([0.5, 4, 9.9, 10, 75, 1e6], (lambda, i) =>
+    Array.forEach([0.5, 4, 9.9, 10, 75, 1e6], (lambda, index) =>
       assertAll(
-        assertMoments(Distribution.poisson(lambda), 40 + i),
-        (x) => Number.isInteger(x) && x >= 0,
+        assertMoments(Distribution.poisson(lambda), 40 + index),
+        (value) => Number.isInteger(value) && value >= 0,
       ),
     );
     assert.strictEqual(Distribution.poisson(0).sample(seeded(1)), 0);
@@ -157,14 +181,17 @@ describe("Distribution", () => {
 
   it("categorical: frequencies follow the weights, zero weights never drawn", () => {
     const weights = [5, 0, 1, 3, 1];
-    const d = Distribution.categorical(weights);
-    const xs = globalThis.Array.from(d.fill(seeded(50), new Uint8Array(N)));
-    const shares = Array.map(weights, (_, k) => Array.filter(xs, (x) => x === k).length / N);
+    const univariate = Distribution.categorical(weights);
+    const xs = globalThis.Array.from(univariate.fill(seeded(50), new Uint8Array(total)));
+    const shares = Array.map(
+      weights,
+      (_, index) => Array.filter(xs, (value) => value === index).length / total,
+    );
     assert.isTrue(
-      Array.every(shares, (share, k) => Math.abs(share - (weights[k] ?? 0) / 10) < 0.005),
+      Array.every(shares, (share, index) => Math.abs(share - (weights[index] ?? 0) / 10) < 0.005),
     );
     assert.strictEqual(shares[1], 0);
-    assert.closeTo(d.mean, (2 * 1 + 3 * 3 + 4 * 1) / 10, 1e-12);
+    assert.closeTo(univariate.mean, (2 * 1 + 3 * 3 + 4 * 1) / 10, 1e-12);
     assert.strictEqual(Distribution.categorical([2]).sample(seeded(1)), 0);
   });
 
@@ -174,22 +201,29 @@ describe("Distribution", () => {
       [1, 1, 1, 1],
       [0.01, 0.05, 0.02],
     ];
-    Array.forEach(alphas, (alpha, i) => {
-      const d = Distribution.dirichlet(alpha);
-      const source = seeded(60 + i);
-      const draws = Array.makeBy(20_000, () => globalThis.Array.from(d.sample(source)));
+    Array.forEach(alphas, (alpha, index) => {
+      const dirichlet = Distribution.dirichlet(alpha);
+      const source = seeded(60 + index);
+      const draws = Array.makeBy(20_000, () => globalThis.Array.from(dirichlet.sample(source)));
       assert.isTrue(
         Array.every(
           draws,
-          (x) =>
-            Math.abs(x.reduce((s, v) => s + v, 0) - 1) < 1e-9 && x.every((v) => v >= 0 && v <= 1),
+          (draw) =>
+            Math.abs(draw.reduce((result, variance) => result + variance, 0) - 1) < 1e-9 &&
+            draw.every((variance) => variance >= 0 && variance <= 1),
         ),
       );
       const means = Array.map(
         alpha,
-        (_, k) => draws.reduce((s, x) => s + (x[k] ?? 0), 0) / draws.length,
+        (_, component) =>
+          draws.reduce((result, draw) => result + (draw[component] ?? 0), 0) / draws.length,
       );
-      assert.isTrue(Array.every(means, (m, k) => Math.abs(m - (d.mean[k] ?? 0)) < 0.02));
+      assert.isTrue(
+        Array.every(
+          means,
+          (mean, component) => Math.abs(mean - (dirichlet.mean[component] ?? 0)) < 0.02,
+        ),
+      );
     });
     const out = new Float32Array(3);
     assert.strictEqual(Distribution.dirichlet([1, 2, 3]).sampleInto(seeded(1), out), out);
@@ -218,15 +252,17 @@ describe("Distribution", () => {
 
   it.effect("samples from Effect's Random service, reproducibly", () =>
     Effect.gen(function* () {
-      const d = Distribution.gamma(3, 1);
-      const a = yield* Distribution.samples(d, 5).pipe(Random.withSeed("seed"));
-      const b = yield* Distribution.samples(d, 5).pipe(Random.withSeed("seed"));
-      assert.deepStrictEqual(globalThis.Array.from(a), globalThis.Array.from(b));
+      const univariate = Distribution.gamma(3, 1);
+      const matrix = yield* Distribution.samples(univariate, 5).pipe(Random.withSeed("seed"));
+      const rightHandSide = yield* Distribution.samples(univariate, 5).pipe(
+        Random.withSeed("seed"),
+      );
+      assert.deepStrictEqual(globalThis.Array.from(matrix), globalThis.Array.from(rightHandSide));
       const one = yield* Distribution.sample(Distribution.dirichlet([1, 1])).pipe(
         Random.withSeed(1),
       );
       assert.strictEqual(one.length, 2);
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(Distribution.samples(d, -1))));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Distribution.samples(univariate, -1))));
     }),
   );
 });

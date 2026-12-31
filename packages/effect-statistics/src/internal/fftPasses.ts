@@ -16,29 +16,29 @@ export const radix2 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const wr = tw[off + 2 * q]!;
-    const wi = tw[off + 2 * q + 1]!;
-    const i0 = s * q;
-    const i1 = s * (q + m);
-    const o0 = s * 2 * q;
-    const o1 = o0 + s;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!,
-        ai = xi[i0 + k]!,
-        br = xr[i1 + k]!,
-        bi = xi[i1 + k]!;
-      yr[o0 + k] = ar + br;
-      yi[o0 + k] = ai + bi;
+  for (let position = 0; position < half; position++) {
+    const wr = tw[off + 2 * position]!;
+    const wi = tw[off + 2 * position + 1]!;
+    const i0 = stride * position;
+    const i1 = stride * (position + half);
+    const o0 = stride * 2 * position;
+    const o1 = o0 + stride;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!,
+        ai = xi[i0 + inner]!,
+        br = xr[i1 + inner]!,
+        bi = xi[i1 + inner]!;
+      yr[o0 + inner] = ar + br;
+      yi[o0 + inner] = ai + bi;
       const dr = ar - br,
         di = ai - bi;
-      yr[o1 + k] = dr * wr - di * wi;
-      yi[o1 + k] = dr * wi + di * wr;
+      yr[o1 + inner] = dr * wr - di * wi;
+      yi[o1 + inner] = dr * wi + di * wr;
     }
   }
 };
@@ -48,36 +48,36 @@ export const radix4 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 6 * q;
-    const w1r = tw[t]!,
-      w1i = tw[t + 1]!,
-      w2r = tw[t + 2]!,
-      w2i = tw[t + 3]!,
-      w3r = tw[t + 4]!,
-      w3i = tw[t + 5]!;
-    const i0 = s * q,
-      i1 = s * (q + m),
-      i2 = s * (q + 2 * m),
-      i3 = s * (q + 3 * m);
-    const o0 = s * 4 * q,
-      o1 = o0 + s,
-      o2 = o1 + s,
-      o3 = o2 + s;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!,
-        ai = xi[i0 + k]!;
-      const br = xr[i1 + k]!,
-        bi = xi[i1 + k]!;
-      const cr = xr[i2 + k]!,
-        ci = xi[i2 + k]!;
-      const dr = xr[i3 + k]!,
-        di = xi[i3 + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 6 * position;
+    const w1r = tw[sum]!,
+      w1i = tw[sum + 1]!,
+      w2r = tw[sum + 2]!,
+      w2i = tw[sum + 3]!,
+      w3r = tw[sum + 4]!,
+      w3i = tw[sum + 5]!;
+    const i0 = stride * position,
+      i1 = stride * (position + half),
+      i2 = stride * (position + 2 * half),
+      i3 = stride * (position + 3 * half);
+    const o0 = stride * 4 * position,
+      o1 = o0 + stride,
+      o2 = o1 + stride,
+      o3 = o2 + stride;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!,
+        ai = xi[i0 + inner]!;
+      const br = xr[i1 + inner]!,
+        bi = xi[i1 + inner]!;
+      const cr = xr[i2 + inner]!,
+        ci = xi[i2 + inner]!;
+      const dr = xr[i3 + inner]!,
+        di = xi[i3 + inner]!;
       const sr = ar + cr,
         si = ai + ci,
         tr = ar - cr,
@@ -87,20 +87,20 @@ export const radix4 = (
         vr = br - dr,
         vi = bi - di;
       // b1 = t − i v, b3 = t + i v
-      yr[o0 + k] = sr + ur;
-      yi[o0 + k] = si + ui;
+      yr[o0 + inner] = sr + ur;
+      yi[o0 + inner] = si + ui;
       const e1r = tr + vi,
         e1i = ti - vr;
-      yr[o1 + k] = e1r * w1r - e1i * w1i;
-      yi[o1 + k] = e1r * w1i + e1i * w1r;
+      yr[o1 + inner] = e1r * w1r - e1i * w1i;
+      yi[o1 + inner] = e1r * w1i + e1i * w1r;
       const e2r = sr - ur,
         e2i = si - ui;
-      yr[o2 + k] = e2r * w2r - e2i * w2i;
-      yi[o2 + k] = e2r * w2i + e2i * w2r;
+      yr[o2 + inner] = e2r * w2r - e2i * w2i;
+      yi[o2 + inner] = e2r * w2i + e2i * w2r;
       const e3r = tr - vi,
         e3i = ti + vr;
-      yr[o3 + k] = e3r * w3r - e3i * w3i;
-      yi[o3 + k] = e3r * w3i + e3i * w3r;
+      yr[o3 + inner] = e3r * w3r - e3i * w3i;
+      yi[o3 + inner] = e3r * w3i + e3i * w3r;
     }
   }
 };
@@ -110,47 +110,47 @@ export const radix3 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 4 * q;
-    const w1r = tw[t]!,
-      w1i = tw[t + 1]!,
-      w2r = tw[t + 2]!,
-      w2i = tw[t + 3]!;
-    const i0 = s * q,
-      i1 = s * (q + m),
-      i2 = s * (q + 2 * m);
-    const o0 = s * 3 * q,
-      o1 = o0 + s,
-      o2 = o1 + s;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!,
-        ai = xi[i0 + k]!;
-      const br = xr[i1 + k]!,
-        bi = xi[i1 + k]!;
-      const cr = xr[i2 + k]!,
-        ci = xi[i2 + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 4 * position;
+    const w1r = tw[sum]!,
+      w1i = tw[sum + 1]!,
+      w2r = tw[sum + 2]!,
+      w2i = tw[sum + 3]!;
+    const i0 = stride * position,
+      i1 = stride * (position + half),
+      i2 = stride * (position + 2 * half);
+    const o0 = stride * 3 * position,
+      o1 = o0 + stride,
+      o2 = o1 + stride;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!,
+        ai = xi[i0 + inner]!;
+      const br = xr[i1 + inner]!,
+        bi = xi[i1 + inner]!;
+      const cr = xr[i2 + inner]!,
+        ci = xi[i2 + inner]!;
       const tr = br + cr,
         ti = bi + ci;
       const dr = S3 * (br - cr),
         di = S3 * (bi - ci);
-      yr[o0 + k] = ar + tr;
-      yi[o0 + k] = ai + ti;
+      yr[o0 + inner] = ar + tr;
+      yi[o0 + inner] = ai + ti;
       const hr = ar - 0.5 * tr,
         hi = ai - 0.5 * ti;
       // b1 = h − i d, b2 = h + i d
       const e1r = hr + di,
         e1i = hi - dr;
-      yr[o1 + k] = e1r * w1r - e1i * w1i;
-      yi[o1 + k] = e1r * w1i + e1i * w1r;
+      yr[o1 + inner] = e1r * w1r - e1i * w1i;
+      yi[o1 + inner] = e1r * w1i + e1i * w1r;
       const e2r = hr - di,
         e2i = hi + dr;
-      yr[o2 + k] = e2r * w2r - e2i * w2i;
-      yi[o2 + k] = e2r * w2i + e2i * w2r;
+      yr[o2 + inner] = e2r * w2r - e2i * w2i;
+      yi[o2 + inner] = e2r * w2i + e2i * w2r;
     }
   }
 };
@@ -160,42 +160,42 @@ export const radix5 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 8 * q;
-    const w1r = tw[t]!,
-      w1i = tw[t + 1]!,
-      w2r = tw[t + 2]!,
-      w2i = tw[t + 3]!;
-    const w3r = tw[t + 4]!,
-      w3i = tw[t + 5]!,
-      w4r = tw[t + 6]!,
-      w4i = tw[t + 7]!;
-    const i0 = s * q,
-      i1 = s * (q + m),
-      i2 = s * (q + 2 * m),
-      i3 = s * (q + 3 * m),
-      i4 = s * (q + 4 * m);
-    const o0 = s * 5 * q,
-      o1 = o0 + s,
-      o2 = o1 + s,
-      o3 = o2 + s,
-      o4 = o3 + s;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!,
-        ai = xi[i0 + k]!;
-      const b1r = xr[i1 + k]!,
-        b1i = xi[i1 + k]!;
-      const b2r = xr[i2 + k]!,
-        b2i = xi[i2 + k]!;
-      const b3r = xr[i3 + k]!,
-        b3i = xi[i3 + k]!;
-      const b4r = xr[i4 + k]!,
-        b4i = xi[i4 + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 8 * position;
+    const w1r = tw[sum]!,
+      w1i = tw[sum + 1]!,
+      w2r = tw[sum + 2]!,
+      w2i = tw[sum + 3]!;
+    const w3r = tw[sum + 4]!,
+      w3i = tw[sum + 5]!,
+      w4r = tw[sum + 6]!,
+      w4i = tw[sum + 7]!;
+    const i0 = stride * position,
+      i1 = stride * (position + half),
+      i2 = stride * (position + 2 * half),
+      i3 = stride * (position + 3 * half),
+      i4 = stride * (position + 4 * half);
+    const o0 = stride * 5 * position,
+      o1 = o0 + stride,
+      o2 = o1 + stride,
+      o3 = o2 + stride,
+      o4 = o3 + stride;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!,
+        ai = xi[i0 + inner]!;
+      const b1r = xr[i1 + inner]!,
+        b1i = xi[i1 + inner]!;
+      const b2r = xr[i2 + inner]!,
+        b2i = xi[i2 + inner]!;
+      const b3r = xr[i3 + inner]!,
+        b3i = xi[i3 + inner]!;
+      const b4r = xr[i4 + inner]!,
+        b4i = xi[i4 + inner]!;
       const t1r = b1r + b4r,
         t1i = b1i + b4i,
         d1r = b1r - b4r,
@@ -204,8 +204,8 @@ export const radix5 = (
         t2i = b2i + b3i,
         d2r = b2r - b3r,
         d2i = b2i - b3i;
-      yr[o0 + k] = ar + t1r + t2r;
-      yi[o0 + k] = ai + t1i + t2i;
+      yr[o0 + inner] = ar + t1r + t2r;
+      yi[o0 + inner] = ai + t1i + t2i;
       const p1r = ar + C5_1 * t1r + C5_2 * t2r,
         p1i = ai + C5_1 * t1i + C5_2 * t2i;
       const p2r = ar + C5_2 * t1r + C5_1 * t2r,
@@ -217,20 +217,20 @@ export const radix5 = (
       // b1 = p1 − i q1, b4 = p1 + i q1, b2 = p2 − i q2, b3 = p2 + i q2
       let er = p1r + q1i,
         ei = p1i - q1r;
-      yr[o1 + k] = er * w1r - ei * w1i;
-      yi[o1 + k] = er * w1i + ei * w1r;
+      yr[o1 + inner] = er * w1r - ei * w1i;
+      yi[o1 + inner] = er * w1i + ei * w1r;
       er = p2r + q2i;
       ei = p2i - q2r;
-      yr[o2 + k] = er * w2r - ei * w2i;
-      yi[o2 + k] = er * w2i + ei * w2r;
+      yr[o2 + inner] = er * w2r - ei * w2i;
+      yi[o2 + inner] = er * w2i + ei * w2r;
       er = p2r - q2i;
       ei = p2i + q2r;
-      yr[o3 + k] = er * w3r - ei * w3i;
-      yi[o3 + k] = er * w3i + ei * w3r;
+      yr[o3 + inner] = er * w3r - ei * w3i;
+      yi[o3 + inner] = er * w3i + ei * w3r;
       er = p1r - q1i;
       ei = p1i + q1r;
-      yr[o4 + k] = er * w4r - ei * w4i;
-      yi[o4 + k] = er * w4i + ei * w4r;
+      yr[o4 + inner] = er * w4r - ei * w4i;
+      yi[o4 + inner] = er * w4i + ei * w4r;
     }
   }
 };
@@ -247,44 +247,44 @@ export const radix7 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 12 * q;
-    const i0 = s * q;
-    const o0 = s * 7 * q;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!;
-      const ai = xi[i0 + k]!;
-      const u1r = xr[i0 + 1 * m * s + k]!;
-      const u1i = xi[i0 + 1 * m * s + k]!;
-      const v1r = xr[i0 + 6 * m * s + k]!;
-      const v1i = xi[i0 + 6 * m * s + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 12 * position;
+    const i0 = stride * position;
+    const o0 = stride * 7 * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!;
+      const ai = xi[i0 + inner]!;
+      const u1r = xr[i0 + 1 * half * stride + inner]!;
+      const u1i = xi[i0 + 1 * half * stride + inner]!;
+      const v1r = xr[i0 + 6 * half * stride + inner]!;
+      const v1i = xi[i0 + 6 * half * stride + inner]!;
       const t1r = u1r + v1r;
       const t1i = u1i + v1i;
       const d1r = u1r - v1r;
       const d1i = u1i - v1i;
-      const u2r = xr[i0 + 2 * m * s + k]!;
-      const u2i = xi[i0 + 2 * m * s + k]!;
-      const v2r = xr[i0 + 5 * m * s + k]!;
-      const v2i = xi[i0 + 5 * m * s + k]!;
+      const u2r = xr[i0 + 2 * half * stride + inner]!;
+      const u2i = xi[i0 + 2 * half * stride + inner]!;
+      const v2r = xr[i0 + 5 * half * stride + inner]!;
+      const v2i = xi[i0 + 5 * half * stride + inner]!;
       const t2r = u2r + v2r;
       const t2i = u2i + v2i;
       const d2r = u2r - v2r;
       const d2i = u2i - v2i;
-      const u3r = xr[i0 + 3 * m * s + k]!;
-      const u3i = xi[i0 + 3 * m * s + k]!;
-      const v3r = xr[i0 + 4 * m * s + k]!;
-      const v3i = xi[i0 + 4 * m * s + k]!;
+      const u3r = xr[i0 + 3 * half * stride + inner]!;
+      const u3i = xi[i0 + 3 * half * stride + inner]!;
+      const v3r = xr[i0 + 4 * half * stride + inner]!;
+      const v3i = xi[i0 + 4 * half * stride + inner]!;
       const t3r = u3r + v3r;
       const t3i = u3i + v3i;
       const d3r = u3r - v3r;
       const d3i = u3i - v3i;
-      yr[o0 + k] = ar + t1r + t2r + t3r;
-      yi[o0 + k] = ai + t1i + t2i + t3i;
+      yr[o0 + inner] = ar + t1r + t2r + t3r;
+      yi[o0 + inner] = ai + t1i + t2i + t3i;
       const p1r = ar + C7_1 * t1r + C7_2 * t2r + C7_3 * t3r;
       const q1r = S7_1 * d1r + S7_2 * d2r + S7_3 * d3r;
       const p1i = ai + C7_1 * t1i + C7_2 * t2i + C7_3 * t3i;
@@ -292,18 +292,18 @@ export const radix7 = (
       {
         const er = p1r + q1i;
         const ei = p1i - q1r;
-        const wr = tw[t + 0]!;
-        const wi = tw[t + 1]!;
-        yr[o0 + 1 * s + k] = er * wr - ei * wi;
-        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 0]!;
+        const wi = tw[sum + 1]!;
+        yr[o0 + 1 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 1 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p1r - q1i;
         const ei = p1i + q1r;
-        const wr = tw[t + 10]!;
-        const wi = tw[t + 11]!;
-        yr[o0 + 6 * s + k] = er * wr - ei * wi;
-        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 10]!;
+        const wi = tw[sum + 11]!;
+        yr[o0 + 6 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 6 * stride + inner] = er * wi + ei * wr;
       }
       const p2r = ar + C7_2 * t1r + C7_3 * t2r + C7_1 * t3r;
       const q2r = S7_2 * d1r - S7_3 * d2r - S7_1 * d3r;
@@ -312,18 +312,18 @@ export const radix7 = (
       {
         const er = p2r + q2i;
         const ei = p2i - q2r;
-        const wr = tw[t + 2]!;
-        const wi = tw[t + 3]!;
-        yr[o0 + 2 * s + k] = er * wr - ei * wi;
-        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 2]!;
+        const wi = tw[sum + 3]!;
+        yr[o0 + 2 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 2 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p2r - q2i;
         const ei = p2i + q2r;
-        const wr = tw[t + 8]!;
-        const wi = tw[t + 9]!;
-        yr[o0 + 5 * s + k] = er * wr - ei * wi;
-        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 8]!;
+        const wi = tw[sum + 9]!;
+        yr[o0 + 5 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 5 * stride + inner] = er * wi + ei * wr;
       }
       const p3r = ar + C7_3 * t1r + C7_1 * t2r + C7_2 * t3r;
       const q3r = S7_3 * d1r - S7_1 * d2r + S7_2 * d3r;
@@ -332,18 +332,18 @@ export const radix7 = (
       {
         const er = p3r + q3i;
         const ei = p3i - q3r;
-        const wr = tw[t + 4]!;
-        const wi = tw[t + 5]!;
-        yr[o0 + 3 * s + k] = er * wr - ei * wi;
-        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 4]!;
+        const wi = tw[sum + 5]!;
+        yr[o0 + 3 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 3 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p3r - q3i;
         const ei = p3i + q3r;
-        const wr = tw[t + 6]!;
-        const wi = tw[t + 7]!;
-        yr[o0 + 4 * s + k] = er * wr - ei * wi;
-        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 6]!;
+        const wi = tw[sum + 7]!;
+        yr[o0 + 4 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 4 * stride + inner] = er * wi + ei * wr;
       }
     }
   }
@@ -365,60 +365,60 @@ export const radix11 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 20 * q;
-    const i0 = s * q;
-    const o0 = s * 11 * q;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!;
-      const ai = xi[i0 + k]!;
-      const u1r = xr[i0 + 1 * m * s + k]!;
-      const u1i = xi[i0 + 1 * m * s + k]!;
-      const v1r = xr[i0 + 10 * m * s + k]!;
-      const v1i = xi[i0 + 10 * m * s + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 20 * position;
+    const i0 = stride * position;
+    const o0 = stride * 11 * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!;
+      const ai = xi[i0 + inner]!;
+      const u1r = xr[i0 + 1 * half * stride + inner]!;
+      const u1i = xi[i0 + 1 * half * stride + inner]!;
+      const v1r = xr[i0 + 10 * half * stride + inner]!;
+      const v1i = xi[i0 + 10 * half * stride + inner]!;
       const t1r = u1r + v1r;
       const t1i = u1i + v1i;
       const d1r = u1r - v1r;
       const d1i = u1i - v1i;
-      const u2r = xr[i0 + 2 * m * s + k]!;
-      const u2i = xi[i0 + 2 * m * s + k]!;
-      const v2r = xr[i0 + 9 * m * s + k]!;
-      const v2i = xi[i0 + 9 * m * s + k]!;
+      const u2r = xr[i0 + 2 * half * stride + inner]!;
+      const u2i = xi[i0 + 2 * half * stride + inner]!;
+      const v2r = xr[i0 + 9 * half * stride + inner]!;
+      const v2i = xi[i0 + 9 * half * stride + inner]!;
       const t2r = u2r + v2r;
       const t2i = u2i + v2i;
       const d2r = u2r - v2r;
       const d2i = u2i - v2i;
-      const u3r = xr[i0 + 3 * m * s + k]!;
-      const u3i = xi[i0 + 3 * m * s + k]!;
-      const v3r = xr[i0 + 8 * m * s + k]!;
-      const v3i = xi[i0 + 8 * m * s + k]!;
+      const u3r = xr[i0 + 3 * half * stride + inner]!;
+      const u3i = xi[i0 + 3 * half * stride + inner]!;
+      const v3r = xr[i0 + 8 * half * stride + inner]!;
+      const v3i = xi[i0 + 8 * half * stride + inner]!;
       const t3r = u3r + v3r;
       const t3i = u3i + v3i;
       const d3r = u3r - v3r;
       const d3i = u3i - v3i;
-      const u4r = xr[i0 + 4 * m * s + k]!;
-      const u4i = xi[i0 + 4 * m * s + k]!;
-      const v4r = xr[i0 + 7 * m * s + k]!;
-      const v4i = xi[i0 + 7 * m * s + k]!;
+      const u4r = xr[i0 + 4 * half * stride + inner]!;
+      const u4i = xi[i0 + 4 * half * stride + inner]!;
+      const v4r = xr[i0 + 7 * half * stride + inner]!;
+      const v4i = xi[i0 + 7 * half * stride + inner]!;
       const t4r = u4r + v4r;
       const t4i = u4i + v4i;
       const d4r = u4r - v4r;
       const d4i = u4i - v4i;
-      const u5r = xr[i0 + 5 * m * s + k]!;
-      const u5i = xi[i0 + 5 * m * s + k]!;
-      const v5r = xr[i0 + 6 * m * s + k]!;
-      const v5i = xi[i0 + 6 * m * s + k]!;
+      const u5r = xr[i0 + 5 * half * stride + inner]!;
+      const u5i = xi[i0 + 5 * half * stride + inner]!;
+      const v5r = xr[i0 + 6 * half * stride + inner]!;
+      const v5i = xi[i0 + 6 * half * stride + inner]!;
       const t5r = u5r + v5r;
       const t5i = u5i + v5i;
       const d5r = u5r - v5r;
       const d5i = u5i - v5i;
-      yr[o0 + k] = ar + t1r + t2r + t3r + t4r + t5r;
-      yi[o0 + k] = ai + t1i + t2i + t3i + t4i + t5i;
+      yr[o0 + inner] = ar + t1r + t2r + t3r + t4r + t5r;
+      yi[o0 + inner] = ai + t1i + t2i + t3i + t4i + t5i;
       const p1r = ar + C11_1 * t1r + C11_2 * t2r + C11_3 * t3r + C11_4 * t4r + C11_5 * t5r;
       const q1r = S11_1 * d1r + S11_2 * d2r + S11_3 * d3r + S11_4 * d4r + S11_5 * d5r;
       const p1i = ai + C11_1 * t1i + C11_2 * t2i + C11_3 * t3i + C11_4 * t4i + C11_5 * t5i;
@@ -426,18 +426,18 @@ export const radix11 = (
       {
         const er = p1r + q1i;
         const ei = p1i - q1r;
-        const wr = tw[t + 0]!;
-        const wi = tw[t + 1]!;
-        yr[o0 + 1 * s + k] = er * wr - ei * wi;
-        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 0]!;
+        const wi = tw[sum + 1]!;
+        yr[o0 + 1 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 1 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p1r - q1i;
         const ei = p1i + q1r;
-        const wr = tw[t + 18]!;
-        const wi = tw[t + 19]!;
-        yr[o0 + 10 * s + k] = er * wr - ei * wi;
-        yi[o0 + 10 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 18]!;
+        const wi = tw[sum + 19]!;
+        yr[o0 + 10 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 10 * stride + inner] = er * wi + ei * wr;
       }
       const p2r = ar + C11_2 * t1r + C11_4 * t2r + C11_5 * t3r + C11_3 * t4r + C11_1 * t5r;
       const q2r = S11_2 * d1r + S11_4 * d2r - S11_5 * d3r - S11_3 * d4r - S11_1 * d5r;
@@ -446,18 +446,18 @@ export const radix11 = (
       {
         const er = p2r + q2i;
         const ei = p2i - q2r;
-        const wr = tw[t + 2]!;
-        const wi = tw[t + 3]!;
-        yr[o0 + 2 * s + k] = er * wr - ei * wi;
-        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 2]!;
+        const wi = tw[sum + 3]!;
+        yr[o0 + 2 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 2 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p2r - q2i;
         const ei = p2i + q2r;
-        const wr = tw[t + 16]!;
-        const wi = tw[t + 17]!;
-        yr[o0 + 9 * s + k] = er * wr - ei * wi;
-        yi[o0 + 9 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 16]!;
+        const wi = tw[sum + 17]!;
+        yr[o0 + 9 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 9 * stride + inner] = er * wi + ei * wr;
       }
       const p3r = ar + C11_3 * t1r + C11_5 * t2r + C11_2 * t3r + C11_1 * t4r + C11_4 * t5r;
       const q3r = S11_3 * d1r - S11_5 * d2r - S11_2 * d3r + S11_1 * d4r + S11_4 * d5r;
@@ -466,18 +466,18 @@ export const radix11 = (
       {
         const er = p3r + q3i;
         const ei = p3i - q3r;
-        const wr = tw[t + 4]!;
-        const wi = tw[t + 5]!;
-        yr[o0 + 3 * s + k] = er * wr - ei * wi;
-        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 4]!;
+        const wi = tw[sum + 5]!;
+        yr[o0 + 3 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 3 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p3r - q3i;
         const ei = p3i + q3r;
-        const wr = tw[t + 14]!;
-        const wi = tw[t + 15]!;
-        yr[o0 + 8 * s + k] = er * wr - ei * wi;
-        yi[o0 + 8 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 14]!;
+        const wi = tw[sum + 15]!;
+        yr[o0 + 8 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 8 * stride + inner] = er * wi + ei * wr;
       }
       const p4r = ar + C11_4 * t1r + C11_3 * t2r + C11_1 * t3r + C11_5 * t4r + C11_2 * t5r;
       const q4r = S11_4 * d1r - S11_3 * d2r + S11_1 * d3r + S11_5 * d4r - S11_2 * d5r;
@@ -486,18 +486,18 @@ export const radix11 = (
       {
         const er = p4r + q4i;
         const ei = p4i - q4r;
-        const wr = tw[t + 6]!;
-        const wi = tw[t + 7]!;
-        yr[o0 + 4 * s + k] = er * wr - ei * wi;
-        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 6]!;
+        const wi = tw[sum + 7]!;
+        yr[o0 + 4 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 4 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p4r - q4i;
         const ei = p4i + q4r;
-        const wr = tw[t + 12]!;
-        const wi = tw[t + 13]!;
-        yr[o0 + 7 * s + k] = er * wr - ei * wi;
-        yi[o0 + 7 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 12]!;
+        const wi = tw[sum + 13]!;
+        yr[o0 + 7 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 7 * stride + inner] = er * wi + ei * wr;
       }
       const p5r = ar + C11_5 * t1r + C11_1 * t2r + C11_4 * t3r + C11_2 * t4r + C11_3 * t5r;
       const q5r = S11_5 * d1r - S11_1 * d2r + S11_4 * d3r - S11_2 * d4r + S11_3 * d5r;
@@ -506,18 +506,18 @@ export const radix11 = (
       {
         const er = p5r + q5i;
         const ei = p5i - q5r;
-        const wr = tw[t + 8]!;
-        const wi = tw[t + 9]!;
-        yr[o0 + 5 * s + k] = er * wr - ei * wi;
-        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 8]!;
+        const wi = tw[sum + 9]!;
+        yr[o0 + 5 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 5 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p5r - q5i;
         const ei = p5i + q5r;
-        const wr = tw[t + 10]!;
-        const wi = tw[t + 11]!;
-        yr[o0 + 6 * s + k] = er * wr - ei * wi;
-        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 10]!;
+        const wi = tw[sum + 11]!;
+        yr[o0 + 6 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 6 * stride + inner] = er * wi + ei * wr;
       }
     }
   }
@@ -541,68 +541,68 @@ export const radix13 = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 24 * q;
-    const i0 = s * q;
-    const o0 = s * 13 * q;
-    for (let k = 0; k < s; k++) {
-      const ar = xr[i0 + k]!;
-      const ai = xi[i0 + k]!;
-      const u1r = xr[i0 + 1 * m * s + k]!;
-      const u1i = xi[i0 + 1 * m * s + k]!;
-      const v1r = xr[i0 + 12 * m * s + k]!;
-      const v1i = xi[i0 + 12 * m * s + k]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 24 * position;
+    const i0 = stride * position;
+    const o0 = stride * 13 * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const ar = xr[i0 + inner]!;
+      const ai = xi[i0 + inner]!;
+      const u1r = xr[i0 + 1 * half * stride + inner]!;
+      const u1i = xi[i0 + 1 * half * stride + inner]!;
+      const v1r = xr[i0 + 12 * half * stride + inner]!;
+      const v1i = xi[i0 + 12 * half * stride + inner]!;
       const t1r = u1r + v1r;
       const t1i = u1i + v1i;
       const d1r = u1r - v1r;
       const d1i = u1i - v1i;
-      const u2r = xr[i0 + 2 * m * s + k]!;
-      const u2i = xi[i0 + 2 * m * s + k]!;
-      const v2r = xr[i0 + 11 * m * s + k]!;
-      const v2i = xi[i0 + 11 * m * s + k]!;
+      const u2r = xr[i0 + 2 * half * stride + inner]!;
+      const u2i = xi[i0 + 2 * half * stride + inner]!;
+      const v2r = xr[i0 + 11 * half * stride + inner]!;
+      const v2i = xi[i0 + 11 * half * stride + inner]!;
       const t2r = u2r + v2r;
       const t2i = u2i + v2i;
       const d2r = u2r - v2r;
       const d2i = u2i - v2i;
-      const u3r = xr[i0 + 3 * m * s + k]!;
-      const u3i = xi[i0 + 3 * m * s + k]!;
-      const v3r = xr[i0 + 10 * m * s + k]!;
-      const v3i = xi[i0 + 10 * m * s + k]!;
+      const u3r = xr[i0 + 3 * half * stride + inner]!;
+      const u3i = xi[i0 + 3 * half * stride + inner]!;
+      const v3r = xr[i0 + 10 * half * stride + inner]!;
+      const v3i = xi[i0 + 10 * half * stride + inner]!;
       const t3r = u3r + v3r;
       const t3i = u3i + v3i;
       const d3r = u3r - v3r;
       const d3i = u3i - v3i;
-      const u4r = xr[i0 + 4 * m * s + k]!;
-      const u4i = xi[i0 + 4 * m * s + k]!;
-      const v4r = xr[i0 + 9 * m * s + k]!;
-      const v4i = xi[i0 + 9 * m * s + k]!;
+      const u4r = xr[i0 + 4 * half * stride + inner]!;
+      const u4i = xi[i0 + 4 * half * stride + inner]!;
+      const v4r = xr[i0 + 9 * half * stride + inner]!;
+      const v4i = xi[i0 + 9 * half * stride + inner]!;
       const t4r = u4r + v4r;
       const t4i = u4i + v4i;
       const d4r = u4r - v4r;
       const d4i = u4i - v4i;
-      const u5r = xr[i0 + 5 * m * s + k]!;
-      const u5i = xi[i0 + 5 * m * s + k]!;
-      const v5r = xr[i0 + 8 * m * s + k]!;
-      const v5i = xi[i0 + 8 * m * s + k]!;
+      const u5r = xr[i0 + 5 * half * stride + inner]!;
+      const u5i = xi[i0 + 5 * half * stride + inner]!;
+      const v5r = xr[i0 + 8 * half * stride + inner]!;
+      const v5i = xi[i0 + 8 * half * stride + inner]!;
       const t5r = u5r + v5r;
       const t5i = u5i + v5i;
       const d5r = u5r - v5r;
       const d5i = u5i - v5i;
-      const u6r = xr[i0 + 6 * m * s + k]!;
-      const u6i = xi[i0 + 6 * m * s + k]!;
-      const v6r = xr[i0 + 7 * m * s + k]!;
-      const v6i = xi[i0 + 7 * m * s + k]!;
+      const u6r = xr[i0 + 6 * half * stride + inner]!;
+      const u6i = xi[i0 + 6 * half * stride + inner]!;
+      const v6r = xr[i0 + 7 * half * stride + inner]!;
+      const v6i = xi[i0 + 7 * half * stride + inner]!;
       const t6r = u6r + v6r;
       const t6i = u6i + v6i;
       const d6r = u6r - v6r;
       const d6i = u6i - v6i;
-      yr[o0 + k] = ar + t1r + t2r + t3r + t4r + t5r + t6r;
-      yi[o0 + k] = ai + t1i + t2i + t3i + t4i + t5i + t6i;
+      yr[o0 + inner] = ar + t1r + t2r + t3r + t4r + t5r + t6r;
+      yi[o0 + inner] = ai + t1i + t2i + t3i + t4i + t5i + t6i;
       const p1r =
         ar + C13_1 * t1r + C13_2 * t2r + C13_3 * t3r + C13_4 * t4r + C13_5 * t5r + C13_6 * t6r;
       const q1r = S13_1 * d1r + S13_2 * d2r + S13_3 * d3r + S13_4 * d4r + S13_5 * d5r + S13_6 * d6r;
@@ -612,18 +612,18 @@ export const radix13 = (
       {
         const er = p1r + q1i;
         const ei = p1i - q1r;
-        const wr = tw[t + 0]!;
-        const wi = tw[t + 1]!;
-        yr[o0 + 1 * s + k] = er * wr - ei * wi;
-        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 0]!;
+        const wi = tw[sum + 1]!;
+        yr[o0 + 1 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 1 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p1r - q1i;
         const ei = p1i + q1r;
-        const wr = tw[t + 22]!;
-        const wi = tw[t + 23]!;
-        yr[o0 + 12 * s + k] = er * wr - ei * wi;
-        yi[o0 + 12 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 22]!;
+        const wi = tw[sum + 23]!;
+        yr[o0 + 12 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 12 * stride + inner] = er * wi + ei * wr;
       }
       const p2r =
         ar + C13_2 * t1r + C13_4 * t2r + C13_6 * t3r + C13_5 * t4r + C13_3 * t5r + C13_1 * t6r;
@@ -634,18 +634,18 @@ export const radix13 = (
       {
         const er = p2r + q2i;
         const ei = p2i - q2r;
-        const wr = tw[t + 2]!;
-        const wi = tw[t + 3]!;
-        yr[o0 + 2 * s + k] = er * wr - ei * wi;
-        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 2]!;
+        const wi = tw[sum + 3]!;
+        yr[o0 + 2 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 2 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p2r - q2i;
         const ei = p2i + q2r;
-        const wr = tw[t + 20]!;
-        const wi = tw[t + 21]!;
-        yr[o0 + 11 * s + k] = er * wr - ei * wi;
-        yi[o0 + 11 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 20]!;
+        const wi = tw[sum + 21]!;
+        yr[o0 + 11 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 11 * stride + inner] = er * wi + ei * wr;
       }
       const p3r =
         ar + C13_3 * t1r + C13_6 * t2r + C13_4 * t3r + C13_1 * t4r + C13_2 * t5r + C13_5 * t6r;
@@ -656,18 +656,18 @@ export const radix13 = (
       {
         const er = p3r + q3i;
         const ei = p3i - q3r;
-        const wr = tw[t + 4]!;
-        const wi = tw[t + 5]!;
-        yr[o0 + 3 * s + k] = er * wr - ei * wi;
-        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 4]!;
+        const wi = tw[sum + 5]!;
+        yr[o0 + 3 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 3 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p3r - q3i;
         const ei = p3i + q3r;
-        const wr = tw[t + 18]!;
-        const wi = tw[t + 19]!;
-        yr[o0 + 10 * s + k] = er * wr - ei * wi;
-        yi[o0 + 10 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 18]!;
+        const wi = tw[sum + 19]!;
+        yr[o0 + 10 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 10 * stride + inner] = er * wi + ei * wr;
       }
       const p4r =
         ar + C13_4 * t1r + C13_5 * t2r + C13_1 * t3r + C13_3 * t4r + C13_6 * t5r + C13_2 * t6r;
@@ -678,18 +678,18 @@ export const radix13 = (
       {
         const er = p4r + q4i;
         const ei = p4i - q4r;
-        const wr = tw[t + 6]!;
-        const wi = tw[t + 7]!;
-        yr[o0 + 4 * s + k] = er * wr - ei * wi;
-        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 6]!;
+        const wi = tw[sum + 7]!;
+        yr[o0 + 4 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 4 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p4r - q4i;
         const ei = p4i + q4r;
-        const wr = tw[t + 16]!;
-        const wi = tw[t + 17]!;
-        yr[o0 + 9 * s + k] = er * wr - ei * wi;
-        yi[o0 + 9 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 16]!;
+        const wi = tw[sum + 17]!;
+        yr[o0 + 9 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 9 * stride + inner] = er * wi + ei * wr;
       }
       const p5r =
         ar + C13_5 * t1r + C13_3 * t2r + C13_2 * t3r + C13_6 * t4r + C13_1 * t5r + C13_4 * t6r;
@@ -700,18 +700,18 @@ export const radix13 = (
       {
         const er = p5r + q5i;
         const ei = p5i - q5r;
-        const wr = tw[t + 8]!;
-        const wi = tw[t + 9]!;
-        yr[o0 + 5 * s + k] = er * wr - ei * wi;
-        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 8]!;
+        const wi = tw[sum + 9]!;
+        yr[o0 + 5 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 5 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p5r - q5i;
         const ei = p5i + q5r;
-        const wr = tw[t + 14]!;
-        const wi = tw[t + 15]!;
-        yr[o0 + 8 * s + k] = er * wr - ei * wi;
-        yi[o0 + 8 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 14]!;
+        const wi = tw[sum + 15]!;
+        yr[o0 + 8 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 8 * stride + inner] = er * wi + ei * wr;
       }
       const p6r =
         ar + C13_6 * t1r + C13_1 * t2r + C13_5 * t3r + C13_2 * t4r + C13_4 * t5r + C13_3 * t6r;
@@ -722,57 +722,57 @@ export const radix13 = (
       {
         const er = p6r + q6i;
         const ei = p6i - q6r;
-        const wr = tw[t + 10]!;
-        const wi = tw[t + 11]!;
-        yr[o0 + 6 * s + k] = er * wr - ei * wi;
-        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 10]!;
+        const wi = tw[sum + 11]!;
+        yr[o0 + 6 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 6 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = p6r - q6i;
         const ei = p6i + q6r;
-        const wr = tw[t + 12]!;
-        const wi = tw[t + 13]!;
-        yr[o0 + 7 * s + k] = er * wr - ei * wi;
-        yi[o0 + 7 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 12]!;
+        const wi = tw[sum + 13]!;
+        yr[o0 + 7 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 7 * stride + inner] = er * wi + ei * wr;
       }
     }
   }
 };
 
-const H = Math.SQRT1_2;
+const sqrt12 = Math.SQRT1_2;
 export const radix8 = (
   xr: Float64Array,
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
 ) => {
-  for (let q = 0; q < m; q++) {
-    const t = off + 14 * q;
-    const i0 = s * q;
-    const ms = m * s;
-    const o0 = s * 8 * q;
-    for (let k = 0; k < s; k++) {
-      const i = i0 + k;
-      const a0r = xr[i]!,
-        a0i = xi[i]!;
-      const a1r = xr[i + ms]!,
-        a1i = xi[i + ms]!;
-      const a2r = xr[i + 2 * ms]!,
-        a2i = xi[i + 2 * ms]!;
-      const a3r = xr[i + 3 * ms]!,
-        a3i = xi[i + 3 * ms]!;
-      const a4r = xr[i + 4 * ms]!,
-        a4i = xi[i + 4 * ms]!;
-      const a5r = xr[i + 5 * ms]!,
-        a5i = xi[i + 5 * ms]!;
-      const a6r = xr[i + 6 * ms]!,
-        a6i = xi[i + 6 * ms]!;
-      const a7r = xr[i + 7 * ms]!,
-        a7i = xi[i + 7 * ms]!;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 14 * position;
+    const i0 = stride * position;
+    const ms = half * stride;
+    const o0 = stride * 8 * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const row = i0 + inner;
+      const a0r = xr[row]!,
+        a0i = xi[row]!;
+      const a1r = xr[row + ms]!,
+        a1i = xi[row + ms]!;
+      const a2r = xr[row + 2 * ms]!,
+        a2i = xi[row + 2 * ms]!;
+      const a3r = xr[row + 3 * ms]!,
+        a3i = xi[row + 3 * ms]!;
+      const a4r = xr[row + 4 * ms]!,
+        a4i = xi[row + 4 * ms]!;
+      const a5r = xr[row + 5 * ms]!,
+        a5i = xi[row + 5 * ms]!;
+      const a6r = xr[row + 6 * ms]!,
+        a6i = xi[row + 6 * ms]!;
+      const a7r = xr[row + 7 * ms]!,
+        a7i = xi[row + 7 * ms]!;
       // E = DFT4(a0, a2, a4, a6)
       let sr = a0r + a4r,
         si = a0i + a4i,
@@ -808,69 +808,69 @@ export const radix8 = (
         g3r = tr - vi,
         g3i = ti + vr;
       // W8¹ O1 = (1 − i)/√2 O1, W8² O2 = −i O2, W8³ O3 = −(1 + i)/√2 O3
-      const f1r = H * (g1r + g1i),
-        f1i = H * (g1i - g1r);
+      const f1r = sqrt12 * (g1r + g1i),
+        f1i = sqrt12 * (g1i - g1r);
       const f2xr = f2i,
         f2xi = -f2r;
-      const f3r = H * (g3i - g3r),
-        f3i = -H * (g3r + g3i);
-      yr[o0 + k] = e0r + f0r;
-      yi[o0 + k] = e0i + f0i;
+      const f3r = sqrt12 * (g3i - g3r),
+        f3i = -sqrt12 * (g3r + g3i);
+      yr[o0 + inner] = e0r + f0r;
+      yi[o0 + inner] = e0i + f0i;
       {
         const er = e1r + f1r;
         const ei = e1i + f1i;
-        const wr = tw[t + 0]!;
-        const wi = tw[t + 1]!;
-        yr[o0 + 1 * s + k] = er * wr - ei * wi;
-        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 0]!;
+        const wi = tw[sum + 1]!;
+        yr[o0 + 1 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 1 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e2r + f2xr;
         const ei = e2i + f2xi;
-        const wr = tw[t + 2]!;
-        const wi = tw[t + 3]!;
-        yr[o0 + 2 * s + k] = er * wr - ei * wi;
-        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 2]!;
+        const wi = tw[sum + 3]!;
+        yr[o0 + 2 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 2 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e3r + f3r;
         const ei = e3i + f3i;
-        const wr = tw[t + 4]!;
-        const wi = tw[t + 5]!;
-        yr[o0 + 3 * s + k] = er * wr - ei * wi;
-        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 4]!;
+        const wi = tw[sum + 5]!;
+        yr[o0 + 3 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 3 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e0r - f0r;
         const ei = e0i - f0i;
-        const wr = tw[t + 6]!;
-        const wi = tw[t + 7]!;
-        yr[o0 + 4 * s + k] = er * wr - ei * wi;
-        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 6]!;
+        const wi = tw[sum + 7]!;
+        yr[o0 + 4 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 4 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e1r - f1r;
         const ei = e1i - f1i;
-        const wr = tw[t + 8]!;
-        const wi = tw[t + 9]!;
-        yr[o0 + 5 * s + k] = er * wr - ei * wi;
-        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 8]!;
+        const wi = tw[sum + 9]!;
+        yr[o0 + 5 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 5 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e2r - f2xr;
         const ei = e2i - f2xi;
-        const wr = tw[t + 10]!;
-        const wi = tw[t + 11]!;
-        yr[o0 + 6 * s + k] = er * wr - ei * wi;
-        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 10]!;
+        const wi = tw[sum + 11]!;
+        yr[o0 + 6 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 6 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e3r - f3r;
         const ei = e3i - f3i;
-        const wr = tw[t + 12]!;
-        const wi = tw[t + 13]!;
-        yr[o0 + 7 * s + k] = er * wr - ei * wi;
-        yi[o0 + 7 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 12]!;
+        const wi = tw[sum + 13]!;
+        yr[o0 + 7 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 7 * stride + inner] = er * wi + ei * wr;
       }
     }
   }
@@ -878,48 +878,52 @@ export const radix8 = (
 
 /**
  * Any odd radix p, through conjugate pairs. `roots` holds cos and sin of
- * 2πjr/p for r, j in 1..(p − 1)/2, row by row; `a` is scratch of 4p.
+ * 2πjr/p for r, j in 1..(p − 1)/2, row by row; `matrix` is scratch of 4p.
  */
 export const radixN = (
   xr: Float64Array,
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
-  s: number,
+  half: number,
+  stride: number,
   tw: Float64Array,
   off: number,
-  p: number,
+  radix: number,
   roots: Float64Array,
-  a: Float64Array,
+  matrix: Float64Array,
 ) => {
-  const h = (p - 1) >> 1;
-  const ms = m * s;
-  for (let q = 0; q < m; q++) {
-    const t = off + 2 * (p - 1) * q;
-    for (let k = 0; k < s; k++) {
-      const at = s * q + k;
-      const o = s * p * q + k;
+  const shifted = (radix - 1) >> 1;
+  const ms = half * stride;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 2 * (radix - 1) * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const at = stride * position + inner;
+      const offset = stride * radix * position + inner;
       const a0r = xr[at]!;
       const a0i = xi[at]!;
       let sumr = a0r;
       let sumi = a0i;
       // a[4j..4j+3] = (xⱼ + x₍ₚ₋ⱼ₎, xⱼ − x₍ₚ₋ⱼ₎).
-      for (let j = 1, u = at + ms, v = at + (p - 1) * ms; j <= h; j++, u += ms, v -= ms) {
-        const tr = xr[u]! + xr[v]!;
-        const ti = xi[u]! + xi[v]!;
-        a[4 * j] = tr;
-        a[4 * j + 1] = ti;
-        a[4 * j + 2] = xr[u]! - xr[v]!;
-        a[4 * j + 3] = xi[u]! - xi[v]!;
+      for (
+        let column = 1, index = at + ms, variance = at + (radix - 1) * ms;
+        column <= shifted;
+        column++, index += ms, variance -= ms
+      ) {
+        const tr = xr[index]! + xr[variance]!;
+        const ti = xi[index]! + xi[variance]!;
+        matrix[4 * column] = tr;
+        matrix[4 * column + 1] = ti;
+        matrix[4 * column + 2] = xr[index]! - xr[variance]!;
+        matrix[4 * column + 3] = xi[index]! - xi[variance]!;
         sumr += tr;
         sumi += ti;
       }
-      yr[o] = sumr;
-      yi[o] = sumi;
+      yr[offset] = sumr;
+      yi[offset] = sumi;
       // Rows r and r + 1 together share each pair's loads; an odd h leaves row h, done twice.
-      for (let r = 1; r <= h; r += 2) {
-        const r2 = Math.min(r + 1, h);
+      for (let row = 1; row <= shifted; row += 2) {
+        const r2 = Math.min(row + 1, shifted);
         let pr = a0r;
         let pi = a0i;
         let qr = 0;
@@ -928,22 +932,26 @@ export const radixN = (
         let pi2 = a0i;
         let qr2 = 0;
         let qi2 = 0;
-        for (let j = 1, c = 2 * (r - 1) * h, d = 2 * (r2 - 1) * h; j <= h; j++, c += 2, d += 2) {
-          const tr = a[4 * j]!;
-          const ti = a[4 * j + 1]!;
-          const dr = a[4 * j + 2]!;
-          const di = a[4 * j + 3]!;
-          pr += roots[c]! * tr;
-          pi += roots[c]! * ti;
-          qr += roots[c + 1]! * dr;
-          qi += roots[c + 1]! * di;
-          pr2 += roots[d]! * tr;
-          pi2 += roots[d]! * ti;
-          qr2 += roots[d + 1]! * dr;
-          qi2 += roots[d + 1]! * di;
+        for (
+          let column = 1, product = 2 * (row - 1) * shifted, depth = 2 * (r2 - 1) * shifted;
+          column <= shifted;
+          column++, product += 2, depth += 2
+        ) {
+          const tr = matrix[4 * column]!;
+          const ti = matrix[4 * column + 1]!;
+          const dr = matrix[4 * column + 2]!;
+          const di = matrix[4 * column + 3]!;
+          pr += roots[product]! * tr;
+          pi += roots[product]! * ti;
+          qr += roots[product + 1]! * dr;
+          qi += roots[product + 1]! * di;
+          pr2 += roots[depth]! * tr;
+          pi2 += roots[depth]! * ti;
+          qr2 += roots[depth + 1]! * dr;
+          qi2 += roots[depth + 1]! * di;
         }
-        emit(yr, yi, o, s, p, r, pr, pi, qr, qi, tw, t);
-        emit(yr, yi, o, s, p, r2, pr2, pi2, qr2, qi2, tw, t);
+        emit(yr, yi, offset, stride, radix, row, pr, pi, qr, qi, tw, sum);
+        emit(yr, yi, offset, stride, radix, r2, pr2, pi2, qr2, qi2, tw, sum);
       }
     }
   }
@@ -953,27 +961,27 @@ export const radixN = (
 const emit = (
   yr: Float64Array,
   yi: Float64Array,
-  o: number,
-  s: number,
-  p: number,
-  r: number,
+  offset: number,
+  stride: number,
+  radix: number,
+  realPart: number,
   pr: number,
   pi: number,
   qr: number,
   qi: number,
   tw: Float64Array,
-  t: number,
+  statistic: number,
 ) => {
-  const w = t + 2 * (r - 1);
-  const z = t + 2 * (p - r - 1);
+  const sum = statistic + 2 * (realPart - 1);
+  const zScore = statistic + 2 * (radix - realPart - 1);
   const er = pr + qi;
   const ei = pi - qr;
-  yr[o + s * r] = er * tw[w]! - ei * tw[w + 1]!;
-  yi[o + s * r] = er * tw[w + 1]! + ei * tw[w]!;
+  yr[offset + stride * realPart] = er * tw[sum]! - ei * tw[sum + 1]!;
+  yi[offset + stride * realPart] = er * tw[sum + 1]! + ei * tw[sum]!;
   const fr = pr - qi;
   const fi = pi + qr;
-  yr[o + s * (p - r)] = fr * tw[z]! - fi * tw[z + 1]!;
-  yi[o + s * (p - r)] = fr * tw[z + 1]! + fi * tw[z]!;
+  yr[offset + stride * (radix - realPart)] = fr * tw[zScore]! - fi * tw[zScore + 1]!;
+  yi[offset + stride * (radix - realPart)] = fr * tw[zScore + 1]! + fi * tw[zScore]!;
 };
 
 /** The radix-4 pass with m = 1, the last one, whose twiddles are all 1. */
@@ -982,17 +990,17 @@ export const radix4Last = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  s: number,
+  stride: number,
 ) => {
-  for (let k = 0; k < s; k++) {
-    const ar = xr[k]!;
-    const ai = xi[k]!;
-    const br = xr[s + k]!;
-    const bi = xi[s + k]!;
-    const cr = xr[2 * s + k]!;
-    const ci = xi[2 * s + k]!;
-    const dr = xr[3 * s + k]!;
-    const di = xi[3 * s + k]!;
+  for (let inner = 0; inner < stride; inner++) {
+    const ar = xr[inner]!;
+    const ai = xi[inner]!;
+    const br = xr[stride + inner]!;
+    const bi = xi[stride + inner]!;
+    const cr = xr[2 * stride + inner]!;
+    const ci = xi[2 * stride + inner]!;
+    const dr = xr[3 * stride + inner]!;
+    const di = xi[3 * stride + inner]!;
     const sr = ar + cr;
     const si = ai + ci;
     const tr = ar - cr;
@@ -1001,14 +1009,14 @@ export const radix4Last = (
     const ui = bi + di;
     const vr = br - dr;
     const vi = bi - di;
-    yr[k] = sr + ur;
-    yi[k] = si + ui;
-    yr[s + k] = tr + vi;
-    yi[s + k] = ti - vr;
-    yr[2 * s + k] = sr - ur;
-    yi[2 * s + k] = si - ui;
-    yr[3 * s + k] = tr - vi;
-    yi[3 * s + k] = ti + vr;
+    yr[inner] = sr + ur;
+    yi[inner] = si + ui;
+    yr[stride + inner] = tr + vi;
+    yi[stride + inner] = ti - vr;
+    yr[2 * stride + inner] = sr - ur;
+    yi[2 * stride + inner] = si - ui;
+    yr[3 * stride + inner] = tr - vi;
+    yi[3 * stride + inner] = ti + vr;
   }
 };
 
@@ -1018,34 +1026,34 @@ export const radix8First = (
   xi: Float64Array,
   yr: Float64Array,
   yi: Float64Array,
-  m: number,
+  half: number,
   tw: Float64Array,
   off: number,
 ) => {
-  const s = 1;
-  for (let q = 0; q < m; q++) {
-    const t = off + 14 * q;
-    const i0 = s * q;
-    const ms = m * s;
-    const o0 = s * 8 * q;
-    for (let k = 0; k < s; k++) {
-      const i = i0 + k;
-      const a0r = xr[i]!,
-        a0i = xi[i]!;
-      const a1r = xr[i + ms]!,
-        a1i = xi[i + ms]!;
-      const a2r = xr[i + 2 * ms]!,
-        a2i = xi[i + 2 * ms]!;
-      const a3r = xr[i + 3 * ms]!,
-        a3i = xi[i + 3 * ms]!;
-      const a4r = xr[i + 4 * ms]!,
-        a4i = xi[i + 4 * ms]!;
-      const a5r = xr[i + 5 * ms]!,
-        a5i = xi[i + 5 * ms]!;
-      const a6r = xr[i + 6 * ms]!,
-        a6i = xi[i + 6 * ms]!;
-      const a7r = xr[i + 7 * ms]!,
-        a7i = xi[i + 7 * ms]!;
+  const stride = 1;
+  for (let position = 0; position < half; position++) {
+    const sum = off + 14 * position;
+    const i0 = stride * position;
+    const ms = half * stride;
+    const o0 = stride * 8 * position;
+    for (let inner = 0; inner < stride; inner++) {
+      const row = i0 + inner;
+      const a0r = xr[row]!,
+        a0i = xi[row]!;
+      const a1r = xr[row + ms]!,
+        a1i = xi[row + ms]!;
+      const a2r = xr[row + 2 * ms]!,
+        a2i = xi[row + 2 * ms]!;
+      const a3r = xr[row + 3 * ms]!,
+        a3i = xi[row + 3 * ms]!;
+      const a4r = xr[row + 4 * ms]!,
+        a4i = xi[row + 4 * ms]!;
+      const a5r = xr[row + 5 * ms]!,
+        a5i = xi[row + 5 * ms]!;
+      const a6r = xr[row + 6 * ms]!,
+        a6i = xi[row + 6 * ms]!;
+      const a7r = xr[row + 7 * ms]!,
+        a7i = xi[row + 7 * ms]!;
       // E = DFT4(a0, a2, a4, a6)
       let sr = a0r + a4r,
         si = a0i + a4i,
@@ -1081,69 +1089,69 @@ export const radix8First = (
         g3r = tr - vi,
         g3i = ti + vr;
       // W8¹ O1 = (1 − i)/√2 O1, W8² O2 = −i O2, W8³ O3 = −(1 + i)/√2 O3
-      const f1r = H * (g1r + g1i),
-        f1i = H * (g1i - g1r);
+      const f1r = sqrt12 * (g1r + g1i),
+        f1i = sqrt12 * (g1i - g1r);
       const f2xr = f2i,
         f2xi = -f2r;
-      const f3r = H * (g3i - g3r),
-        f3i = -H * (g3r + g3i);
-      yr[o0 + k] = e0r + f0r;
-      yi[o0 + k] = e0i + f0i;
+      const f3r = sqrt12 * (g3i - g3r),
+        f3i = -sqrt12 * (g3r + g3i);
+      yr[o0 + inner] = e0r + f0r;
+      yi[o0 + inner] = e0i + f0i;
       {
         const er = e1r + f1r;
         const ei = e1i + f1i;
-        const wr = tw[t + 0]!;
-        const wi = tw[t + 1]!;
-        yr[o0 + 1 * s + k] = er * wr - ei * wi;
-        yi[o0 + 1 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 0]!;
+        const wi = tw[sum + 1]!;
+        yr[o0 + 1 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 1 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e2r + f2xr;
         const ei = e2i + f2xi;
-        const wr = tw[t + 2]!;
-        const wi = tw[t + 3]!;
-        yr[o0 + 2 * s + k] = er * wr - ei * wi;
-        yi[o0 + 2 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 2]!;
+        const wi = tw[sum + 3]!;
+        yr[o0 + 2 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 2 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e3r + f3r;
         const ei = e3i + f3i;
-        const wr = tw[t + 4]!;
-        const wi = tw[t + 5]!;
-        yr[o0 + 3 * s + k] = er * wr - ei * wi;
-        yi[o0 + 3 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 4]!;
+        const wi = tw[sum + 5]!;
+        yr[o0 + 3 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 3 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e0r - f0r;
         const ei = e0i - f0i;
-        const wr = tw[t + 6]!;
-        const wi = tw[t + 7]!;
-        yr[o0 + 4 * s + k] = er * wr - ei * wi;
-        yi[o0 + 4 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 6]!;
+        const wi = tw[sum + 7]!;
+        yr[o0 + 4 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 4 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e1r - f1r;
         const ei = e1i - f1i;
-        const wr = tw[t + 8]!;
-        const wi = tw[t + 9]!;
-        yr[o0 + 5 * s + k] = er * wr - ei * wi;
-        yi[o0 + 5 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 8]!;
+        const wi = tw[sum + 9]!;
+        yr[o0 + 5 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 5 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e2r - f2xr;
         const ei = e2i - f2xi;
-        const wr = tw[t + 10]!;
-        const wi = tw[t + 11]!;
-        yr[o0 + 6 * s + k] = er * wr - ei * wi;
-        yi[o0 + 6 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 10]!;
+        const wi = tw[sum + 11]!;
+        yr[o0 + 6 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 6 * stride + inner] = er * wi + ei * wr;
       }
       {
         const er = e3r - f3r;
         const ei = e3i - f3i;
-        const wr = tw[t + 12]!;
-        const wi = tw[t + 13]!;
-        yr[o0 + 7 * s + k] = er * wr - ei * wi;
-        yi[o0 + 7 * s + k] = er * wi + ei * wr;
+        const wr = tw[sum + 12]!;
+        const wi = tw[sum + 13]!;
+        yr[o0 + 7 * stride + inner] = er * wr - ei * wi;
+        yi[o0 + 7 * stride + inner] = er * wi + ei * wr;
       }
     }
   }

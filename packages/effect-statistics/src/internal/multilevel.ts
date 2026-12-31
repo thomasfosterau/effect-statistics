@@ -41,20 +41,21 @@ export interface Model {
 
 /** The lower-triangular `Λ` (`r × r`, row-major) from `θ`'s entries, column by column as lme4 orders them. */
 export const lambda = (theta: Float64Array, factor: Factor): Float64Array => {
-  const { r } = factor;
-  const l = new Float64Array(r * r);
-  let k = factor.thetaStart;
-  for (let j = 0; j < r; j++) for (let i = j; i < r; i++) l[i * r + j] = theta[k++]!;
-  return l;
+  const { r: rank } = factor;
+  const lower = new Float64Array(rank * rank);
+  let thetaStart = factor.thetaStart;
+  for (let column = 0; column < rank; column++)
+    for (let row = column; row < rank; row++) lower[row * rank + column] = theta[thetaStart++]!;
+  return lower;
 };
 
 /** `θ` at lme4's start: identity `Λ`. */
 export const initialTheta = (factors: ReadonlyArray<Factor>, length: number): Float64Array => {
   const theta = new Float64Array(length);
-  for (const f of factors) {
-    let k = f.thetaStart;
-    for (let j = 0; j < f.r; j++) {
-      for (let i = j; i < f.r; i++) theta[k++] = i === j ? 1 : 0;
+  for (const factor of factors) {
+    let thetaStart = factor.thetaStart;
+    for (let column = 0; column < factor.r; column++) {
+      for (let row = column; row < factor.r; row++) theta[thetaStart++] = row === column ? 1 : 0;
     }
   }
   return theta;
@@ -63,33 +64,36 @@ export const initialTheta = (factors: ReadonlyArray<Factor>, length: number): Fl
 /** Each observation's row of `Z·Λ`, factor by factor: `n × Σr`. */
 export const zLambda = (
   factors: ReadonlyArray<Factor>,
-  n: number,
+  count: number,
   theta: Float64Array,
 ): Float64Array => {
-  const width = factors.reduce((s, f) => s + f.r, 0);
-  const v = new Float64Array(n * width);
+  const width = factors.reduce((total, factor) => total + factor.r, 0);
+  const vectors = new Float64Array(count * width);
   let col = 0;
-  for (const f of factors) {
-    const l = lambda(theta, f);
-    for (let i = 0; i < n; i++) {
-      for (let a = 0; a < f.r; a++) {
-        let s = 0;
-        for (let b = a; b < f.r; b++) s += f.z[i * f.r + b]! * l[b * f.r + a]!;
-        v[i * width + col + a] = s;
+  for (const factor of factors) {
+    const lambdaResult = lambda(theta, factor);
+    for (let row = 0; row < count; row++) {
+      for (let index = 0; index < factor.r; index++) {
+        let accumulated = 0;
+        for (let other = index; other < factor.r; other++)
+          accumulated +=
+            factor.z[row * factor.r + other]! * lambdaResult[other * factor.r + index]!;
+        vectors[row * width + col + index] = accumulated;
       }
     }
-    col += f.r;
+    col += factor.r;
   }
-  return v;
+  return vectors;
 };
 
-/** The positions in `u` that observation `i` touches, written into `at`. */
-export const positions = (factors: ReadonlyArray<Factor>, i: number, at: Int32Array): void => {
+/** The positions in `u` that observation `row` touches, written into `at`. */
+export const positions = (factors: ReadonlyArray<Factor>, row: number, at: Int32Array): void => {
   let col = 0;
-  for (const f of factors) {
-    const level = f.index[i]!;
-    for (let a = 0; a < f.r; a++) at[col + a] = level >= 0 ? f.start + level * f.r + a : -1;
-    col += f.r;
+  for (const factor of factors) {
+    const level = factor.index[row]!;
+    for (let index = 0; index < factor.r; index++)
+      at[col + index] = level >= 0 ? factor.start + level * factor.r + index : -1;
+    col += factor.r;
   }
 };
 
@@ -105,12 +109,13 @@ export interface Mode {
 
 /** The fixed part of the linear predictor, `X·β + offset`. */
 const fixedPart = (model: Model, beta: Float64Array): Float64Array => {
-  const { n, offset, p, x } = model.problem;
-  const out = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = offset[i]!;
-    for (let j = 0; j < p; j++) s += x[i * p + j]! * beta[j]!;
-    out[i] = s;
+  const { n: count, offset, p: columns, x: values } = model.problem;
+  const out = new Float64Array(count);
+  for (let row = 0; row < count; row++) {
+    let offsetEntry = offset[row]!;
+    for (let column = 0; column < columns; column++)
+      offsetEntry += values[row * columns + column]! * beta[column]!;
+    out[row] = offsetEntry;
   }
   return out;
 };
@@ -125,30 +130,30 @@ const predictInto = (
   model: Model,
   ws: Workspace,
   fixed: Float64Array,
-  u: Float64Array,
+  upper: Float64Array,
   eta: Float64Array,
   mu: Float64Array,
 ) => {
-  const { n } = model.problem;
-  for (let i = 0; i < n; i++) {
-    positions(model.factors, i, ws.at);
-    let s = fixed[i]!;
-    for (let a = 0; a < ws.width; a++) {
-      const k = ws.at[a]!;
-      if (k >= 0) s += ws.v[i * ws.width + a]! * u[k]!;
+  const { n: count } = model.problem;
+  for (let row = 0; row < count; row++) {
+    positions(model.factors, row, ws.at);
+    let fixedEntry = fixed[row]!;
+    for (let index = 0; index < ws.width; index++) {
+      const inner = ws.at[index]!;
+      if (inner >= 0) fixedEntry += ws.v[row * ws.width + index]! * upper[inner]!;
     }
-    eta[i] = s;
-    mu[i] = model.problem.link.inverse(s);
+    eta[row] = fixedEntry;
+    mu[row] = model.problem.link.inverse(fixedEntry);
   }
 };
 
 const minusTwoLogLikelihood = (model: Model, mu: Float64Array): number =>
   -2 * Glm.logLikelihood(model.family, model.problem, mu, 0, model.priorWeights, model.trials);
 
-const sumSquares = (u: Float64Array): number => {
-  let s = 0;
-  for (let i = 0; i < u.length; i++) s += u[i]! * u[i]!;
-  return s;
+const sumSquares = (upper: Float64Array): number => {
+  let accumulated = 0;
+  for (let row = 0; row < upper.length; row++) accumulated += upper[row]! * upper[row]!;
+  return accumulated;
 };
 
 /** The penalised Hessian and the score. */
@@ -163,38 +168,40 @@ const curvature = (
   ws: Workspace,
   eta: Float64Array,
   mu: Float64Array,
-  q: number,
+  basisStart: number,
 ): Curvature => {
-  const { n, weights, y } = model.problem;
+  const { n: count, weights, y: responses } = model.problem;
   const { link } = model.problem;
   const variance = model.problem.family.variance;
-  const h = new Float64Array(q * q);
-  const score = new Float64Array(q);
-  for (let k = 0; k < q; k++) h[k * q + k] = 1;
-  for (let i = 0; i < n; i++) {
-    const d = link.derivative(eta[i]!);
-    const vi = variance(mu[i]!);
-    const w = (weights[i]! * d * d) / vi;
-    const r = (weights[i]! * (y[i]! - mu[i]!) * d) / vi;
-    positions(model.factors, i, ws.at);
-    for (let a = 0; a < ws.width; a++) {
-      const ka = ws.at[a]!;
+  const hessian = new Float64Array(basisStart * basisStart);
+  const score = new Float64Array(basisStart);
+  for (let inner = 0; inner < basisStart; inner++) hessian[inner * basisStart + inner] = 1;
+  for (let row = 0; row < count; row++) {
+    const derivativeValue = link.derivative(eta[row]!);
+    const vi = variance(mu[row]!);
+    const quotient = (weights[row]! * derivativeValue * derivativeValue) / vi;
+    const secondQuotient = (weights[row]! * (responses[row]! - mu[row]!) * derivativeValue) / vi;
+    positions(model.factors, row, ws.at);
+    for (let index = 0; index < ws.width; index++) {
+      const ka = ws.at[index]!;
       if (ka < 0) continue;
-      const va = ws.v[i * ws.width + a]!;
-      score[ka]! += r * va;
-      for (let b = 0; b < ws.width; b++) {
-        const kb = ws.at[b]!;
-        if (kb >= 0) h[ka * q + kb]! += w * va * ws.v[i * ws.width + b]!;
+      const va = ws.v[row * ws.width + index]!;
+      score[ka]! += secondQuotient * va;
+      for (let other = 0; other < ws.width; other++) {
+        const kb = ws.at[other]!;
+        if (kb >= 0)
+          hessian[ka * basisStart + kb]! += quotient * va * ws.v[row * ws.width + other]!;
       }
     }
   }
-  return { h, score };
+  return { h: hessian, score };
 };
 
-const logDeterminant = (l: Float64Array, q: number): number => {
-  let s = 0;
-  for (let k = 0; k < q; k++) s += 2 * Math.log(l[k * q + k]!);
-  return s;
+const logDeterminant = (lower: Float64Array, basisStart: number): number => {
+  let accumulated = 0;
+  for (let inner = 0; inner < basisStart; inner++)
+    accumulated += 2 * Math.log(lower[inner * basisStart + inner]!);
+  return accumulated;
 };
 
 /**
@@ -209,81 +216,84 @@ export const conditionalMode = (
   start: Float64Array,
   tolerance: number,
 ): Mode => {
-  const { n } = model.problem;
-  const q = model.q;
-  const v = zLambda(model.factors, n, theta);
-  const width = model.factors.reduce((s, f) => s + f.r, 0);
-  const ws: Workspace = { v, width, at: new Int32Array(width) };
+  const { n: count } = model.problem;
+  const modelQ = model.q;
+  const zLambdaResult = zLambda(model.factors, count, theta);
+  const width = model.factors.reduce((total, field) => total + field.r, 0);
+  const ws: Workspace = { v: zLambdaResult, width, at: new Int32Array(width) };
   const fixed = fixedPart(model, beta);
-  let u = Float64Array.from(start);
-  const eta = new Float64Array(n);
-  const mu = new Float64Array(n);
-  predictInto(model, ws, fixed, u, eta, mu);
-  let objective = minusTwoLogLikelihood(model, mu) + sumSquares(u);
+  let upper = Float64Array.from(start);
+  const eta = new Float64Array(count);
+  const mu = new Float64Array(count);
+  predictInto(model, ws, fixed, upper, eta, mu);
+  let objective = minusTwoLogLikelihood(model, mu) + sumSquares(upper);
   let converged = false;
   for (let it = 0; it < 100 && !converged; it++) {
-    const { h, score } = curvature(model, ws, eta, mu, q);
-    const factor = Linalg.cholesky(h, q);
+    const { h: values, score } = curvature(model, ws, eta, mu, modelQ);
+    const factor = Linalg.cholesky(values, modelQ);
     if (Option.isNone(factor)) break;
-    const gradient = Float64Array.from(score, (s, k) => s - u[k]!);
+    const gradient = Float64Array.from(score, (index, inner) => index - upper[inner]!);
     const delta = Linalg.backSubstituteTransposed(
       factor.value,
-      q,
-      Linalg.forwardSubstitute(factor.value, q, gradient),
+      modelQ,
+      Linalg.forwardSubstitute(factor.value, modelQ, gradient),
     );
     let accepted = false;
     for (let halving = 0; halving < 40; halving++) {
       const scale = 2 ** -halving;
-      const trial = Float64Array.from(u, (x, k) => x + scale * delta[k]!);
+      const trial = Float64Array.from(upper, (index, inner) => index + scale * delta[inner]!);
       predictInto(model, ws, fixed, trial, eta, mu);
       const next = minusTwoLogLikelihood(model, mu) + sumSquares(trial);
       if (Number.isFinite(next) && next <= objective + 1e-12 * Math.abs(objective)) {
         converged = Math.abs(objective - next) < tolerance * (Math.abs(next) + 0.1);
         objective = next;
-        u = trial;
+        upper = trial;
         accepted = true;
         break;
       }
     }
     if (!accepted) {
-      predictInto(model, ws, fixed, u, eta, mu);
+      predictInto(model, ws, fixed, upper, eta, mu);
       converged = true;
     }
   }
-  const { h } = curvature(model, ws, eta, mu, q);
-  const factor = Linalg.cholesky(h, q);
-  const logDet = Option.isSome(factor) ? logDeterminant(factor.value, q) : Number.NaN;
-  return { u, eta, mu, deviance: objective + logDet, converged };
+  const { h: hessian } = curvature(model, ws, eta, mu, modelQ);
+  const factor = Linalg.cholesky(hessian, modelQ);
+  const logDet = Option.isSome(factor) ? logDeterminant(factor.value, modelQ) : Number.NaN;
+  return { u: upper, eta, mu, deviance: objective + logDet, converged };
 };
 
 /** The precision of `(β, u)` at a mode: `[[XᵀWX, XᵀWV], [VᵀWX, VᵀWV + I]]`. */
 export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): Float64Array => {
-  const { n, p, weights, x } = model.problem;
-  const q = model.q;
-  const m = p + q;
-  const v = zLambda(model.factors, n, theta);
-  const width = model.factors.reduce((s, f) => s + f.r, 0);
+  const { n: total, p: columns, weights, x: values } = model.problem;
+  const modelQ = model.q;
+  const sum = columns + modelQ;
+  const zLambdaResult = zLambda(model.factors, total, theta);
+  const width = model.factors.reduce((result, factor) => result + factor.r, 0);
   const at = new Int32Array(width);
-  const out = new Float64Array(m * m);
-  for (let k = 0; k < q; k++) out[(p + k) * m + p + k] = 1;
-  const row = new Float64Array(m);
-  const cols = new Int32Array(p + width);
-  for (let i = 0; i < n; i++) {
-    const d = model.problem.link.derivative(mode.eta[i]!);
-    const w = (weights[i]! * d * d) / model.problem.family.variance(mode.mu[i]!);
-    positions(model.factors, i, at);
+  const out = new Float64Array(sum * sum);
+  for (let inner = 0; inner < modelQ; inner++) out[(columns + inner) * sum + columns + inner] = 1;
+  const row = new Float64Array(sum);
+  const cols = new Int32Array(columns + width);
+  for (let index = 0; index < total; index++) {
+    const derivativeValue = model.problem.link.derivative(mode.eta[index]!);
+    const quotient =
+      (weights[index]! * derivativeValue * derivativeValue) /
+      model.problem.family.variance(mode.mu[index]!);
+    positions(model.factors, index, at);
     let count = 0;
-    for (let j = 0; j < p; j++) {
-      cols[count] = j;
-      row[count++] = x[i * p + j]!;
+    for (let column = 0; column < columns; column++) {
+      cols[count] = column;
+      row[count++] = values[index * columns + column]!;
     }
-    for (let a = 0; a < width; a++) {
-      if (at[a]! < 0) continue;
-      cols[count] = p + at[a]!;
-      row[count++] = v[i * width + a]!;
+    for (let leftStart = 0; leftStart < width; leftStart++) {
+      if (at[leftStart]! < 0) continue;
+      cols[count] = columns + at[leftStart]!;
+      row[count++] = zLambdaResult[index * width + leftStart]!;
     }
-    for (let a = 0; a < count; a++) {
-      for (let b = 0; b < count; b++) out[cols[a]! * m + cols[b]!]! += w * row[a]! * row[b]!;
+    for (let leftStart = 0; leftStart < count; leftStart++) {
+      for (let other = 0; other < count; other++)
+        out[cols[leftStart]! * sum + cols[other]!]! += quotient * row[leftStart]! * row[other]!;
     }
   }
   return out;
@@ -293,21 +303,22 @@ export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): F
 export const effects = (
   model: Pick<Model, "factors" | "q">,
   theta: Float64Array,
-  u: Float64Array,
+  upper: Float64Array,
 ): Float64Array => {
-  const b = new Float64Array(model.q);
-  for (const f of model.factors) {
-    const l = lambda(theta, f);
-    for (let level = 0; level < f.levels; level++) {
-      const base = f.start + level * f.r;
-      for (let i = 0; i < f.r; i++) {
-        let s = 0;
-        for (let j = 0; j <= i; j++) s += l[i * f.r + j]! * u[base + j]!;
-        b[base + i] = s;
+  const rightHandSide = new Float64Array(model.q);
+  for (const factor of model.factors) {
+    const lambdaResult = lambda(theta, factor);
+    for (let level = 0; level < factor.levels; level++) {
+      const base = factor.start + level * factor.r;
+      for (let row = 0; row < factor.r; row++) {
+        let accumulated = 0;
+        for (let column = 0; column <= row; column++)
+          accumulated += lambdaResult[row * factor.r + column]! * upper[base + column]!;
+        rightHandSide[base + row] = accumulated;
       }
     }
   }
-  return b;
+  return rightHandSide;
 };
 
 /**
@@ -325,60 +336,66 @@ export const adaptiveDeviance = (
   nodes: Float64Array,
   weights: Float64Array,
 ): number => {
-  const { n } = model.problem;
-  const f = model.factors[0]!;
+  const { n: count } = model.problem;
+  const factor = model.factors[0]!;
   const lambda = theta[0]!;
-  const binary = Glm.isBinary(model.family, n, model.trials);
+  const binary = Glm.isBinary(model.family, count, model.trials);
   const fixed = fixedPart(model, beta);
-  const logLik = (i: number, eta: number) =>
+  const logLik = (row: number, eta: number) =>
     Glm.observationLogLikelihood(
       model.family,
       model.problem,
       model.problem.link.inverse(eta),
-      i,
+      row,
       binary,
       model.priorWeights,
       model.trials,
     );
   // Each level's curvature: 1 + Σ wᵢ (λ zᵢ)².
-  const curvatureOf = new Float64Array(f.levels).fill(1);
-  const g0 = Float64Array.from({ length: f.levels }, (_, l) => mode.u[l]! * mode.u[l]!);
-  const gk = new Float64Array(f.levels * nodes.length);
+  const curvatureOf = new Float64Array(factor.levels).fill(1);
+  const g0 = Float64Array.from(
+    { length: factor.levels },
+    (_, index) => mode.u[index]! * mode.u[index]!,
+  );
+  const gk = new Float64Array(factor.levels * nodes.length);
   let unattached = 0;
-  for (let i = 0; i < n; i++) {
-    const level = f.index[i]!;
+  for (let row = 0; row < count; row++) {
+    const level = factor.index[row]!;
     if (level < 0) {
-      unattached += -2 * logLik(i, fixed[i]!);
+      unattached += -2 * logLik(row, fixed[row]!);
       continue;
     }
-    const v = lambda * f.z[i]!;
-    const d = model.problem.link.derivative(mode.eta[i]!);
+    const product = lambda * factor.z[row]!;
+    const derivativeValue = model.problem.link.derivative(mode.eta[row]!);
     curvatureOf[level] =
       curvatureOf[level]! +
-      (model.problem.weights[i]! * d * d * v * v) / model.problem.family.variance(mode.mu[i]!);
-    g0[level] = g0[level]! - 2 * logLik(i, mode.eta[i]!);
+      (model.problem.weights[row]! * derivativeValue * derivativeValue * product * product) /
+        model.problem.family.variance(mode.mu[row]!);
+    g0[level] = g0[level]! - 2 * logLik(row, mode.eta[row]!);
   }
-  for (let i = 0; i < n; i++) {
-    const level = f.index[i]!;
+  for (let row = 0; row < count; row++) {
+    const level = factor.index[row]!;
     if (level < 0) continue;
-    const s = 1 / Math.sqrt(curvatureOf[level]!);
-    const v = lambda * f.z[i]!;
-    for (let k = 0; k < nodes.length; k++) {
-      const u = mode.u[level]! + s * nodes[k]!;
-      gk[level * nodes.length + k] =
-        gk[level * nodes.length + k]! - 2 * logLik(i, fixed[i]! + v * u);
+    const quotient = 1 / Math.sqrt(curvatureOf[level]!);
+    const product = lambda * factor.z[row]!;
+    for (let inner = 0; inner < nodes.length; inner++) {
+      const sum = mode.u[level]! + quotient * nodes[inner]!;
+      gk[level * nodes.length + inner] =
+        gk[level * nodes.length + inner]! - 2 * logLik(row, fixed[row]! + product * sum);
     }
   }
   let total = unattached;
-  for (let l = 0; l < f.levels; l++) {
-    const s = 1 / Math.sqrt(curvatureOf[l]!);
+  for (let level = 0; level < factor.levels; level++) {
+    const quotient = 1 / Math.sqrt(curvatureOf[level]!);
     let sum = 0;
-    for (let k = 0; k < nodes.length; k++) {
-      const u = mode.u[l]! + s * nodes[k]!;
-      const g = gk[l * nodes.length + k]! + u * u;
-      sum += weights[k]! * Math.exp(-0.5 * (g - g0[l]!) + 0.5 * nodes[k]! * nodes[k]!);
+    for (let inner = 0; inner < nodes.length; inner++) {
+      const firstSum = mode.u[level]! + quotient * nodes[inner]!;
+      const secondSum = gk[level * nodes.length + inner]! + firstSum * firstSum;
+      sum +=
+        weights[inner]! *
+        Math.exp(-0.5 * (secondSum - g0[level]!) + 0.5 * nodes[inner]! * nodes[inner]!);
     }
-    total += g0[l]! + Math.log(curvatureOf[l]!) - 2 * Math.log(sum);
+    total += g0[level]! + Math.log(curvatureOf[level]!) - 2 * Math.log(sum);
   }
   return total;
 };

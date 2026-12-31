@@ -87,13 +87,13 @@ export interface RunOptions extends Simulation {
  * @since 0.2.0
  */
 export const run = (options: RunOptions): Draws.Draws => {
-  const k = options.parameters.length;
+  const length = options.parameters.length;
   const from = options.from ?? 0;
   const out = Draws.make(1, options.draws, options.parameters);
-  Array.forEach(Array.range(0, options.draws - 1), (i) => {
-    if (i >= options.draws) return;
-    const draw = from + i;
-    options.step(options.stream(draw), out.data.subarray(i * k, (i + 1) * k), draw);
+  Array.forEach(Array.range(0, options.draws - 1), (row) => {
+    if (row >= options.draws) return;
+    const draw = from + row;
+    options.step(options.stream(draw), out.data.subarray(row * length, (row + 1) * length), draw);
   });
   return out;
 };
@@ -145,9 +145,9 @@ export const runUntil = (
 ): Result.Result<Draws.Draws, NotConvergedError> => {
   const batch = options.batch ?? 1000;
   const maxDraws = options.maxDraws ?? 1_000_000;
-  const p = options.parameters.indexOf(options.parameter);
-  if (p < 0) throw new Draws.DrawsError({ reason: `no parameter ${options.parameter}` });
-  const k = options.parameters.length;
+  const found = options.parameters.indexOf(options.parameter);
+  if (found < 0) throw new Draws.DrawsError({ reason: `no parameter ${options.parameter}` });
+  const length = options.parameters.length;
   const loop = (
     parts: ReadonlyArray<Draws.Draws>,
     moments: Summary.Accumulated,
@@ -155,23 +155,26 @@ export const runUntil = (
   ): Result.Result<Draws.Draws, NotConvergedError> => {
     const size = Math.min(batch, maxDraws - taken);
     const part = run({ ...options, draws: size, from: taken });
-    const column = Float64Array.from({ length: size }, (_, i) => part.data[i * k + p] ?? 0);
+    const column = Float64Array.from(
+      { length: size },
+      (_, row) => part.data[row * length + found] ?? 0,
+    );
     const merged = Summary.combine(moments, Summary.accumulate(column));
     const all = [...parts, part];
-    const n = taken + size;
-    const se = n > 1 ? Math.sqrt(merged.m2 / (n - 1) / n) : Infinity;
+    const sum = taken + size;
+    const se = sum > 1 ? Math.sqrt(merged.m2 / (sum - 1) / sum) : Infinity;
     if (se <= options.standardError) return Result.succeed(Draws.concat(all));
-    if (n >= maxDraws) {
+    if (sum >= maxDraws) {
       return Result.fail(
         new NotConvergedError({
           method: "MonteCarlo.runUntil",
           reason: "maxIterations",
-          iterations: n,
+          iterations: sum,
           value: se,
         }),
       );
     }
-    return loop(all, merged, n);
+    return loop(all, merged, sum);
   };
   return loop([], Summary.accumulate([]), 0);
 };
@@ -224,10 +227,10 @@ export const stratified =
     const state = { first: true };
     return {
       nextDouble: () => {
-        const u = source.nextDouble();
-        if (!state.first) return u;
+        const drawn = source.nextDouble();
+        if (!state.first) return drawn;
         state.first = false;
-        return ((draw % strata) + u) / strata;
+        return ((draw % strata) + drawn) / strata;
       },
     };
   };
@@ -265,22 +268,28 @@ export const controlVariate = (
   controls: ArrayLike<number>,
   controlMean: number,
 ): Estimate => {
-  const n = values.length;
-  const y = Summary.accumulate(values);
-  const c = Summary.accumulate(controls);
+  const count = values.length;
+  const firstAccumulated = Summary.accumulate(values);
+  const secondAccumulated = Summary.accumulate(controls);
   const covariance = Array.reduce(
-    Array.range(0, n - 1),
+    Array.range(0, count - 1),
     0,
-    (s, i) => s + ((values[i] ?? 0) - y.mean) * ((controls[i] ?? 0) - c.mean),
+    (total, row) =>
+      total +
+      ((values[row] ?? 0) - firstAccumulated.mean) *
+        ((controls[row] ?? 0) - secondAccumulated.mean),
   );
-  const b = covariance / c.m2;
-  const adjusted = Array.reduce(Array.range(0, n - 1), 0, (s, i) => {
-    const r = (values[i] ?? 0) - y.mean - b * ((controls[i] ?? 0) - c.mean);
-    return s + r * r;
+  const quotient = covariance / secondAccumulated.m2;
+  const adjusted = Array.reduce(Array.range(0, count - 1), 0, (total, row) => {
+    const difference =
+      (values[row] ?? 0) -
+      firstAccumulated.mean -
+      quotient * ((controls[row] ?? 0) - secondAccumulated.mean);
+    return total + difference * difference;
   });
   return {
-    estimate: y.mean - b * (c.mean - controlMean),
-    standardError: Math.sqrt(adjusted / (n - 2) / n),
+    estimate: firstAccumulated.mean - quotient * (secondAccumulated.mean - controlMean),
+    standardError: Math.sqrt(adjusted / (count - 2) / count),
   };
 };
 
@@ -317,26 +326,42 @@ export const importance = (
   logWeights: ArrayLike<number>,
   options: { readonly selfNormalised?: boolean } = {},
 ): ImportanceEstimate => {
-  const n = values.length;
-  const indices = Array.range(0, n - 1);
+  const count = values.length;
+  const indices = Array.range(0, count - 1);
   const shift =
     options.selfNormalised === false
       ? 0
-      : Array.reduce(indices, Number.NEGATIVE_INFINITY, (m, i) => Math.max(m, logWeights[i] ?? 0));
-  const w = Float64Array.from(logWeights, (l) => Math.exp(l - shift));
-  const total = Array.reduce(globalThis.Array.from(w), 0, (s, v) => s + v);
-  const squares = Array.reduce(globalThis.Array.from(w), 0, (s, v) => s + v * v);
+      : Array.reduce(indices, Number.NEGATIVE_INFINITY, (result, index) =>
+          Math.max(result, logWeights[index] ?? 0),
+        );
+  const weights = Float64Array.from(logWeights, (index) => Math.exp(index - shift));
+  const total = Array.reduce(globalThis.Array.from(weights), 0, (result, value) => result + value);
+  const squares = Array.reduce(
+    globalThis.Array.from(weights),
+    0,
+    (result, value) => result + value * value,
+  );
   const effectiveSampleSize = (total * total) / squares;
   if (options.selfNormalised === false) {
-    const terms = Float64Array.from(w, (wi, i) => wi * (values[i] ?? 0));
-    const m = Summary.accumulate(terms);
-    return { estimate: m.mean, standardError: Math.sqrt(m.m2 / (n - 1) / n), effectiveSampleSize };
+    const terms = Float64Array.from(weights, (wi, row) => wi * (values[row] ?? 0));
+    const accumulated = Summary.accumulate(terms);
+    return {
+      estimate: accumulated.mean,
+      standardError: Math.sqrt(accumulated.m2 / (count - 1) / count),
+      effectiveSampleSize,
+    };
   }
-  const estimate = Array.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * (values[i] ?? 0)) / total;
+  const estimate =
+    Array.reduce(
+      indices,
+      0,
+      (result, index) => result + (weights[index] ?? 0) * (values[index] ?? 0),
+    ) / total;
   const variance = Array.reduce(
     indices,
     0,
-    (s, i) => s + ((w[i] ?? 0) / total) ** 2 * ((values[i] ?? 0) - estimate) ** 2,
+    (result, index) =>
+      result + ((weights[index] ?? 0) / total) ** 2 * ((values[index] ?? 0) - estimate) ** 2,
   );
   return { estimate, standardError: Math.sqrt(variance), effectiveSampleSize };
 };

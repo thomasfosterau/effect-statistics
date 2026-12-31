@@ -11,15 +11,15 @@ import { type GradientOptions, NotConvergedError } from "../Optimise.ts";
 import * as Kernel from "./optimise.ts";
 
 export const minimise = (
-  f: (x: Float64Array) => number,
+  transform: (x: Float64Array) => number,
   start: Float64Array,
   options: GradientOptions,
 ): Result.Result<Float64Array, NotConvergedError> => {
   const gradient = new Float64Array(start.length);
   const outcome = Kernel.lbfgs(
-    (x, g) => {
-      g.set(Kernel.centralDifference(f, x, 6.0554544523933395e-6, gradient));
-      return f(x);
+    (design, values) => {
+      values.set(Kernel.centralDifference(transform, design, 6.0554544523933395e-6, gradient));
+      return transform(design);
     },
     start,
     {

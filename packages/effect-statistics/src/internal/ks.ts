@@ -1,15 +1,21 @@
 /** Distributions of the Kolmogorov–Smirnov statistics, as R's `ks.test` computes them. */
 
-const multiply = (a: Float64Array, b: Float64Array, m: number): Float64Array => {
-  const c = new Float64Array(m * m);
-  for (let i = 0; i < m; i++) {
-    for (let k = 0; k < m; k++) {
-      const aik = a[i * m + k]!;
+const multiply = (
+  matrix: Float64Array,
+  rightHandSide: Float64Array,
+  mean: number,
+): Float64Array => {
+  const coefficients = new Float64Array(mean * mean);
+  for (let row = 0; row < mean; row++) {
+    for (let inner = 0; inner < mean; inner++) {
+      const aik = matrix[row * mean + inner]!;
       if (aik === 0) continue;
-      for (let j = 0; j < m; j++) c[i * m + j] = c[i * m + j]! + aik * b[k * m + j]!;
+      for (let column = 0; column < mean; column++)
+        coefficients[row * mean + column] =
+          coefficients[row * mean + column]! + aik * rightHandSide[inner * mean + column]!;
     }
   }
-  return c;
+  return coefficients;
 };
 
 interface Scaled {
@@ -18,18 +24,18 @@ interface Scaled {
 }
 
 /** Aⁿ with a decimal exponent kept aside, so the entries don't overflow. */
-const power = (a: Float64Array, m: number, n: number): Scaled => {
-  if (n === 1) return { v: a, e: 0 };
-  const half = power(a, m, Math.floor(n / 2));
-  const square = multiply(half.v, half.v, m);
-  let v = n % 2 === 0 ? square : multiply(a, square, m);
-  let e = 2 * half.e;
-  const centre = Math.floor(m / 2);
-  if (v[centre * m + centre]! > 1e140) {
-    v = v.map((x) => x * 1e-140);
-    e += 140;
+const power = (matrix: Float64Array, mean: number, count: number): Scaled => {
+  if (count === 1) return { v: matrix, e: 0 };
+  const half = power(matrix, mean, Math.floor(count / 2));
+  const square = multiply(half.v, half.v, mean);
+  let multiplyResult = count % 2 === 0 ? square : multiply(matrix, square, mean);
+  let product = 2 * half.e;
+  const centre = Math.floor(mean / 2);
+  if (multiplyResult[centre * mean + centre]! > 1e140) {
+    multiplyResult = multiplyResult.map((value) => value * 1e-140);
+    product += 140;
   }
-  return { v, e };
+  return { v: multiplyResult, e: product };
 };
 
 /**
@@ -37,100 +43,111 @@ const power = (a: Float64Array, m: number, n: number): Scaled => {
  * Wang, 2003).
  */
 // fallow-ignore-next-line complexity -- Marsaglia, Tsang and Wang's algorithm, step for step
-export const kolmogorovExact = (n: number, d: number): number => {
-  const k = Math.floor(n * d) + 1;
-  const m = 2 * k - 1;
-  const h = k - n * d;
-  const a = new Float64Array(m * m);
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) a[i * m + j] = i - j + 1 < 0 ? 0 : 1;
+export const kolmogorovExact = (count: number, dimensions: number): number => {
+  const sum = Math.floor(count * dimensions) + 1;
+  const firstDifference = 2 * sum - 1;
+  const secondDifference = sum - count * dimensions;
+  const matrix = new Float64Array(firstDifference * firstDifference);
+  for (let row = 0; row < firstDifference; row++) {
+    for (let column = 0; column < firstDifference; column++)
+      matrix[row * firstDifference + column] = row - column + 1 < 0 ? 0 : 1;
   }
-  for (let i = 0; i < m; i++) {
-    a[i * m] = a[i * m]! - h ** (i + 1);
-    a[(m - 1) * m + i] = a[(m - 1) * m + i]! - h ** (m - i);
+  for (let row = 0; row < firstDifference; row++) {
+    matrix[row * firstDifference] = matrix[row * firstDifference]! - secondDifference ** (row + 1);
+    matrix[(firstDifference - 1) * firstDifference + row] =
+      matrix[(firstDifference - 1) * firstDifference + row]! -
+      secondDifference ** (firstDifference - row);
   }
-  a[(m - 1) * m] = a[(m - 1) * m]! + (2 * h - 1 > 0 ? (2 * h - 1) ** m : 0);
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      for (let g = 1; g <= i - j + 1; g++) a[i * m + j] = a[i * m + j]! / g;
+  matrix[(firstDifference - 1) * firstDifference] =
+    matrix[(firstDifference - 1) * firstDifference]! +
+    (2 * secondDifference - 1 > 0 ? (2 * secondDifference - 1) ** firstDifference : 0);
+  for (let row = 0; row < firstDifference; row++) {
+    for (let column = 0; column < firstDifference; column++) {
+      for (let group = 1; group <= row - column + 1; group++)
+        matrix[row * firstDifference + column] = matrix[row * firstDifference + column]! / group;
     }
   }
-  const q = power(a, m, n);
-  let s = q.v[(k - 1) * m + k - 1]!;
-  let e = q.e;
-  for (let i = 1; i <= n; i++) {
-    s = (s * i) / n;
-    if (s < 1e-140) {
-      s *= 1e140;
-      e -= 140;
+  const scaled = power(matrix, firstDifference, count);
+  let spread = scaled.v[(sum - 1) * firstDifference + sum - 1]!;
+  let exponent = scaled.e;
+  for (let row = 1; row <= count; row++) {
+    spread = (spread * row) / count;
+    if (spread < 1e-140) {
+      spread *= 1e140;
+      exponent -= 140;
     }
   }
-  return s * 10 ** e;
+  return spread * 10 ** exponent;
 };
 
 /** P(K ≤ x) for Kolmogorov's limiting distribution. */
-export const kolmogorovLimit = (x: number): number => {
-  if (x <= 0) return 0;
-  if (x < 1) {
-    const w = (-Math.PI * Math.PI) / (8 * x * x);
-    let s = 0;
-    for (let k = 1; k < 20; k += 2) s += Math.exp(k * k * w);
-    return (Math.sqrt(2 * Math.PI) / x) * s;
+export const kolmogorovLimit = (value: number): number => {
+  if (value <= 0) return 0;
+  if (value < 1) {
+    const quotient = (-Math.PI * Math.PI) / (8 * value * value);
+    let amount = 0;
+    for (let inner = 1; inner < 20; inner += 2) amount += Math.exp(inner * inner * quotient);
+    return (Math.sqrt(2 * Math.PI) / value) * amount;
   }
-  let s = 0;
+  let spread = 0;
   let sign = 1;
-  for (let k = 1; k <= 100; k++) {
-    const term = Math.exp(-2 * k * k * x * x);
-    s += sign * term;
+  for (let inner = 1; inner <= 100; inner++) {
+    const term = Math.exp(-2 * inner * inner * value * value);
+    spread += sign * term;
     sign = -sign;
     if (term < 1e-17) break;
   }
-  return 1 - 2 * s;
+  return 1 - 2 * spread;
 };
 
 /**
  * P(D < d) for the two-sample statistic with sizes m and n and no ties,
  * exactly, by counting lattice paths.
  */
-export const smirnovExact = (sizeA: number, sizeB: number, d: number): number => {
-  const m = Math.min(sizeA, sizeB);
-  const n = Math.max(sizeA, sizeB);
-  const q = (0.5 + Math.floor(d * m * n - 1e-7)) / (m * n);
-  const u = new Float64Array(n + 1);
-  for (let j = 0; j <= n; j++) u[j] = j / n > q ? 0 : 1;
-  for (let i = 1; i <= m; i++) {
-    const w = i / (i + n);
-    u[0] = i / m > q ? 0 : w * u[0]!;
-    for (let j = 1; j <= n; j++) {
-      u[j] = Math.abs(i / m - j / n) > q ? 0 : w * u[j]! + u[j - 1]!;
+export const smirnovExact = (sizeA: number, sizeB: number, dimensions: number): number => {
+  const smallest = Math.min(sizeA, sizeB);
+  const largest = Math.max(sizeA, sizeB);
+  const quotient =
+    (0.5 + Math.floor(dimensions * smallest * largest - 1e-7)) / (smallest * largest);
+  const upper = new Float64Array(largest + 1);
+  for (let column = 0; column <= largest; column++)
+    upper[column] = column / largest > quotient ? 0 : 1;
+  for (let row = 1; row <= smallest; row++) {
+    const weight = row / (row + largest);
+    upper[0] = row / smallest > quotient ? 0 : weight * upper[0]!;
+    for (let column = 1; column <= largest; column++) {
+      upper[column] =
+        Math.abs(row / smallest - column / largest) > quotient
+          ? 0
+          : weight * upper[column]! + upper[column - 1]!;
     }
   }
-  return u[n]!;
+  return upper[largest]!;
 };
 
 /** The one-sample statistic sup |Fₙ − F| of sorted `x`. */
 export const oneSampleStatistic = (sorted: Float64Array, cdf: (x: number) => number): number => {
-  const n = sorted.length;
-  let d = 0;
-  for (let i = 0; i < n; i++) {
-    const f = cdf(sorted[i]!);
-    d = Math.max(d, (i + 1) / n - f, f - i / n);
+  const count = sorted.length;
+  let dimensions = 0;
+  for (let row = 0; row < count; row++) {
+    const cdfValue = cdf(sorted[row]!);
+    dimensions = Math.max(dimensions, (row + 1) / count - cdfValue, cdfValue - row / count);
   }
-  return d;
+  return dimensions;
 };
 
-/** The two-sample statistic sup |Fₘ − Gₙ| of sorted `a` and `b`. */
-export const twoSampleStatistic = (a: Float64Array, b: Float64Array): number => {
-  const m = a.length;
-  const n = b.length;
-  let i = 0;
-  let j = 0;
-  let d = 0;
-  while (i < m && j < n) {
-    const v = Math.min(a[i]!, b[j]!);
-    while (i < m && a[i]! <= v) i++;
-    while (j < n && b[j]! <= v) j++;
-    d = Math.max(d, Math.abs(i / m - j / n));
+/** The two-sample statistic sup |Fₘ − Gₙ| of sorted `left` and `right`. */
+export const twoSampleStatistic = (left: Float64Array, right: Float64Array): number => {
+  const firstCount = left.length;
+  const secondCount = right.length;
+  let row = 0;
+  let column = 0;
+  let dimensions = 0;
+  while (row < firstCount && column < secondCount) {
+    const smallest = Math.min(left[row]!, right[column]!);
+    while (row < firstCount && left[row]! <= smallest) row++;
+    while (column < secondCount && right[column]! <= smallest) column++;
+    dimensions = Math.max(dimensions, Math.abs(row / firstCount - column / secondCount));
   }
-  return d;
+  return dimensions;
 };

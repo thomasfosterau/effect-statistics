@@ -10,17 +10,17 @@ type Part = "r" | "i";
 
 const parts = ["r", "i"] as const;
 const get = (name: string): Expr => `(local.get $${name})`;
-const add = (a: Expr, b: Expr): Expr => `(f64x2.add ${a} ${b})`;
-const sub = (a: Expr, b: Expr): Expr => `(f64x2.sub ${a} ${b})`;
-const mul = (a: Expr, b: Expr): Expr => `(f64x2.mul ${a} ${b})`;
+const add = (left: Expr, right: Expr): Expr => `(f64x2.add ${left} ${right})`;
+const sub = (left: Expr, right: Expr): Expr => `(f64x2.sub ${left} ${right})`;
+const mul = (left: Expr, right: Expr): Expr => `(f64x2.mul ${left} ${right})`;
 const set = (name: string, value: Expr): string => `(local.set $${name} ${value})`;
-const i32 = (n: number): Expr => `(i32.const ${n})`;
-const x = (j: number, part: Part): Expr => get(`x${j}${part}`);
+const i32 = (size: number): Expr => `(i32.const ${size})`;
+const callback = (column: number, part: Part): Expr => get(`x${column}${part}`);
 
 /** Terms with signs, summed; the first must be positive. */
 const signedSum = (terms: ReadonlyArray<readonly [1 | -1, Expr]>): Expr =>
   terms.reduce(
-    (total, [sign, term], i) => (i === 0 ? term : (sign > 0 ? add : sub)(total, term)),
+    (total, [sign, term], index) => (index === 0 ? term : (sign > 0 ? add : sub)(total, term)),
     "",
   );
 
@@ -29,21 +29,21 @@ const signedSum = (terms: ReadonlyArray<readonly [1 | -1, Expr]>): Expr =>
  * sign, as statements that leave output r in locals `y{r}r`, `y{r}i`. Odd
  * radices read cos(2πk/p) and sin(2πk/p), k = 1…(p−1)/2, from `cos{k}`, `sin{k}`.
  */
-const butterfly = (p: number): Array<string> => {
-  if (p === 2) {
+const butterfly = (radix: number): Array<string> => {
+  if (radix === 2) {
     return parts.flatMap((part) => [
-      set(`y0${part}`, add(x(0, part), x(1, part))),
-      set(`y1${part}`, sub(x(0, part), x(1, part))),
+      set(`y0${part}`, add(callback(0, part), callback(1, part))),
+      set(`y1${part}`, sub(callback(0, part), callback(1, part))),
     ]);
   }
-  if (p === 4) {
+  if (radix === 4) {
     // s = x0 + x2, t = x0 − x2, u = x1 + x3, v = x1 − x3; y1 = t − iv, y3 = t + iv.
     return [
       ...parts.flatMap((part) => [
-        set(`s${part}`, add(x(0, part), x(2, part))),
-        set(`t${part}`, sub(x(0, part), x(2, part))),
-        set(`u${part}`, add(x(1, part), x(3, part))),
-        set(`v${part}`, sub(x(1, part), x(3, part))),
+        set(`s${part}`, add(callback(0, part), callback(2, part))),
+        set(`t${part}`, sub(callback(0, part), callback(2, part))),
+        set(`u${part}`, add(callback(1, part), callback(3, part))),
+        set(`v${part}`, sub(callback(1, part), callback(3, part))),
         set(`y0${part}`, add(get(`s${part}`), get(`u${part}`))),
         set(`y2${part}`, sub(get(`s${part}`), get(`u${part}`))),
       ]),
@@ -55,67 +55,81 @@ const butterfly = (p: number): Array<string> => {
   }
   // Odd p by conjugate pairs: tⱼ = xⱼ + x₍ₚ₋ⱼ₎, dⱼ = xⱼ − x₍ₚ₋ⱼ₎;
   // y_r = P − iQ and y_(p−r) = P + iQ, P = x0 + Σ cos(2πjr/p) tⱼ, Q = Σ sin(2πjr/p) dⱼ.
-  const h = (p - 1) / 2;
-  const pairs = Array.from({ length: h }, (_, i) => i + 1);
-  const out = pairs.flatMap((j) =>
+  const quotient = (radix - 1) / 2;
+  const pairs = Array.from({ length: quotient }, (_, row) => row + 1);
+  const out = pairs.flatMap((pair) =>
     parts.flatMap((part) => [
-      set(`t${j}${part}`, add(x(j, part), x(p - j, part))),
-      set(`d${j}${part}`, sub(x(j, part), x(p - j, part))),
+      set(`t${pair}${part}`, add(callback(pair, part), callback(radix - pair, part))),
+      set(`d${pair}${part}`, sub(callback(pair, part), callback(radix - pair, part))),
     ]),
   );
   for (const part of parts) {
     out.push(
       set(
         `y0${part}`,
-        pairs.reduce((total, j) => add(total, get(`t${j}${part}`)), x(0, part)),
+        pairs.reduce((total, pair) => add(total, get(`t${pair}${part}`)), callback(0, part)),
       ),
     );
   }
-  for (const r of pairs) {
+  for (const pair of pairs) {
     // cos(2πk/p) = cos(2π(p−k)/p) and sin(2πk/p) = −sin(2π(p−k)/p).
-    const k = (j: number) => (j * r) % p;
-    const folded = (j: number) => Math.min(k(j), p - k(j));
+    const resume = (column: number) => (column * pair) % radix;
+    const folded = (column: number) => Math.min(resume(column), radix - resume(column));
     for (const part of parts) {
       out.push(
         set(
           `P${part}`,
           pairs.reduce(
-            (total, j) => add(total, mul(get(`cos${folded(j)}`), get(`t${j}${part}`))),
-            x(0, part),
+            (total, column) =>
+              add(total, mul(get(`cos${folded(column)}`), get(`t${column}${part}`))),
+            callback(0, part),
           ),
         ),
         set(
           `Q${part}`,
           signedSum(
             pairs.map(
-              (j) =>
-                [k(j) <= h ? 1 : -1, mul(get(`sin${folded(j)}`), get(`d${j}${part}`))] as const,
+              (column) =>
+                [
+                  resume(column) <= quotient ? 1 : -1,
+                  mul(get(`sin${folded(column)}`), get(`d${column}${part}`)),
+                ] as const,
             ),
           ),
         ),
       );
     }
     out.push(
-      set(`y${r}r`, add(get("Pr"), get("Qi"))),
-      set(`y${r}i`, sub(get("Pi"), get("Qr"))),
-      set(`y${p - r}r`, sub(get("Pr"), get("Qi"))),
-      set(`y${p - r}i`, add(get("Pi"), get("Qr"))),
+      set(`y${pair}r`, add(get("Pr"), get("Qi"))),
+      set(`y${pair}i`, sub(get("Pi"), get("Qr"))),
+      set(`y${radix - pair}r`, sub(get("Pr"), get("Qi"))),
+      set(`y${radix - pair}i`, add(get("Pi"), get("Qr"))),
     );
   }
   return out;
 };
 
 /** v128 locals a radix-p pass uses. */
-const vectors = (p: number): Array<string> => {
-  const h = (p - 1) >> 1;
+const vectors = (radix: number): Array<string> => {
+  const shifted = (radix - 1) >> 1;
   const each = (count: number, from: number, names: (j: number) => ReadonlyArray<string>) =>
-    Array.from({ length: count }, (_, j) => names(j + from)).flat();
-  const complex = (prefix: string) => (j: number) => [`${prefix}${j}r`, `${prefix}${j}i`];
+    Array.from({ length: count }, (_, innerIndex) => names(innerIndex + from)).flat();
+  const complex = (prefix: string) => (column: number) => [
+    `${prefix}${column}r`,
+    `${prefix}${column}i`,
+  ];
   return [
-    ...each(p, 0, complex("x")),
-    ...each(p, 0, complex("y")),
-    ...each(p - 1, 1, complex("w")),
-    ...each(h, 1, (j) => [`t${j}r`, `t${j}i`, `d${j}r`, `d${j}i`, `cos${j}`, `sin${j}`]),
+    ...each(radix, 0, complex("x")),
+    ...each(radix, 0, complex("y")),
+    ...each(radix - 1, 1, complex("w")),
+    ...each(shifted, 1, (column) => [
+      `t${column}r`,
+      `t${column}i`,
+      `d${column}r`,
+      `d${column}i`,
+      `cos${column}`,
+      `sin${column}`,
+    ]),
     "sr",
     "si",
     "tr",
@@ -138,68 +152,89 @@ const vectors = (p: number): Array<string> => {
  * odd count's last pair overlaps the one before, recomputing one output, so
  * every pass reads and writes only within its arrays and table.
  */
-const pass = (p: number): string => {
-  const h = (p - 1) >> 1;
-  const rs = Array.from({ length: p - 1 }, (_, i) => i + 1);
+const pass = (radix: number): string => {
+  const shifted = (radix - 1) >> 1;
+  const rs = Array.from({ length: radix - 1 }, (_, row) => row + 1);
   const twiddles = (op: string) =>
-    rs.flatMap((r) =>
-      parts.map((part, i) =>
+    rs.flatMap((realPart) =>
+      parts.map((part, index) =>
         set(
-          `w${r}${part}`,
-          `(${op} (i32.add (local.get $t) (i32.mul (local.get $m8) ${i32(2 * (r - 1) + i)})))`,
+          `w${realPart}${part}`,
+          `(${op} (i32.add (local.get $t) (i32.mul (local.get $m8) ${i32(2 * (realPart - 1) + index)})))`,
         ),
       ),
     );
-  const loads = Array.from({ length: p }, (_, j) => j).flatMap((j) =>
+  const loads = Array.from({ length: radix }, (_, innerIndex) => innerIndex).flatMap((column) =>
     parts.map((part) => {
       const offset =
-        j === 0
+        column === 0
           ? "(local.get $in)"
-          : `(i32.add (local.get $in) (i32.mul (local.get $ms8) ${i32(j)}))`;
-      return set(`x${j}${part}`, `(v128.load (i32.add (local.get $x${part}) ${offset}))`);
+          : `(i32.add (local.get $in) (i32.mul (local.get $ms8) ${i32(column)}))`;
+      return set(`x${column}${part}`, `(v128.load (i32.add (local.get $x${part}) ${offset}))`);
     }),
   );
   // Output r > 0 times its twiddle, into x{r} (free once the butterfly has run).
-  const rotate = rs.flatMap((r) => {
-    const y = (part: Part) => get(`y${r}${part}`);
-    const w = (part: Part) => get(`w${r}${part}`);
+  const rotate = rs.flatMap((realPart) => {
+    const firstCallback = (part: Part) => get(`y${realPart}${part}`);
+    const secondCallback = (part: Part) => get(`w${realPart}${part}`);
     return [
-      set(`x${r}r`, sub(mul(y("r"), w("r")), mul(y("i"), w("i")))),
-      set(`x${r}i`, add(mul(y("r"), w("i")), mul(y("i"), w("r")))),
+      set(
+        `x${realPart}r`,
+        sub(
+          mul(firstCallback("r"), secondCallback("r")),
+          mul(firstCallback("i"), secondCallback("i")),
+        ),
+      ),
+      set(
+        `x${realPart}i`,
+        add(
+          mul(firstCallback("r"), secondCallback("i")),
+          mul(firstCallback("i"), secondCallback("r")),
+        ),
+      ),
     ];
   });
-  const result = (r: number, part: Part) => (r === 0 ? get(`y0${part}`) : x(r, part));
+  const result = (realPart: number, part: Part) =>
+    realPart === 0 ? get(`y0${part}`) : callback(realPart, part);
   const outputs = (store: (r: number, part: Part) => ReadonlyArray<string>) =>
-    Array.from({ length: p }, (_, r) => r).flatMap((r) => parts.flatMap((part) => store(r, part)));
+    Array.from({ length: radix }, (_, index) => index).flatMap((realPart) =>
+      parts.flatMap((part) => store(realPart, part)),
+    );
   const into = (part: Part, offset: Expr) => `(i32.add (local.get $y${part}) ${offset})`;
   // Narrow (s = 1): lane 0 to p·q + r, lane 1 to p·(q + 1) + r.
-  const narrow = outputs((r, part) =>
+  const narrow = outputs((realPart, part) =>
     [0, 1].map(
       (lane) =>
-        `(v128.store64_lane ${lane} ${into(part, `(i32.add (local.get $out) ${i32(8 * (lane * p + r))})`)} ${result(r, part)})`,
+        `(v128.store64_lane ${lane} ${into(part, `(i32.add (local.get $out) ${i32(8 * (lane * radix + realPart))})`)} ${result(realPart, part)})`,
     ),
   );
   // Wide (s > 1): output r at out + r·s.
-  const wide = outputs((r, part) => {
+  const wide = outputs((realPart, part) => {
     const offset =
-      r === 0
+      realPart === 0
         ? "(local.get $out)"
-        : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(r)}))`;
-    return [`(v128.store ${into(part, offset)} ${result(r, part)})`];
+        : `(i32.add (local.get $out) (i32.mul (local.get $s8) ${i32(realPart)}))`;
+    return [`(v128.store ${into(part, offset)} ${result(realPart, part)})`];
   });
   const indent = (lines: ReadonlyArray<string>, depth: number) =>
     lines.map((line) => " ".repeat(depth) + line).join("\n");
-  const constants = Array.from({ length: h }, (_, i) => i + 1).flatMap((k) => [
-    set(`cos${k}`, `(f64x2.splat (f64.const ${Math.cos((2 * Math.PI * k) / p)}))`),
-    set(`sin${k}`, `(f64x2.splat (f64.const ${Math.sin((2 * Math.PI * k) / p)}))`),
+  const constants = Array.from({ length: shifted }, (_, row) => row + 1).flatMap((frequency) => [
+    set(
+      `cos${frequency}`,
+      `(f64x2.splat (f64.const ${Math.cos((2 * Math.PI * frequency) / radix)}))`,
+    ),
+    set(
+      `sin${frequency}`,
+      `(f64x2.splat (f64.const ${Math.sin((2 * Math.PI * frequency) / radix)}))`,
+    ),
   ]);
   return `
-  (func $pass${p} (export "pass${p}")
+  (func $pass${radix} (export "pass${radix}")
     (param $xr i32) (param $xi i32) (param $yr i32) (param $yi i32)
     (param $m i32) (param $s i32) (param $tw i32)
     (local $q i32) (local $at i32) (local $ms8 i32) (local $s8 i32) (local $m8 i32)
     (local $k i32) (local $in i32) (local $out i32) (local $t i32)
-    ${vectors(p)
+    ${vectors(radix)
       .map((name) => `(local $${name} v128)`)
       .join(" ")}
 ${indent(constants, 4)}
@@ -217,11 +252,11 @@ ${indent(constants, 4)}
               (local.get $q)
               (i32.ge_u (i32.add (local.get $q) (i32.const 1)) (local.get $m))))
           (local.set $in (i32.shl (local.get $at) (i32.const 3)))
-          (local.set $out (i32.mul (local.get $in) ${i32(p)}))
+          (local.set $out (i32.mul (local.get $in) ${i32(radix)}))
           (local.set $t (i32.add (local.get $tw) (local.get $in)))
 ${indent(twiddles("v128.load"), 10)}
 ${indent(loads, 10)}
-${indent(butterfly(p), 10)}
+${indent(butterfly(radix), 10)}
 ${indent(rotate, 10)}
 ${indent(narrow, 10)}
           (local.set $q (i32.add (local.get $q) (i32.const 2)))
@@ -240,10 +275,10 @@ ${indent(twiddles("v128.load64_splat"), 10)}
                 (i32.sub (local.get $s8) (i32.const 16))
                 (local.get $k)
                 (i32.gt_u (i32.add (local.get $k) (i32.const 16)) (local.get $s8))))
-            (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $q)) ${i32(p)}) (local.get $in)))
+            (local.set $out (i32.add (i32.mul (i32.mul (local.get $s8) (local.get $q)) ${i32(radix)}) (local.get $in)))
             (local.set $in (i32.add (i32.mul (local.get $s8) (local.get $q)) (local.get $in)))
 ${indent(loads, 12)}
-${indent(butterfly(p), 12)}
+${indent(butterfly(radix), 12)}
 ${indent(rotate, 12)}
 ${indent(wide, 12)}
             (local.set $k (i32.add (local.get $k) (i32.const 16)))
@@ -252,18 +287,19 @@ ${indent(wide, 12)}
           (br $next))))))`;
 };
 
-const lanes = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+const lanes = (from: number, count: number) =>
+  Array.from({ length: count }, (_, row) => from + row);
 /** Lane 0 of a and lane 0 of b, or lane 1 of each with `high`. */
-const pick = (a: Expr, b: Expr, high: boolean): Expr =>
-  `(i8x16.shuffle ${[...lanes(high ? 8 : 0, 8), ...lanes(high ? 24 : 16, 8)].join(" ")} ${a} ${b})`;
+const pick = (left: Expr, right: Expr, high: boolean): Expr =>
+  `(i8x16.shuffle ${[...lanes(high ? 8 : 0, 8), ...lanes(high ? 24 : 16, 8)].join(" ")} ${left} ${right})`;
 /** The two lanes of v, swapped. */
-const swap = (v: Expr): Expr =>
-  `(i8x16.shuffle ${[...lanes(8, 8), ...lanes(0, 8)].join(" ")} ${v} ${v})`;
+const swap = (value: Expr): Expr =>
+  `(i8x16.shuffle ${[...lanes(8, 8), ...lanes(0, 8)].join(" ")} ${value} ${value})`;
 const load = (base: string, offset: Expr): Expr =>
   `(v128.load (i32.add (local.get $${base}) ${offset}))`;
 const store = (base: string, offset: Expr, value: Expr): string =>
   `(v128.store (i32.add (local.get $${base}) ${offset}) ${value})`;
-const o = "(local.get $o)";
+const output = "(local.get $o)";
 const twice = "(i32.shl (local.get $o) (i32.const 1))";
 /** The byte offset of index h − k − 1, for o = 8k. */
 const mirror = "(i32.sub (i32.sub (local.get $h8) (i32.const 8)) (local.get $o))";
@@ -297,8 +333,8 @@ const packing = `
 ${overPairs([
   set("a", load("x", twice)),
   set("b", load("x", `(i32.add ${twice} (i32.const 16))`)),
-  store("re", o, pick(get("a"), get("b"), false)),
-  store("im", o, pick(get("a"), get("b"), true)),
+  store("re", output, pick(get("a"), get("b"), false)),
+  store("im", output, pick(get("a"), get("b"), true)),
 ])})
 
   ;; X_k = E + wᵏ O for k < h, E = (Z_k + conj Z_(h−k))/2, O = (Z_k − conj Z_(h−k))/2i; Z_h = Z_0.
@@ -309,18 +345,18 @@ ${overPairs([
     (f64.store (i32.add (local.get $zi) (i32.shl (local.get $h) (i32.const 3))) (f64.load (local.get $zi)))
     (local.set $half (f64x2.splat (f64.const 0.5)))
 ${overPairs([
-  set("pr", load("zr", o)),
-  set("pi", load("zi", o)),
+  set("pr", load("zr", output)),
+  set("pi", load("zi", output)),
   set("qr", swap(load("zr", mirror))),
   set("qi", swap(load("zi", mirror))),
   set("er", mul(get("half"), add(get("pr"), get("qr")))),
   set("ei", mul(get("half"), sub(get("pi"), get("qi")))),
   set("or", mul(get("half"), add(get("pi"), get("qi")))),
   set("oi", mul(get("half"), sub(get("qr"), get("pr")))),
-  set("wR", load("wr", o)),
-  set("wI", load("wi", o)),
-  store("xr", o, add(get("er"), sub(mul(get("wR"), get("or")), mul(get("wI"), get("oi"))))),
-  store("xi", o, add(get("ei"), add(mul(get("wR"), get("oi")), mul(get("wI"), get("or"))))),
+  set("wR", load("wr", output)),
+  set("wI", load("wi", output)),
+  store("xr", output, add(get("er"), sub(mul(get("wR"), get("or")), mul(get("wI"), get("oi"))))),
+  store("xi", output, add(get("ei"), add(mul(get("wR"), get("oi")), mul(get("wI"), get("or"))))),
 ])})
 
   ;; Z_k = E + iO for k < h (twice the packed spectrum), E = X_k + conj X_(h−k), O = (X_k − conj X_(h−k)) conj wᵏ.
@@ -328,22 +364,22 @@ ${overPairs([
     (param $xr i32) (param $xi i32) (param $wr i32) (param $wi i32) (param $zr i32) (param $zi i32) (param $h i32)
     (local $o i32) (local $h8 i32) ${v128s(["pr", "pi", "qr", "qi", "dr", "di", "wR", "wI"])}
 ${overPairs([
-  set("pr", load("xr", o)),
-  set("pi", load("xi", o)),
+  set("pr", load("xr", output)),
+  set("pi", load("xi", output)),
   set("qr", swap(load("xr", mirror))),
   set("qi", swap(load("xi", mirror))),
   set("dr", sub(get("pr"), get("qr"))),
   set("di", add(get("pi"), get("qi"))),
-  set("wR", load("wr", o)),
-  set("wI", load("wi", o)),
+  set("wR", load("wr", output)),
+  set("wI", load("wi", output)),
   store(
     "zr",
-    o,
+    output,
     sub(add(get("pr"), get("qr")), sub(mul(get("di"), get("wR")), mul(get("dr"), get("wI")))),
   ),
   store(
     "zi",
-    o,
+    output,
     add(sub(get("pi"), get("qi")), add(mul(get("dr"), get("wR")), mul(get("di"), get("wI")))),
   ),
 ])})
@@ -355,7 +391,7 @@ ${overPairs([
     (local.set $end (i32.shl (i32.and (local.get $n) (i32.const -2)) (i32.const 3)))
     (block $done (loop $next
       (br_if $done (i32.ge_u (local.get $o) (local.get $end)))
-      ${store("x", o, mul(load("x", o), get("scale")))}
+      ${store("x", output, mul(load("x", output), get("scale")))}
       (local.set $o (i32.add (local.get $o) (i32.const 16)))
       (br $next)))
     (if (i32.and (local.get $n) (i32.const 1))
@@ -369,8 +405,8 @@ ${overPairs([
     (local $o i32) (local $h8 i32) ${v128s(["a", "b", "scale"])}
     (local.set $scale (f64x2.splat (local.get $by)))
 ${overPairs([
-  set("a", load("re", o)),
-  set("b", load("im", o)),
+  set("a", load("re", output)),
+  set("b", load("im", output)),
   store("out", twice, mul(pick(get("a"), get("b"), false), get("scale"))),
   store(
     "out",

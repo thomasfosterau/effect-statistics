@@ -19,49 +19,50 @@ export interface Hypergeometric {
 }
 
 /** `P(k + 1) / P(k)`. */
-const ratioUp = (d: Hypergeometric, k: number): number =>
-  ((d.successes - k) * (d.draws - k)) / ((k + 1) * (d.population - d.successes - d.draws + k + 1));
+const ratioUp = (data: Hypergeometric, count: number): number =>
+  ((data.successes - count) * (data.draws - count)) /
+  ((count + 1) * (data.population - data.successes - data.draws + count + 1));
 
 /** Inversion, walking from the mode: `O(sd)` steps per draw. */
-export const hypergeometric = (u: Uniform, d: Hypergeometric): number => {
-  const v = u.nextDouble();
-  let k = d.mode;
-  let mass = d.massAtMode;
-  let cdf = d.cdfAtMode;
-  if (v <= cdf) {
+export const hypergeometric = (uniform: Uniform, data: Hypergeometric): number => {
+  const drawn = uniform.nextDouble();
+  let mode = data.mode;
+  let mass = data.massAtMode;
+  let cdf = data.cdfAtMode;
+  if (drawn <= cdf) {
     // Step down while v is at or below the CDF one step lower.
-    while (k > d.lo && v <= cdf - mass) {
+    while (mode > data.lo && drawn <= cdf - mass) {
       cdf -= mass;
-      mass /= ratioUp(d, k - 1);
-      k -= 1;
+      mass /= ratioUp(data, mode - 1);
+      mode -= 1;
     }
-    return k;
+    return mode;
   }
-  while (k < d.hi && v > cdf) {
-    mass *= ratioUp(d, k);
-    k += 1;
+  while (mode < data.hi && drawn > cdf) {
+    mass *= ratioUp(data, mode);
+    mode += 1;
     cdf += mass;
   }
-  return k;
+  return mode;
 };
 
-/** Counts in each category of `n` trials, by a chain of conditional binomials. */
+/** Counts in each category of `count` trials, by a chain of conditional binomials. */
 export const multinomial = (
-  u: Uniform,
-  n: number,
+  uniform: Uniform,
+  count: number,
   probabilities: ArrayLike<number>,
   out: Writable,
 ): void => {
-  let remaining = n;
+  let remaining = count;
   let mass = 1;
   const last = probabilities.length - 1;
-  for (let i = 0; i < last; i++) {
-    const p = probabilities[i]!;
-    const share = mass > 0 ? Math.min(1, p / mass) : 1;
-    const k = remaining > 0 && p > 0 ? binomial(u, remaining, share) : 0;
-    out[i] = k;
-    remaining -= k;
-    mass -= p;
+  for (let row = 0; row < last; row++) {
+    const probability = probabilities[row]!;
+    const share = mass > 0 ? Math.min(1, probability / mass) : 1;
+    const position = remaining > 0 && probability > 0 ? binomial(uniform, remaining, share) : 0;
+    out[row] = position;
+    remaining -= position;
+    mass -= probability;
   }
   out[last] = remaining;
 };

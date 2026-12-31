@@ -13,9 +13,15 @@ export interface Link {
 }
 
 export const links = {
-  logit: { cdf: Special.expit, density: (x) => Special.expit(x) * Special.expit(-x) },
-  probit: { cdf: Special.normalCdf, density: (x) => Math.exp(-0.5 * x * x - Special.LN_SQRT_2PI) },
-  cloglog: { cdf: (x) => -Math.expm1(-Math.exp(x)), density: (x) => Math.exp(x - Math.exp(x)) },
+  logit: { cdf: Special.expit, density: (value) => Special.expit(value) * Special.expit(-value) },
+  probit: {
+    cdf: Special.normalCdf,
+    density: (value) => Math.exp(-0.5 * value * value - Special.LN_SQRT_2PI),
+  },
+  cloglog: {
+    cdf: (value) => -Math.expm1(-Math.exp(value)),
+    density: (value) => Math.exp(value - Math.exp(value)),
+  },
 } satisfies Record<string, Link>;
 
 export interface Data {
@@ -32,27 +38,33 @@ export interface Data {
 
 /** The log-likelihood at `(β, ζ)` (`p + k − 1` entries), writing its gradient into `gradient`. */
 // fallow-ignore-next-line complexity -- one pass per row over the categories, the likelihood and gradient together
-export const logLikelihood = (d: Data, theta: Float64Array, gradient: Float64Array): number => {
-  const { x, n, p, k, link } = d;
+export const logLikelihood = (data: Data, theta: Float64Array, gradient: Float64Array): number => {
+  const { x: design, n: firstCount, p: parameters, k: secondCount, link } = data;
   gradient.fill(0);
   let total = 0;
-  for (let i = 0; i < n; i++) {
-    const w = d.weights[i]!;
-    if (w === 0) continue;
+  for (let row = 0; row < firstCount; row++) {
+    const weight = data.weights[row]!;
+    if (weight === 0) continue;
     let eta = 0;
-    for (let a = 0; a < p; a++) eta += x[i * p + a]! * theta[a]!;
-    const c = d.y[i]!;
-    const upper = c < k - 1 ? theta[p + c]! - eta : Number.POSITIVE_INFINITY;
-    const lower = c > 0 ? theta[p + c - 1]! - eta : Number.NEGATIVE_INFINITY;
-    const fu = c < k - 1 ? link.cdf(upper) : 1;
-    const fl = c > 0 ? link.cdf(lower) : 0;
+    for (let index = 0; index < parameters; index++)
+      eta += design[row * parameters + index]! * theta[index]!;
+    const code = data.y[row]!;
+    const upper =
+      code < secondCount - 1 ? theta[parameters + code]! - eta : Number.POSITIVE_INFINITY;
+    const lower = code > 0 ? theta[parameters + code - 1]! - eta : Number.NEGATIVE_INFINITY;
+    const fu = code < secondCount - 1 ? link.cdf(upper) : 1;
+    const fl = code > 0 ? link.cdf(lower) : 0;
     const prob = Math.max(fu - fl, 1e-300);
-    total += w * Math.log(prob);
-    const du = c < k - 1 ? link.density(upper) : 0;
-    const dl = c > 0 ? link.density(lower) : 0;
-    for (let a = 0; a < p; a++) gradient[a] = gradient[a]! - (w * (du - dl) * x[i * p + a]!) / prob;
-    if (c < k - 1) gradient[p + c] = gradient[p + c]! + (w * du) / prob;
-    if (c > 0) gradient[p + c - 1] = gradient[p + c - 1]! - (w * dl) / prob;
+    total += weight * Math.log(prob);
+    const du = code < secondCount - 1 ? link.density(upper) : 0;
+    const dl = code > 0 ? link.density(lower) : 0;
+    for (let index = 0; index < parameters; index++)
+      gradient[index] =
+        gradient[index]! - (weight * (du - dl) * design[row * parameters + index]!) / prob;
+    if (code < secondCount - 1)
+      gradient[parameters + code] = gradient[parameters + code]! + (weight * du) / prob;
+    if (code > 0)
+      gradient[parameters + code - 1] = gradient[parameters + code - 1]! - (weight * dl) / prob;
   }
   return total;
 };

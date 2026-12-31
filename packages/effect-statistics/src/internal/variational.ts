@@ -25,37 +25,38 @@ export interface Normal {
 
 /** `out = mean + L·z` for a standard normal `z`; returns `log q(out)`. */
 export const drawNormal = (
-  q: Normal,
+  normal: Normal,
   source: Source,
-  z: Float64Array,
+  standard: Float64Array,
   out: Float64Array,
 ): number => {
-  const d = q.mean.length;
+  const length = normal.mean.length;
   let squares = 0;
-  for (let i = 0; i < d; i++) {
-    z[i] = standardNormal(source);
-    squares += z[i]! * z[i]!;
+  for (let row = 0; row < length; row++) {
+    standard[row] = standardNormal(source);
+    squares += standard[row]! * standard[row]!;
   }
   let logDet = 0;
-  for (let i = 0; i < d; i++) {
-    let v = q.mean[i]!;
-    for (let k = 0; k <= i; k++) v += q.factor[i * d + k]! * z[k]!;
-    out[i] = v;
-    logDet += Math.log(Math.abs(q.factor[i * d + i]!));
+  for (let row = 0; row < length; row++) {
+    let meanEntry = normal.mean[row]!;
+    for (let inner = 0; inner <= row; inner++)
+      meanEntry += normal.factor[row * length + inner]! * standard[inner]!;
+    out[row] = meanEntry;
+    logDet += Math.log(Math.abs(normal.factor[row * length + row]!));
   }
-  return -logDet - 0.5 * (squares + d * LN_2PI);
+  return -logDet - 0.5 * (squares + length * LN_2PI);
 };
 
 /** The evidence lower bound `E_q[log p − log q]`, from `draws` draws. */
-export const elbo = (target: Target, q: Normal, draws: number, source: Source): number => {
-  const d = q.mean.length;
-  const z = new Float64Array(d);
-  const x = new Float64Array(d);
-  const g = new Float64Array(d);
+export const elbo = (target: Target, normal: Normal, draws: number, source: Source): number => {
+  const length = normal.mean.length;
+  const standard = new Float64Array(length);
+  const position = new Float64Array(length);
+  const gradient = new Float64Array(length);
   let total = 0;
-  for (let s = 0; s < draws; s++) {
-    const logQ = drawNormal(q, source, z, x);
-    const lp = target(x, g);
+  for (let step = 0; step < draws; step++) {
+    const logQ = drawNormal(normal, source, standard, position);
+    const lp = target(position, gradient);
     total += Number.isNaN(lp) ? Number.NEGATIVE_INFINITY : lp - logQ;
   }
   return total / draws;
@@ -81,69 +82,73 @@ export const advi = (
   settings: AdviSettings,
   source: Source,
 ): Normal => {
-  const d = start.length;
+  const length = start.length;
   const full = settings.fullRank;
   // Parameters: μ (d), then L's log-diagonal (d), then its strict lower triangle row by row.
-  const size = full ? 2 * d + (d * (d - 1)) / 2 : 2 * d;
+  const size = full ? 2 * length + (length * (length - 1)) / 2 : 2 * length;
   const theta = new Float64Array(size);
   theta.set(start);
   const grad = new Float64Array(size);
-  const m = new Float64Array(size);
-  const v = new Float64Array(size);
+  const metric = new Float64Array(size);
+  const velocity = new Float64Array(size);
   const average = new Float64Array(size);
-  const z = new Float64Array(d);
-  const x = new Float64Array(d);
-  const g = new Float64Array(d);
+  const standard = new Float64Array(length);
+  const position = new Float64Array(length);
+  const gradient = new Float64Array(length);
   const half = Math.floor(settings.iterations / 2);
   const beta1 = 0.9;
   const beta2 = 0.999;
-  for (let t = 1; t <= settings.iterations; t++) {
+  for (let step = 1; step <= settings.iterations; step++) {
     grad.fill(0);
     let used = 0;
-    for (let s = 0; s < settings.samples; s++) {
-      for (let i = 0; i < d; i++) z[i] = standardNormal(source);
-      let at = 2 * d;
-      for (let i = 0; i < d; i++) {
-        let xi = theta[i]! + Math.exp(theta[d + i]!) * z[i]!;
-        if (full) for (let k = 0; k < i; k++) xi += theta[at++]! * z[k]!;
-        x[i] = xi;
+    for (let scale = 0; scale < settings.samples; scale++) {
+      for (let row = 0; row < length; row++) standard[row] = standardNormal(source);
+      let at = 2 * length;
+      for (let row = 0; row < length; row++) {
+        let xi = theta[row]! + Math.exp(theta[length + row]!) * standard[row]!;
+        if (full) for (let inner = 0; inner < row; inner++) xi += theta[at++]! * standard[inner]!;
+        position[row] = xi;
       }
-      const lp = target(x, g);
+      const lp = target(position, gradient);
       if (!Number.isFinite(lp)) continue;
       used++;
-      at = 2 * d;
-      for (let i = 0; i < d; i++) {
-        grad[i] = grad[i]! + g[i]!;
-        grad[d + i] = grad[d + i]! + g[i]! * z[i]! * Math.exp(theta[d + i]!);
+      at = 2 * length;
+      for (let row = 0; row < length; row++) {
+        grad[row] = grad[row]! + gradient[row]!;
+        grad[length + row] =
+          grad[length + row]! + gradient[row]! * standard[row]! * Math.exp(theta[length + row]!);
         if (full)
-          for (let k = 0; k < i; k++) {
-            grad[at] = grad[at]! + g[i]! * z[k]!;
+          for (let inner = 0; inner < row; inner++) {
+            grad[at] = grad[at]! + gradient[row]! * standard[inner]!;
             at++;
           }
       }
     }
     if (used === 0) continue;
-    const c1 = 1 - beta1 ** t;
-    const c2 = 1 - beta2 ** t;
-    for (let j = 0; j < size; j++) {
+    const c1 = 1 - beta1 ** step;
+    const c2 = 1 - beta2 ** step;
+    for (let column = 0; column < size; column++) {
       // The entropy's gradient is 1 for each log-diagonal entry.
-      const gj = grad[j]! / used + (j >= d && j < 2 * d ? 1 : 0);
-      m[j] = beta1 * m[j]! + (1 - beta1) * gj;
-      v[j] = beta2 * v[j]! + (1 - beta2) * gj * gj;
-      theta[j] =
-        theta[j]! + (settings.learningRate * (m[j]! / c1)) / (Math.sqrt(v[j]! / c2) + 1e-8);
+      const gj = grad[column]! / used + (column >= length && column < 2 * length ? 1 : 0);
+      metric[column] = beta1 * metric[column]! + (1 - beta1) * gj;
+      velocity[column] = beta2 * velocity[column]! + (1 - beta2) * gj * gj;
+      theta[column] =
+        theta[column]! +
+        (settings.learningRate * (metric[column]! / c1)) /
+          (Math.sqrt(velocity[column]! / c2) + 1e-8);
     }
-    if (t > half)
-      for (let j = 0; j < size; j++)
-        average[j] = average[j]! + (theta[j]! - average[j]!) / (t - half);
+    if (step > half)
+      for (let column = 0; column < size; column++)
+        average[column] = average[column]! + (theta[column]! - average[column]!) / (step - half);
   }
-  const factor = new Float64Array(d * d);
-  let at = 2 * d;
-  for (let i = 0; i < d; i++) {
-    factor[i * d + i] = Math.exp(average[d + i]!);
-    if (full) for (let k = 0; k < i; k++) factor[i * d + k] = average[at++]!;
+  const factor = new Float64Array(length * length);
+  let at = 2 * length;
+  for (let row = 0; row < length; row++) {
+    factor[row * length + row] = Math.exp(average[length + row]!);
+    if (full)
+      for (let inner = 0; inner < row; inner++) factor[row * length + inner] = average[at++]!;
   }
-  return { mean: average.slice(0, d), factor };
+  return { mean: average.slice(0, length), factor };
 };
 
 /** One Pathfinder approximation: the normal, its ELBO and the L-BFGS iterate it was built at. */
@@ -161,23 +166,31 @@ export interface PathfinderSettings {
 }
 
 /** A curvature pair is usable when `sᵀy > 0` and `|y|²/sᵀy` is not absurd (Stan's `check_curve`). */
-const usable = (s: Float64Array, y: Float64Array): boolean => {
-  const sy = Optimise.dot(s, y);
-  return sy > 0 && Math.abs(Optimise.dot(y, y) / sy) <= 1e12;
+const usable = (scales: Float64Array, responses: Float64Array): boolean => {
+  const sy = Optimise.dot(scales, responses);
+  return sy > 0 && Math.abs(Optimise.dot(responses, responses) / sy) <= 1e12;
 };
 
 /** Gilbert and Lemaréchal's diagonal update of the inverse Hessian's diagonal `α`. */
-const updateDiagonal = (alpha: Float64Array, s: Float64Array, y: Float64Array): void => {
-  const d = alpha.length;
+const updateDiagonal = (
+  alpha: Float64Array,
+  scales: Float64Array,
+  responses: Float64Array,
+): void => {
+  const length = alpha.length;
   let yAy = 0;
   let sAs = 0;
-  for (let i = 0; i < d; i++) {
-    yAy += y[i]! * alpha[i]! * y[i]!;
-    sAs += (s[i]! * s[i]!) / alpha[i]!;
+  for (let row = 0; row < length; row++) {
+    yAy += responses[row]! * alpha[row]! * responses[row]!;
+    sAs += (scales[row]! * scales[row]!) / alpha[row]!;
   }
-  const sy = Optimise.dot(s, y);
-  for (let i = 0; i < d; i++)
-    alpha[i] = sy / (yAy / alpha[i]! + y[i]! * y[i]! - (yAy / sAs) * (s[i]! / alpha[i]!) ** 2);
+  const sy = Optimise.dot(scales, responses);
+  for (let row = 0; row < length; row++)
+    alpha[row] =
+      sy /
+      (yAy / alpha[row]! +
+        responses[row]! * responses[row]! -
+        (yAy / sAs) * (scales[row]! / alpha[row]!) ** 2);
 };
 
 /**
@@ -191,47 +204,56 @@ const inverseHessian = (
   ss: ReadonlyArray<Float64Array>,
   ys: ReadonlyArray<Float64Array>,
 ): Float64Array => {
-  const d = alpha.length;
-  const j = ss.length;
+  const firstLength = alpha.length;
+  const secondLength = ss.length;
   // N = −R⁻¹Sᵀ, J × d, with R upper triangular, R[a][b] = s_aᵀ y_b for a ≤ b.
-  const r = new Float64Array(j * j);
-  for (let a = 0; a < j; a++)
-    for (let b = a; b < j; b++) r[a * j + b] = Optimise.dot(ss[a]!, ys[b]!);
-  const n = new Float64Array(j * d);
-  for (let c = 0; c < d; c++)
-    for (let a = j - 1; a >= 0; a--) {
-      let v = ss[a]![c]!;
-      for (let b = a + 1; b < j; b++) v -= r[a * j + b]! * n[b * d + c]!;
-      n[a * d + c] = v / r[a * j + a]!;
+  const momentum = new Float64Array(secondLength * secondLength);
+  for (let index = 0; index < secondLength; index++)
+    for (let other = index; other < secondLength; other++)
+      momentum[index * secondLength + other] = Optimise.dot(ss[index]!, ys[other]!);
+  const counts = new Float64Array(secondLength * firstLength);
+  for (let column = 0; column < firstLength; column++)
+    for (let index = secondLength - 1; index >= 0; index--) {
+      let variance = ss[index]![column]!;
+      for (let other = index + 1; other < secondLength; other++)
+        variance -= momentum[index * secondLength + other]! * counts[other * firstLength + column]!;
+      counts[index * firstLength + column] = variance / momentum[index * secondLength + index]!;
     }
-  for (let k = 0; k < n.length; k++) n[k] = -n[k]!;
+  for (let inner = 0; inner < counts.length; inner++) counts[inner] = -counts[inner]!;
   // YA = Yᵀ·diag(α) (J × d), and YAY = Yᵀ·diag(α)·Y + diag(D) (J × J).
-  const ya = new Float64Array(j * d);
-  for (let a = 0; a < j; a++) for (let c = 0; c < d; c++) ya[a * d + c] = ys[a]![c]! * alpha[c]!;
-  const yay = new Float64Array(j * j);
-  for (let a = 0; a < j; a++)
-    for (let b = 0; b < j; b++) {
-      let v = 0;
-      for (let c = 0; c < d; c++) v += ya[a * d + c]! * ys[b]![c]!;
-      yay[a * j + b] = v + (a === b ? r[a * j + a]! : 0);
+  const ya = new Float64Array(secondLength * firstLength);
+  for (let index = 0; index < secondLength; index++)
+    for (let column = 0; column < firstLength; column++)
+      ya[index * firstLength + column] = ys[index]![column]! * alpha[column]!;
+  const yay = new Float64Array(secondLength * secondLength);
+  for (let index = 0; index < secondLength; index++)
+    for (let other = 0; other < secondLength; other++) {
+      let variance = 0;
+      for (let column = 0; column < firstLength; column++)
+        variance += ya[index * firstLength + column]! * ys[other]![column]!;
+      yay[index * secondLength + other] =
+        variance + (index === other ? momentum[index * secondLength + index]! : 0);
     }
   // W = YA + YAY·N (J × d); H = diag(α) + YAᵀN + NᵀW.
-  const w = new Float64Array(j * d);
-  for (let a = 0; a < j; a++)
-    for (let c = 0; c < d; c++) {
-      let v = ya[a * d + c]!;
-      for (let b = 0; b < j; b++) v += yay[a * j + b]! * n[b * d + c]!;
-      w[a * d + c] = v;
+  const weights = new Float64Array(secondLength * firstLength);
+  for (let index = 0; index < secondLength; index++)
+    for (let column = 0; column < firstLength; column++) {
+      let variance = ya[index * firstLength + column]!;
+      for (let other = 0; other < secondLength; other++)
+        variance += yay[index * secondLength + other]! * counts[other * firstLength + column]!;
+      weights[index * firstLength + column] = variance;
     }
-  const h = new Float64Array(d * d);
-  for (let p = 0; p < d; p++)
-    for (let q = 0; q < d; q++) {
-      let v = p === q ? alpha[p]! : 0;
-      for (let a = 0; a < j; a++)
-        v += ya[a * d + p]! * n[a * d + q]! + n[a * d + p]! * w[a * d + q]!;
-      h[p * d + q] = v;
+  const hessian = new Float64Array(firstLength * firstLength);
+  for (let term = 0; term < firstLength; term++)
+    for (let position = 0; position < firstLength; position++) {
+      let alphaEntry = term === position ? alpha[term]! : 0;
+      for (let index = 0; index < secondLength; index++)
+        alphaEntry +=
+          ya[index * firstLength + term]! * counts[index * firstLength + position]! +
+          counts[index * firstLength + term]! * weights[index * firstLength + position]!;
+      hessian[term * firstLength + position] = alphaEntry;
     }
-  return h;
+  return hessian;
 };
 
 /**
@@ -245,12 +267,12 @@ export const pathfinder = (
   settings: PathfinderSettings,
   source: Source,
 ): ReadonlyArray<PathPoint> => {
-  const d = start.length;
+  const length = start.length;
   const xs: Array<Float64Array> = [];
   const gs: Array<Float64Array> = [];
-  const negative: Optimise.Objective = (x, g) => {
-    const lp = target(x, g);
-    for (let i = 0; i < d; i++) g[i] = -g[i]!;
+  const negative: Optimise.Objective = (position, gradient) => {
+    const lp = target(position, gradient);
+    for (let row = 0; row < length; row++) gradient[row] = -gradient[row]!;
     return -lp;
   };
   Optimise.lbfgs(
@@ -262,39 +284,44 @@ export const pathfinder = (
       maxIterations: settings.maxIterations,
     },
     settings.history,
-    (x, g) => {
-      xs.push(Float64Array.from(x));
-      gs.push(Float64Array.from(g));
+    (position, gradient) => {
+      xs.push(Float64Array.from(position));
+      gs.push(Float64Array.from(gradient));
     },
   );
-  const alpha = new Float64Array(d).fill(1);
+  const alpha = new Float64Array(length).fill(1);
   const ss: Array<Float64Array> = [];
   const ys: Array<Float64Array> = [];
   const points: Array<PathPoint> = [];
-  for (let l = 1; l < xs.length; l++) {
-    const x = xs[l]!;
-    const g = gs[l]!;
-    const s = Float64Array.from(x, (xi, i) => xi - xs[l - 1]![i]!);
-    const y = Float64Array.from(g, (gi, i) => gi - gs[l - 1]![i]!);
-    if (!usable(s, y)) continue;
-    updateDiagonal(alpha, s, y);
-    ss.push(s);
-    ys.push(y);
+  for (let level = 1; level < xs.length; level++) {
+    const position = xs[level]!;
+    const gradient = gs[level]!;
+    const scales = Float64Array.from(position, (xi, row) => xi - xs[level - 1]![row]!);
+    const responses = Float64Array.from(gradient, (gi, row) => gi - gs[level - 1]![row]!);
+    if (!usable(scales, responses)) continue;
+    updateDiagonal(alpha, scales, responses);
+    ss.push(scales);
+    ys.push(responses);
     if (ss.length > settings.history) {
       ss.shift();
       ys.shift();
     }
-    const h = inverseHessian(alpha, ss, ys);
-    const factor = Linalg.cholesky(h, d);
+    const inverseHessianResult = inverseHessian(alpha, ss, ys);
+    const factor = Linalg.cholesky(inverseHessianResult, length);
     if (Option.isNone(factor)) continue;
-    const mean = new Float64Array(d);
-    for (let p = 0; p < d; p++) {
-      let v = x[p]!;
-      for (let q = 0; q < d; q++) v -= h[p * d + q]! * g[q]!;
-      mean[p] = v;
+    const mean = new Float64Array(length);
+    for (let term = 0; term < length; term++) {
+      let variance = position[term]!;
+      for (let value = 0; value < length; value++)
+        variance -= inverseHessianResult[term * length + value]! * gradient[value]!;
+      mean[term] = variance;
     }
-    const q = { mean, factor: factor.value };
-    points.push({ ...q, elbo: elbo(target, q, settings.elboDraws, source), iteration: l });
+    const query = { mean, factor: factor.value };
+    points.push({
+      ...query,
+      elbo: elbo(target, query, settings.elboDraws, source),
+      iteration: level,
+    });
   }
   return points;
 };

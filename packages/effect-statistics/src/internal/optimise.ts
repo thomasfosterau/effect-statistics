@@ -51,95 +51,107 @@ const CGOLD = 0.3819660112501051;
  */
 // fallow-ignore-next-line complexity -- Brent's localmin, kept step for step
 export const brentMinimum = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
   tolerance: number,
   maxIterations: number,
 ): ScalarOutcome => {
-  let a = lower;
-  let b = upper;
-  let x = a + CGOLD * (b - a);
-  let w = x;
-  let v = x;
-  let fx = f(x);
+  let currentLower = lower;
+  let currentUpper = upper;
+  let sum = currentLower + CGOLD * (currentUpper - currentLower);
+  let weight = sum;
+  let value = sum;
+  let fx = transform(sum);
   let fw = fx;
   let fv = fx;
-  let d = 0;
-  let e = 0;
-  for (let i = 1; i <= maxIterations; i++) {
-    const xm = 0.5 * (a + b);
-    const tol1 = tolerance * Math.abs(x) + 1e-12;
+  let dimensions = 0;
+  let exponent = 0;
+  for (let row = 1; row <= maxIterations; row++) {
+    const xm = 0.5 * (currentLower + currentUpper);
+    const tol1 = tolerance * Math.abs(sum) + 1e-12;
     const tol2 = 2 * tol1;
-    if (Math.abs(x - xm) <= tol2 - 0.5 * (b - a)) {
-      return { x, value: fx, iterations: i, stop: "converged" };
+    if (Math.abs(sum - xm) <= tol2 - 0.5 * (currentUpper - currentLower)) {
+      return { x: sum, value: fx, iterations: row, stop: "converged" };
     }
     let golden = true;
-    if (Math.abs(e) > tol1) {
-      const r = (x - w) * (fx - fv);
-      let q = (x - v) * (fx - fw);
-      let p = (x - v) * q - (x - w) * r;
-      q = 2 * (q - r);
-      if (q > 0) p = -p;
-      q = Math.abs(q);
-      const previous = e;
-      e = d;
-      if (Math.abs(p) < Math.abs(0.5 * q * previous) && p > q * (a - x) && p < q * (b - x)) {
-        d = p / q;
-        const u = x + d;
-        if (u - a < tol2 || b - u < tol2) d = xm >= x ? tol1 : -tol1;
+    if (Math.abs(exponent) > tol1) {
+      const firstProduct = (sum - weight) * (fx - fv);
+      let secondProduct = (sum - value) * (fx - fw);
+      let difference = (sum - value) * secondProduct - (sum - weight) * firstProduct;
+      secondProduct = 2 * (secondProduct - firstProduct);
+      if (secondProduct > 0) difference = -difference;
+      secondProduct = Math.abs(secondProduct);
+      const previous = exponent;
+      exponent = dimensions;
+      if (
+        Math.abs(difference) < Math.abs(0.5 * secondProduct * previous) &&
+        difference > secondProduct * (currentLower - sum) &&
+        difference < secondProduct * (currentUpper - sum)
+      ) {
+        dimensions = difference / secondProduct;
+        const amount = sum + dimensions;
+        if (amount - currentLower < tol2 || currentUpper - amount < tol2)
+          dimensions = xm >= sum ? tol1 : -tol1;
         golden = false;
       }
     }
     if (golden) {
-      e = x >= xm ? a - x : b - x;
-      d = CGOLD * e;
+      exponent = sum >= xm ? currentLower - sum : currentUpper - sum;
+      dimensions = CGOLD * exponent;
     }
-    const u = Math.abs(d) >= tol1 ? x + d : x + (d >= 0 ? tol1 : -tol1);
-    const fu = f(u);
-    if (Number.isNaN(fu)) return { x, value: fx, iterations: i, stop: "notFinite" };
+    const uniform =
+      Math.abs(dimensions) >= tol1 ? sum + dimensions : sum + (dimensions >= 0 ? tol1 : -tol1);
+    const fu = transform(uniform);
+    if (Number.isNaN(fu)) return { x: sum, value: fx, iterations: row, stop: "notFinite" };
     if (fu <= fx) {
-      if (u >= x) a = x;
-      else b = x;
-      v = w;
+      if (uniform >= sum) currentLower = sum;
+      else currentUpper = sum;
+      value = weight;
       fv = fw;
-      w = x;
+      weight = sum;
       fw = fx;
-      x = u;
+      sum = uniform;
       fx = fu;
     } else {
-      if (u < x) a = u;
-      else b = u;
-      if (fu <= fw || w === x) {
-        v = w;
+      if (uniform < sum) currentLower = uniform;
+      else currentUpper = uniform;
+      if (fu <= fw || weight === sum) {
+        value = weight;
         fv = fw;
-        w = u;
+        weight = uniform;
         fw = fu;
-      } else if (fu <= fv || v === x || v === w) {
-        v = u;
+      } else if (fu <= fv || value === sum || value === weight) {
+        value = uniform;
         fv = fu;
       }
     }
   }
-  return { x, value: fx, iterations: maxIterations, stop: "maxIterations" };
+  return { x: sum, value: fx, iterations: maxIterations, stop: "maxIterations" };
 };
 
 /** Indices of `values` in ascending order (insertion sort: the simplex is small). */
 const order = (values: Float64Array, index: Uint32Array): void => {
-  for (let i = 1; i < index.length; i++) {
-    const k = index[i]!;
-    let j = i - 1;
-    while (j >= 0 && values[index[j]!]! > values[k]!) {
-      index[j + 1] = index[j]!;
-      j--;
+  for (let row = 1; row < index.length; row++) {
+    const indexEntry = index[row]!;
+    let difference = row - 1;
+    while (difference >= 0 && values[index[difference]!]! > values[indexEntry]!) {
+      index[difference + 1] = index[difference]!;
+      difference--;
     }
-    index[j + 1] = k;
+    index[difference + 1] = indexEntry;
   }
 };
 
 /** `out = c + t·(c − p)`. */
-const along = (out: Float64Array, c: Float64Array, p: Float64Array, t: number): Float64Array => {
-  for (let i = 0; i < out.length; i++) out[i] = c[i]! + t * (c[i]! - p[i]!);
+const along = (
+  out: Float64Array,
+  coefficients: Float64Array,
+  probabilities: Float64Array,
+  point: number,
+): Float64Array => {
+  for (let row = 0; row < out.length; row++)
+    out[row] = coefficients[row]! + point * (coefficients[row]! - probabilities[row]!);
   return out;
 };
 
@@ -151,13 +163,14 @@ const simplexConverged = (
 ): boolean => {
   const best = simplex[index[0]!]!;
   const fBest = values[index[0]!]!;
-  for (let k = 1; k < simplex.length; k++) {
-    const s = simplex[index[k]!]!;
-    if (Math.abs(values[index[k]!]! - fBest) > tolerance * Math.max(1, Math.abs(fBest))) {
+  for (let inner = 1; inner < simplex.length; inner++) {
+    const simplexEntry = simplex[index[inner]!]!;
+    if (Math.abs(values[index[inner]!]! - fBest) > tolerance * Math.max(1, Math.abs(fBest))) {
       return false;
     }
-    for (let i = 0; i < s.length; i++) {
-      if (Math.abs(s[i]! - best[i]!) > tolerance * Math.max(1, Math.abs(best[i]!))) return false;
+    for (let row = 0; row < simplexEntry.length; row++) {
+      if (Math.abs(simplexEntry[row]! - best[row]!) > tolerance * Math.max(1, Math.abs(best[row]!)))
+        return false;
     }
   }
   return true;
@@ -169,23 +182,25 @@ const simplexConverged = (
  */
 // fallow-ignore-next-line complexity -- the Nelder–Mead step table, kept as one loop
 export const nelderMead = (
-  f: (x: Float64Array) => number,
+  transform: (x: Float64Array) => number,
   x0: Float64Array,
   tolerance: number,
   maxIterations: number,
 ): Outcome => {
-  const n = x0.length;
-  const simplex = globalThis.Array.from({ length: n + 1 }, (_, k) => {
-    const s = Float64Array.from(x0);
-    if (k > 0) s[k - 1] = s[k - 1]! === 0 ? 0.00025 : 1.05 * s[k - 1]!;
-    return s;
+  const count = x0.length;
+  const simplex = globalThis.Array.from({ length: count + 1 }, (_, position) => {
+    const singular = Float64Array.from(x0);
+    if (position > 0)
+      singular[position - 1] =
+        singular[position - 1]! === 0 ? 0.00025 : 1.05 * singular[position - 1]!;
+    return singular;
   });
-  const values = Float64Array.from(simplex, (s) => f(s));
-  let evaluations = n + 1;
-  const index = Uint32Array.from({ length: n + 1 }, (_, i) => i);
-  const centroid = new Float64Array(n);
-  const reflected = new Float64Array(n);
-  const trial = new Float64Array(n);
+  const values = Float64Array.from(simplex, (singular) => transform(singular));
+  let evaluations = count + 1;
+  const index = Uint32Array.from({ length: count + 1 }, (_, row) => row);
+  const centroid = new Float64Array(count);
+  const reflected = new Float64Array(count);
+  const trial = new Float64Array(count);
   const finish = (iterations: number, stop: Stop): Outcome => ({
     x: Float64Array.from(simplex[index[0]!]!),
     value: values[index[0]!]!,
@@ -197,18 +212,18 @@ export const nelderMead = (
   for (let it = 1; it <= maxIterations; it++) {
     order(values, index);
     if (simplexConverged(simplex, values, index, tolerance)) return finish(it, "converged");
-    const worst = index[n]!;
+    const worst = index[count]!;
     centroid.fill(0);
-    for (let k = 0; k < n; k++) {
-      const s = simplex[index[k]!]!;
-      for (let i = 0; i < n; i++) centroid[i]! += s[i]! / n;
+    for (let inner = 0; inner < count; inner++) {
+      const simplexEntry = simplex[index[inner]!]!;
+      for (let row = 0; row < count; row++) centroid[row]! += simplexEntry[row]! / count;
     }
-    const fr = f(along(reflected, centroid, simplex[worst]!, 1));
+    const fr = transform(along(reflected, centroid, simplex[worst]!, 1));
     evaluations++;
     const fBest = values[index[0]!]!;
-    const fSecond = values[index[n - 1]!]!;
+    const fSecond = values[index[count - 1]!]!;
     if (fr < fBest) {
-      const fe = f(along(trial, centroid, simplex[worst]!, 2));
+      const fe = transform(along(trial, centroid, simplex[worst]!, 2));
       evaluations++;
       if (fe < fr) {
         simplex[worst]!.set(trial);
@@ -227,8 +242,8 @@ export const nelderMead = (
     // Contract outside when the reflection improved on the worst point, inside otherwise.
     const outside = fr < values[worst]!;
     const fc = outside
-      ? f(along(trial, centroid, simplex[worst]!, 0.5))
-      : f(along(trial, centroid, simplex[worst]!, -0.5));
+      ? transform(along(trial, centroid, simplex[worst]!, 0.5))
+      : transform(along(trial, centroid, simplex[worst]!, -0.5));
     evaluations++;
     if (fc < (outside ? fr : values[worst]!)) {
       simplex[worst]!.set(trial);
@@ -236,10 +251,11 @@ export const nelderMead = (
       continue;
     }
     const best = simplex[index[0]!]!;
-    for (let k = 1; k <= n; k++) {
-      const s = simplex[index[k]!]!;
-      for (let i = 0; i < n; i++) s[i] = best[i]! + 0.5 * (s[i]! - best[i]!);
-      values[index[k]!] = f(s);
+    for (let inner = 1; inner <= count; inner++) {
+      const simplexEntry = simplex[index[inner]!]!;
+      for (let row = 0; row < count; row++)
+        simplexEntry[row] = best[row]! + 0.5 * (simplexEntry[row]! - best[row]!);
+      values[index[inner]!] = transform(simplexEntry);
       evaluations++;
     }
     if (!Number.isFinite(values[index[0]!]!)) return finish(it, "notFinite");
@@ -248,30 +264,42 @@ export const nelderMead = (
   return finish(maxIterations, "maxIterations");
 };
 
-export const dot = (a: Float64Array, b: Float64Array): number => {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i]! * b[i]!;
-  return s;
+export const dot = (left: Float64Array, right: Float64Array): number => {
+  let scale = 0;
+  for (let row = 0; row < left.length; row++) scale += left[row]! * right[row]!;
+  return scale;
 };
 
-const maxAbs = (a: Float64Array): number => {
-  let m = 0;
-  for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i]!));
-  return m;
+const maxAbs = (matrix: Float64Array): number => {
+  let size = 0;
+  for (let row = 0; row < matrix.length; row++) size = Math.max(size, Math.abs(matrix[row]!));
+  return size;
 };
 
 /** The minimiser of the cubic through `(a, fa, da)` and `(b, fb, db)`, kept inside the interval. */
-const cubicStep = (a: number, fa: number, da: number, b: number, fb: number, db: number) => {
-  const d1 = da + db - (3 * (fa - fb)) / (a - b);
+const cubicStep = (
+  first: number,
+  fa: number,
+  da: number,
+  second: number,
+  fb: number,
+  db: number,
+) => {
+  const d1 = da + db - (3 * (fa - fb)) / (first - second);
   const radicand = d1 * d1 - da * db;
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
+  const lo = Math.min(first, second);
+  const hi = Math.max(first, second);
   if (radicand >= 0) {
-    const d2 = Math.sign(b - a) * Math.sqrt(radicand);
-    const t = b - (b - a) * ((db + d2 - d1) / (db - da + 2 * d2));
-    if (Number.isFinite(t) && t > lo + 0.1 * (hi - lo) && t < hi - 0.1 * (hi - lo)) return t;
+    const d2 = Math.sign(second - first) * Math.sqrt(radicand);
+    const difference = second - (second - first) * ((db + d2 - d1) / (db - da + 2 * d2));
+    if (
+      Number.isFinite(difference) &&
+      difference > lo + 0.1 * (hi - lo) &&
+      difference < hi - 0.1 * (hi - lo)
+    )
+      return difference;
   }
-  return (a + b) / 2;
+  return (first + second) / 2;
 };
 
 /** A point on the search line: its step, value and directional derivative. */
@@ -294,8 +322,8 @@ interface Wolfe {
 
 const wolfeTests = (start: LinePoint): Wolfe => ({
   start,
-  armijo: (p) => p.value <= start.value + 1e-4 * p.alpha * start.slope,
-  curvature: (p) => Math.abs(p.slope) <= -0.9 * start.slope,
+  armijo: (linePoint) => linePoint.value <= start.value + 1e-4 * linePoint.alpha * start.slope,
+  curvature: (linePoint) => Math.abs(linePoint.slope) <= -0.9 * start.slope,
 });
 
 /** Narrows a bracket to a strong Wolfe step (Nocedal and Wright, Algorithm 3.6). */
@@ -308,15 +336,19 @@ const zoom = (
 ): Option.Option<LinePoint> => {
   let lo = loIn;
   let hi = hiIn;
-  for (let i = 0; i < 50; i++) {
+  for (let row = 0; row < 50; row++) {
     const alpha = cubicStep(lo.alpha, lo.value, lo.slope, hi.alpha, hi.value, hi.slope);
-    const p = phi(alpha);
-    if (!Number.isFinite(p.value) || !tests.armijo(p) || p.value >= lo.value) {
-      hi = p;
+    const linePoint = phi(alpha);
+    if (
+      !Number.isFinite(linePoint.value) ||
+      !tests.armijo(linePoint) ||
+      linePoint.value >= lo.value
+    ) {
+      hi = linePoint;
     } else {
-      if (tests.curvature(p)) return Option.some(p);
-      if (p.slope * (hi.alpha - lo.alpha) >= 0) hi = lo;
-      lo = p;
+      if (tests.curvature(linePoint)) return Option.some(linePoint);
+      if (linePoint.slope * (hi.alpha - lo.alpha) >= 0) hi = lo;
+      lo = linePoint;
     }
     if (Math.abs(hi.alpha - lo.alpha) <= EPS * Math.max(1, lo.alpha)) break;
   }
@@ -335,14 +367,18 @@ const wolfe = (
   const tests = wolfeTests(start);
   let previous = start;
   let alpha = alpha0;
-  for (let i = 0; i < 50; i++) {
-    const p = phi(alpha);
-    if (!Number.isFinite(p.value) || !tests.armijo(p) || (i > 0 && p.value >= previous.value)) {
-      return zoom(phi, tests, previous, p);
+  for (let row = 0; row < 50; row++) {
+    const linePoint = phi(alpha);
+    if (
+      !Number.isFinite(linePoint.value) ||
+      !tests.armijo(linePoint) ||
+      (row > 0 && linePoint.value >= previous.value)
+    ) {
+      return zoom(phi, tests, previous, linePoint);
     }
-    if (tests.curvature(p)) return Option.some(p);
-    if (p.slope >= 0) return zoom(phi, tests, p, previous);
-    previous = p;
+    if (tests.curvature(linePoint)) return Option.some(linePoint);
+    if (linePoint.slope >= 0) return zoom(phi, tests, linePoint, previous);
+    previous = linePoint;
     alpha *= 2;
   }
   return Option.none();
@@ -350,41 +386,43 @@ const wolfe = (
 
 /** Two-loop recursion: `out = −H·g` for the L-BFGS inverse Hessian `H`. */
 const twoLoop = (
-  g: Float64Array,
-  s: ReadonlyArray<Float64Array>,
-  y: ReadonlyArray<Float64Array>,
+  gradient: Float64Array,
+  singular: ReadonlyArray<Float64Array>,
+  responses: ReadonlyArray<Float64Array>,
   rho: ReadonlyArray<number>,
   out: Float64Array,
 ): Float64Array => {
-  const m = s.length;
-  const alphas = new Float64Array(m);
-  out.set(g);
-  for (let k = m - 1; k >= 0; k--) {
-    alphas[k] = rho[k]! * dot(s[k]!, out);
-    const yk = y[k]!;
-    for (let i = 0; i < out.length; i++) out[i]! -= alphas[k]! * yk[i]!;
+  const count = singular.length;
+  const alphas = new Float64Array(count);
+  out.set(gradient);
+  for (let inner = count - 1; inner >= 0; inner--) {
+    alphas[inner] = rho[inner]! * dot(singular[inner]!, out);
+    const yk = responses[inner]!;
+    for (let row = 0; row < out.length; row++) out[row]! -= alphas[inner]! * yk[row]!;
   }
-  if (m > 0) {
-    const gamma = dot(s[m - 1]!, y[m - 1]!) / dot(y[m - 1]!, y[m - 1]!);
-    for (let i = 0; i < out.length; i++) out[i]! *= gamma;
+  if (count > 0) {
+    const gamma =
+      dot(singular[count - 1]!, responses[count - 1]!) /
+      dot(responses[count - 1]!, responses[count - 1]!);
+    for (let row = 0; row < out.length; row++) out[row]! *= gamma;
   }
-  for (let k = 0; k < m; k++) {
-    const beta = rho[k]! * dot(y[k]!, out);
-    const sk = s[k]!;
-    for (let i = 0; i < out.length; i++) out[i]! += (alphas[k]! - beta) * sk[i]!;
+  for (let inner = 0; inner < count; inner++) {
+    const beta = rho[inner]! * dot(responses[inner]!, out);
+    const sk = singular[inner]!;
+    for (let row = 0; row < out.length; row++) out[row]! += (alphas[inner]! - beta) * sk[row]!;
   }
-  for (let i = 0; i < out.length; i++) out[i] = -out[i]!;
+  for (let row = 0; row < out.length; row++) out[row] = -out[row]!;
   return out;
 };
 
 const outcome = (
-  x: Float64Array,
+  design: Float64Array,
   value: number,
   gradient: Float64Array,
   iterations: number,
   evaluations: number,
   stop: Stop,
-): Outcome => ({ x, value, gradient, iterations, evaluations, stop });
+): Outcome => ({ x: design, value, gradient, iterations, evaluations, stop });
 
 /** Settings shared by the gradient methods. */
 export interface GradientSettings {
@@ -407,68 +445,70 @@ export const lbfgs = (
   memory: number,
   observe: (x: Float64Array, gradient: Float64Array) => void = () => undefined,
 ): Outcome => {
-  const n = x0.length;
-  let x = Float64Array.from(x0);
-  let g = new Float64Array(n);
-  let value = objective(x, g);
+  const count = x0.length;
+  let design = Float64Array.from(x0);
+  let gradient = new Float64Array(count);
+  let value = objective(design, gradient);
   let evaluations = 1;
-  const s: Array<Float64Array> = [];
-  const y: Array<Float64Array> = [];
+  const singular: Array<Float64Array> = [];
+  const responses: Array<Float64Array> = [];
   const rho: Array<number> = [];
-  const direction = new Float64Array(n);
-  const trial = new Float64Array(n);
-  const trialGradient = new Float64Array(n);
+  const direction = new Float64Array(count);
+  const trial = new Float64Array(count);
+  const trialGradient = new Float64Array(count);
   const finish = (iterations: number, stop: Stop): Outcome =>
-    outcome(x, value, g, iterations, evaluations, stop);
+    outcome(design, value, gradient, iterations, evaluations, stop);
   if (!Number.isFinite(value)) return finish(0, "notFinite");
-  observe(x, g);
+  observe(design, gradient);
   for (let it = 1; it <= settings.maxIterations; it++) {
-    if (maxAbs(g) <= settings.gradientTolerance) return finish(it - 1, "converged");
-    twoLoop(g, s, y, rho, direction);
-    let slope = dot(g, direction);
+    if (maxAbs(gradient) <= settings.gradientTolerance) return finish(it - 1, "converged");
+    twoLoop(gradient, singular, responses, rho, direction);
+    let slope = dot(gradient, direction);
     if (!(slope < 0)) {
       // The curvature pairs lost positive definiteness: restart along −g.
-      s.length = 0;
-      y.length = 0;
+      singular.length = 0;
+      responses.length = 0;
       rho.length = 0;
-      for (let i = 0; i < n; i++) direction[i] = -g[i]!;
-      slope = dot(g, direction);
+      for (let row = 0; row < count; row++) direction[row] = -gradient[row]!;
+      slope = dot(gradient, direction);
     }
     let lastAlpha = Number.NaN;
     const phi = (alpha: number): LinePoint => {
-      for (let i = 0; i < n; i++) trial[i] = x[i]! + alpha * direction[i]!;
-      const v = objective(trial, trialGradient);
+      for (let row = 0; row < count; row++) trial[row] = design[row]! + alpha * direction[row]!;
+      const objectiveValue = objective(trial, trialGradient);
       evaluations++;
       lastAlpha = alpha;
-      return { alpha, value: v, slope: dot(trialGradient, direction) };
+      return { alpha, value: objectiveValue, slope: dot(trialGradient, direction) };
     };
-    const alpha0 = Array.isReadonlyArrayEmpty(s) ? Math.min(1, 1 / Math.max(maxAbs(g), EPS)) : 1;
+    const alpha0 = Array.isReadonlyArrayEmpty(singular)
+      ? Math.min(1, 1 / Math.max(maxAbs(gradient), EPS))
+      : 1;
     const step = wolfe(phi, { alpha: 0, value, slope }, alpha0);
     if (Option.isNone(step)) return finish(it, "lineSearch");
     if (lastAlpha !== step.value.alpha) phi(step.value.alpha);
-    const sk = new Float64Array(n);
-    const yk = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      sk[i] = trial[i]! - x[i]!;
-      yk[i] = trialGradient[i]! - g[i]!;
+    const sk = new Float64Array(count);
+    const yk = new Float64Array(count);
+    for (let row = 0; row < count; row++) {
+      sk[row] = trial[row]! - design[row]!;
+      yk[row] = trialGradient[row]! - gradient[row]!;
     }
     const sy = dot(sk, yk);
     const previous = value;
-    x = Float64Array.from(trial);
-    g = Float64Array.from(trialGradient);
+    design = Float64Array.from(trial);
+    gradient = Float64Array.from(trialGradient);
     value = step.value.value;
-    observe(x, g);
+    observe(design, gradient);
     if (sy > EPS * dot(yk, yk)) {
-      if (s.length === memory) {
-        s.shift();
-        y.shift();
+      if (singular.length === memory) {
+        singular.shift();
+        responses.shift();
         rho.shift();
       }
-      s.push(sk);
-      y.push(yk);
+      singular.push(sk);
+      responses.push(yk);
       rho.push(1 / sy);
     }
-    if (maxAbs(g) <= settings.gradientTolerance) return finish(it, "converged");
+    if (maxAbs(gradient) <= settings.gradientTolerance) return finish(it, "converged");
     if (previous - value <= settings.valueTolerance * Math.max(1, Math.abs(value))) {
       return finish(it, "converged");
     }
@@ -480,19 +520,19 @@ export const lbfgs = (
  * The Cholesky factor of `h + τ·I` for the smallest `τ` in a doubling
  * sequence that makes it positive definite (Nocedal and Wright, Algorithm 3.3).
  */
-const dampedCholesky = (h: Float64Array, n: number): Float64Array => {
+const dampedCholesky = (h: Float64Array, count: number): Float64Array => {
   let minDiagonal = Infinity;
   let scale = 0;
-  for (let i = 0; i < n; i++) {
-    minDiagonal = Math.min(minDiagonal, h[i * n + i]!);
-    scale = Math.max(scale, Math.abs(h[i * n + i]!));
+  for (let row = 0; row < count; row++) {
+    minDiagonal = Math.min(minDiagonal, h[row * count + row]!);
+    scale = Math.max(scale, Math.abs(h[row * count + row]!));
   }
   let tau = minDiagonal > 0 ? 0 : -minDiagonal + 1e-3 * Math.max(scale, 1);
   const shifted = new Float64Array(h.length);
   for (;;) {
     shifted.set(h);
-    for (let i = 0; i < n; i++) shifted[i * n + i]! += tau;
-    const factor = Linalg.cholesky(shifted, n);
+    for (let row = 0; row < count; row++) shifted[row * count + row]! += tau;
+    const factor = Linalg.cholesky(shifted, count);
     if (Option.isSome(factor)) return factor.value;
     tau = Math.max(2 * tau, 1e-3 * Math.max(scale, 1));
   }
@@ -509,48 +549,48 @@ export const newton = (
   x0: Float64Array,
   settings: GradientSettings,
 ): Outcome & { readonly hessian: Float64Array } => {
-  const n = x0.length;
-  const x = Float64Array.from(x0);
-  const g = new Float64Array(n);
-  const h = new Float64Array(n * n);
-  let value = objective(x, g, h);
+  const count = x0.length;
+  const design = Float64Array.from(x0);
+  const gradient = new Float64Array(count);
+  const hessian = new Float64Array(count * count);
+  let value = objective(design, gradient, hessian);
   let evaluations = 1;
-  const trial = new Float64Array(n);
-  const trialGradient = new Float64Array(n);
-  const trialHessian = new Float64Array(n * n);
+  const trial = new Float64Array(count);
+  const trialGradient = new Float64Array(count);
+  const trialHessian = new Float64Array(count * count);
   const finish = (iterations: number, stop: Stop) => ({
-    ...outcome(x, value, g, iterations, evaluations, stop),
-    hessian: h,
+    ...outcome(design, value, gradient, iterations, evaluations, stop),
+    hessian,
   });
   if (!Number.isFinite(value)) return finish(0, "notFinite");
   for (let it = 1; it <= settings.maxIterations; it++) {
-    if (maxAbs(g) <= settings.gradientTolerance) return finish(it - 1, "converged");
-    const l = dampedCholesky(h, n);
+    if (maxAbs(gradient) <= settings.gradientTolerance) return finish(it - 1, "converged");
+    const dampedCholeskyResult = dampedCholesky(hessian, count);
     const direction = Linalg.backSubstituteTransposed(
-      l,
-      n,
+      dampedCholeskyResult,
+      count,
       Linalg.forwardSubstitute(
-        l,
-        n,
-        Float64Array.from(g, (v) => -v),
+        dampedCholeskyResult,
+        count,
+        Float64Array.from(gradient, (index) => -index),
       ),
     );
-    const slope = dot(g, direction);
+    const slope = dot(gradient, direction);
     let alpha = 1;
     let accepted = false;
-    for (let k = 0; k < 60; k++) {
-      for (let i = 0; i < n; i++) trial[i] = x[i]! + alpha * direction[i]!;
-      const v = objective(trial, trialGradient, trialHessian);
+    for (let inner = 0; inner < 60; inner++) {
+      for (let row = 0; row < count; row++) trial[row] = design[row]! + alpha * direction[row]!;
+      const objectiveValue = objective(trial, trialGradient, trialHessian);
       evaluations++;
-      if (Number.isFinite(v) && v <= value + 1e-4 * alpha * slope) {
+      if (Number.isFinite(objectiveValue) && objectiveValue <= value + 1e-4 * alpha * slope) {
         const previous = value;
-        x.set(trial);
-        g.set(trialGradient);
-        h.set(trialHessian);
-        value = v;
+        design.set(trial);
+        gradient.set(trialGradient);
+        hessian.set(trialHessian);
+        value = objectiveValue;
         accepted = true;
         if (
-          maxAbs(g) > settings.gradientTolerance &&
+          maxAbs(gradient) > settings.gradientTolerance &&
           previous - value <= settings.valueTolerance * Math.max(1, Math.abs(value)) &&
           alpha === 1
         ) {
@@ -564,27 +604,27 @@ export const newton = (
   }
   return finish(
     settings.maxIterations,
-    maxAbs(g) <= settings.gradientTolerance ? "converged" : "maxIterations",
+    maxAbs(gradient) <= settings.gradientTolerance ? "converged" : "maxIterations",
   );
 };
 
-/** Central differences of `f` at `x` into `out`, each step `relative · max(1, |xᵢ|)`. */
+/** Central differences of `transform` at `design` into `out`, each step `relative · max(1, |xᵢ|)`. */
 export const centralDifference = (
-  f: (x: Float64Array) => number,
-  x: ArrayLike<number>,
+  transform: (x: Float64Array) => number,
+  design: ArrayLike<number>,
   relative: number,
   out: Float64Array,
 ): Float64Array => {
-  const point = Float64Array.from(x);
-  for (let i = 0; i < point.length; i++) {
-    const xi = point[i]!;
-    const h = relative * Math.max(1, Math.abs(xi));
-    point[i] = xi + h;
-    const up = f(point);
-    point[i] = xi - h;
-    const down = f(point);
-    point[i] = xi;
-    out[i] = (up - down) / (2 * h);
+  const point = Float64Array.from(design);
+  for (let row = 0; row < point.length; row++) {
+    const xi = point[row]!;
+    const product = relative * Math.max(1, Math.abs(xi));
+    point[row] = xi + product;
+    const up = transform(point);
+    point[row] = xi - product;
+    const down = transform(point);
+    point[row] = xi;
+    out[row] = (up - down) / (2 * product);
   }
   return out;
 };

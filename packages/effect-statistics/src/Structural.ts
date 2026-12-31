@@ -99,30 +99,30 @@ const shape = (options: Options): Shape => {
       loading: Float64Array.of(1, 0),
       drives: [0, 1, -1],
     };
-  const s = options.period ?? 0;
-  if (!(Number.isInteger(s) && s >= 2))
+  const period = options.period ?? 0;
+  if (!(Number.isInteger(period) && period >= 2))
     throw new RangeError("Structural: a seasonal model needs an integer period of at least 2");
-  const m = s + 1;
-  const t = Float64Array.from({ length: m * m }, (_, e) => {
-    const i = Math.floor(e / m);
-    const j = e % m;
-    if (i === 0) return j <= 1 ? 1 : 0;
-    if (i === 1) return j === 1 ? 1 : 0;
-    if (i === 2) return j >= 2 ? -1 : 0;
-    return j === i - 1 ? 1 : 0;
+  const sum = period + 1;
+  const target = Float64Array.from({ length: sum * sum }, (_, index) => {
+    const whole = Math.floor(index / sum);
+    const remainder = index % sum;
+    if (whole === 0) return remainder <= 1 ? 1 : 0;
+    if (whole === 1) return remainder === 1 ? 1 : 0;
+    if (whole === 2) return remainder >= 2 ? -1 : 0;
+    return remainder === whole - 1 ? 1 : 0;
   });
   return {
-    m,
-    transition: Linalg.make(m, m, t),
-    loading: Float64Array.from({ length: m }, (_, i) => (i === 0 || i === 2 ? 1 : 0)),
+    m: sum,
+    transition: Linalg.make(sum, sum, target),
+    loading: Float64Array.from({ length: sum }, (_, row) => (row === 0 || row === 2 ? 1 : 0)),
     drives: [0, 1, 2, -1],
   };
 };
 
-const variances = (s: Shape, v: ArrayLike<number>): Variances => {
+const variances = (source: Shape, vector: ArrayLike<number>): Variances => {
   const of = (state: number) => {
-    const k = s.drives.indexOf(state);
-    return k < 0 ? 0 : (v[k] ?? 0);
+    const found = source.drives.indexOf(state);
+    return found < 0 ? 0 : (vector[found] ?? 0);
   };
   return { level: of(0), slope: of(1), seasonal: of(2), epsilon: of(-1) };
 };
@@ -132,35 +132,38 @@ const variances = (s: Shape, v: ArrayLike<number>): Variances => {
  * the first observation (zero elsewhere), every entry of its covariance is
  * `10⁶ · var(y) / 100`, and one transition precedes the first observation.
  */
-const build = (s: Shape, y: Float64Array, v: ArrayLike<number>) => {
-  const present = y.filter(Number.isFinite);
-  const centre = present.reduce((a, b) => a + b, 0) / present.length;
-  const vx = present.reduce((a, b) => a + (b - centre) ** 2, 0) / (present.length - 1) / 100;
-  const first = Number.isFinite(y[0]) ? (y[0] ?? 0) : centre;
-  const q = Linalg.diagonal(
-    Array.from({ length: s.m }, (_, i) =>
-      s.drives.includes(i) ? (v[s.drives.indexOf(i)] ?? 0) : 0,
+const build = (source: Shape, responses: Float64Array, vector: ArrayLike<number>) => {
+  const present = responses.filter(Number.isFinite);
+  const centre = present.reduce((total, second) => total + second, 0) / present.length;
+  const vx =
+    present.reduce((total, second) => total + (second - centre) ** 2, 0) /
+    (present.length - 1) /
+    100;
+  const first = Number.isFinite(responses[0]) ? (responses[0] ?? 0) : centre;
+  const matrix = Linalg.diagonal(
+    Array.from({ length: source.m }, (_, row) =>
+      source.drives.includes(row) ? (vector[source.drives.indexOf(row)] ?? 0) : 0,
     ),
   );
-  const a0 = Float64Array.from({ length: s.m }, (_, i) => (i === 0 ? first : 0));
-  const p0 = Linalg.make(s.m, s.m, new Float64Array(s.m * s.m).fill(1e6 * vx));
-  const tp = Linalg.multiply(s.transition, p0);
-  const predicted = Linalg.multiply(tp, Linalg.transpose(s.transition));
+  const a0 = Float64Array.from({ length: source.m }, (_, row) => (row === 0 ? first : 0));
+  const p0 = Linalg.make(source.m, source.m, new Float64Array(source.m * source.m).fill(1e6 * vx));
+  const tp = Linalg.multiply(source.transition, p0);
+  const predicted = Linalg.multiply(tp, Linalg.transpose(source.transition));
   const model: StateSpace.Model = {
-    transition: s.transition,
-    stateCovariance: q,
-    initialMean: Linalg.multiplyVector(s.transition, a0),
+    transition: source.transition,
+    stateCovariance: matrix,
+    initialMean: Linalg.multiplyVector(source.transition, a0),
     initialCovariance: Linalg.make(
-      s.m,
-      s.m,
-      predicted.data.map((x, e) => x + (q.data[e] ?? 0)),
+      source.m,
+      source.m,
+      predicted.data.map((datum, index) => datum + (matrix.data[index] ?? 0)),
     ),
   };
-  const epsilon = variances(s, v).epsilon;
-  const observations = Array.from(y, (value, step) => ({
+  const epsilon = variances(source, vector).epsilon;
+  const observations = Array.from(responses, (value, step) => ({
     step,
     value,
-    loading: s.loading,
+    loading: source.loading,
     variance: epsilon,
   }));
   return { model, observations, vx };
@@ -183,33 +186,37 @@ const build = (s: Shape, y: Float64Array, v: ArrayLike<number>) => {
  * @since 0.3.0
  */
 export const fit = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options,
 ): Result.Result<Fit, Optimise.NotConvergedError> => {
-  const series = Float64Array.from(y);
-  const s = shape(options);
-  const n = series.length;
-  const { vx } = build(s, series, []);
-  const negative = (x: Float64Array) => {
+  const series = Float64Array.from(responses);
+  const shapeResult = shape(options);
+  const count = series.length;
+  const { vx } = build(shapeResult, series, []);
+  const negative = (design: Float64Array) => {
     const { model, observations } = build(
-      s,
+      shapeResult,
       series,
-      Array.from(x, (r) => r * r * vx),
+      Array.from(design, (index) => index * index * vx),
     );
-    const ll = StateSpace.filter(model, n, observations).logLikelihood;
-    return Number.isFinite(ll) ? -ll / n : Number.POSITIVE_INFINITY;
+    const ll = StateSpace.filter(model, count, observations).logLikelihood;
+    return Number.isFinite(ll) ? -ll / count : Number.POSITIVE_INFINITY;
   };
   return Result.map(
-    Fitting.minimise(negative, new Float64Array(s.drives.length).fill(1), options.optimiser ?? {}),
-    (x) => {
-      const v = Array.from(x, (r) => r * r * vx);
-      const { model, observations } = build(s, series, v);
-      const filtered = StateSpace.filter(model, n, observations);
+    Fitting.minimise(
+      negative,
+      new Float64Array(shapeResult.drives.length).fill(1),
+      options.optimiser ?? {},
+    ),
+    (design) => {
+      const value = Array.from(design, (index) => index * index * vx);
+      const { model, observations } = build(shapeResult, series, value);
+      const filtered = StateSpace.filter(model, count, observations);
       return {
-        variances: variances(s, v),
+        variances: variances(shapeResult, value),
         logLikelihood: filtered.logLikelihood,
         model,
-        loading: s.loading,
+        loading: shapeResult.loading,
         filtered,
         options,
       };
@@ -236,20 +243,30 @@ export const fit = (
  */
 export const forecast = (fitted: Fit, horizon: number): Forecast => {
   const ahead = StateSpace.forecast(fitted.model, fitted.filtered, horizon);
-  const m = ahead.dimension;
-  const z = fitted.loading;
+  const dimension = ahead.dimension;
+  const loading = fitted.loading;
   const at = (h: number) => {
-    const mean = z.reduce((s, zi, i) => s + zi * (ahead.mean[h * m + i] ?? 0), 0);
-    const variance = z.reduce(
-      (s, zi, i) =>
-        s + zi * z.reduce((t, zj, j) => t + (ahead.covariance[h * m * m + i * m + j] ?? 0) * zj, 0),
+    const mean = loading.reduce(
+      (total, zi, index) => total + zi * (ahead.mean[h * dimension + index] ?? 0),
+      0,
+    );
+    const variance = loading.reduce(
+      (total, zi, index) =>
+        total +
+        zi *
+          loading.reduce(
+            (result, zj, column) =>
+              result +
+              (ahead.covariance[h * dimension * dimension + index * dimension + column] ?? 0) * zj,
+            0,
+          ),
       0,
     );
     return { mean, se: Math.sqrt(variance + fitted.variances.epsilon) };
   };
   const steps = Array.from({ length: horizon }, (_, h) => at(h));
   return {
-    mean: Float64Array.from(steps, (s) => s.mean),
-    standardError: Float64Array.from(steps, (s) => s.se),
+    mean: Float64Array.from(steps, (source) => source.mean),
+    standardError: Float64Array.from(steps, (source) => source.se),
   };
 };

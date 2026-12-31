@@ -122,37 +122,37 @@ export interface Estimate {
  */
 export const make = (options: Options): Linearised => {
   const weights = Float64Array.from(options.weights);
-  const n = weights.length;
+  const count = weights.length;
   const columns = [options.strata, options.clusters, options.populationSize];
-  if (columns.some((c) => c !== undefined && c.length !== n))
+  if (columns.some((column) => column !== undefined && column.length !== count))
     throw new RangeError("SurveyDesign.make: every column must have one entry per row");
-  if (!weights.every((w) => w >= 0 && Number.isFinite(w)))
+  if (!weights.every((weight) => weight >= 0 && Number.isFinite(weight)))
     throw new RangeError("SurveyDesign.make: weights must be finite and non-negative");
   const stratumRow = Kernel.indices(
-    globalThis.Array.from({ length: n }, (_, i) => String(options.strata?.[i] ?? "")),
+    globalThis.Array.from({ length: count }, (_, row) => String(options.strata?.[row] ?? "")),
   );
   const psu = Kernel.indices(
     globalThis.Array.from(
-      { length: n },
-      (_, i) =>
-        `${stratumRow[i]}\u0000${options.clusters === undefined ? i : String(options.clusters[i])}`,
+      { length: count },
+      (_, row) =>
+        `${stratumRow[row]}\u0000${options.clusters === undefined ? row : String(options.clusters[row])}`,
     ),
   );
   const psus = Math.max(...psu, -1) + 1;
   const strata = Math.max(...stratumRow, -1) + 1;
   const psuStratum = new Int32Array(psus);
-  psu.forEach((j, i) => {
-    psuStratum[j] = stratumRow[i] ?? 0;
+  psu.forEach((column, index) => {
+    psuStratum[column] = stratumRow[index] ?? 0;
   });
   const sampled = new Int32Array(strata);
   psuStratum.forEach((h) => {
     sampled[h] = (sampled[h] ?? 0) + 1;
   });
   const population = new Float64Array(strata);
-  stratumRow.forEach((h, i) => {
-    population[h] = options.populationSize?.[i] ?? 0;
+  stratumRow.forEach((h, index) => {
+    population[h] = options.populationSize?.[index] ?? 0;
   });
-  if ((options.lonelyPsu ?? "fail") === "fail" && sampled.some((m) => m < 2))
+  if ((options.lonelyPsu ?? "fail") === "fail" && sampled.some((size) => size < 2))
     throw new RangeError(
       'SurveyDesign.make: a stratum has a single PSU; pass lonelyPsu: "remove" to allow it',
     );
@@ -160,30 +160,30 @@ export const make = (options: Options): Linearised => {
     _tag: "Linearised",
     weights,
     layout: {
-      n,
+      n: count,
       psu,
       psuStratum,
       psus,
       strata,
       sampled,
-      fraction: sampled.reduce<Float64Array>((f, m, h) => {
+      fraction: sampled.reduce<Float64Array>((accumulated, size, h) => {
         const big = population[h] ?? 0;
-        f[h] = big > 0 ? m / big : 0;
-        return f;
+        accumulated[h] = big > 0 ? size / big : 0;
+        return accumulated;
       }, new Float64Array(strata)),
     },
     degreesOfFreedom: psus - strata,
   };
 };
 
-const fromKernel = (weights: Float64Array, r: Kernel.Replicates): Replicate => ({
+const fromKernel = (weights: Float64Array, replicates: Kernel.Replicates): Replicate => ({
   _tag: "Replicate",
   weights,
-  replicates: r.weights,
-  count: r.count,
-  scale: r.scale,
-  rscales: r.rscales,
-  degreesOfFreedom: r.count - 1,
+  replicates: replicates.weights,
+  count: replicates.count,
+  scale: replicates.scale,
+  rscales: replicates.rscales,
+  degreesOfFreedom: replicates.count - 1,
 });
 
 /**
@@ -234,7 +234,7 @@ export const replicate = (design: Linearised, options: ReplicateOptions): Replic
       },
       jkn: () => fromKernel(weights, Kernel.jackknife(layout, weights, false)),
       brr: () => {
-        if (!layout.sampled.every((m) => m === 2))
+        if (!layout.sampled.every((sampledEntry) => sampledEntry === 2))
           throw new RangeError(
             "SurveyDesign.replicate: brr needs exactly two PSUs in every stratum",
           );
@@ -274,8 +274,8 @@ export const fromReplicateWeights = (
   replicates: ReadonlyArray<ArrayLike<number>>,
   options: { readonly scale: number; readonly rscales?: ArrayLike<number> },
 ): Replicate => {
-  const n = weights.length;
-  if (replicates.some((r) => r.length !== n))
+  const count = weights.length;
+  if (replicates.some((residuals) => residuals.length !== count))
     throw new RangeError(
       "SurveyDesign.fromReplicateWeights: each replicate needs one weight per row",
     );
@@ -285,7 +285,9 @@ export const fromReplicateWeights = (
   return {
     _tag: "Replicate",
     weights: Float64Array.from(weights),
-    replicates: Float64Array.from(replicates.flatMap((r) => globalThis.Array.from(r))),
+    replicates: Float64Array.from(
+      replicates.flatMap((residuals) => globalThis.Array.from(residuals)),
+    ),
     count: replicates.length,
     scale: options.scale,
     rscales,
@@ -301,57 +303,62 @@ interface Statistic {
   readonly influence: (w: Float64Array, theta: Float64Array) => Float64Array;
 }
 
-const replicateWeights = (d: Replicate, r: number) =>
-  d.replicates.subarray(r * d.weights.length, (r + 1) * d.weights.length);
+const replicateWeights = (data: Replicate, value: number) =>
+  data.replicates.subarray(value * data.weights.length, (value + 1) * data.weights.length);
 
 const evaluate = (design: Design, statistic: Statistic): Estimate => {
-  const { k } = statistic;
+  const { k: count } = statistic;
   const theta = statistic.estimate(design.weights);
   const covariance = Match.valueTags(design, {
-    Linearised: (d) => Kernel.linearised(d.layout, statistic.influence(d.weights, theta), k),
-    Replicate: (d) =>
+    Linearised: (linearised) =>
+      Kernel.linearised(linearised.layout, statistic.influence(linearised.weights, theta), count),
+    Replicate: (data) =>
       Kernel.replicated(
         Float64Array.from(
-          globalThis.Array.from({ length: d.count }, (_, r) =>
-            globalThis.Array.from(statistic.estimate(replicateWeights(d, r))),
+          globalThis.Array.from({ length: data.count }, (_, index) =>
+            globalThis.Array.from(statistic.estimate(replicateWeights(data, index))),
           ).flat(),
         ),
-        k,
-        d.scale,
-        d.rscales,
+        count,
+        data.scale,
+        data.rscales,
       ),
   });
   return {
     estimate: theta,
-    covariance: Linalg.make(k, k, covariance),
-    standardError: Float64Array.from({ length: k }, (_, a) =>
-      Math.sqrt(covariance[a * k + a] ?? Number.NaN),
+    covariance: Linalg.make(count, count, covariance),
+    standardError: Float64Array.from({ length: count }, (_, index) =>
+      Math.sqrt(covariance[index * count + index] ?? Number.NaN),
     ),
   };
 };
 
-const sum = (w: ArrayLike<number>, f: (i: number) => number) =>
-  globalThis.Array.from({ length: w.length }, (_, i) => (w[i] ?? 0) * f(i)).reduce(
-    (a, b) => a + b,
-    0,
-  );
+const sum = (weights: ArrayLike<number>, transform: (i: number) => number) =>
+  globalThis.Array.from(
+    { length: weights.length },
+    (_, row) => (weights[row] ?? 0) * transform(row),
+  ).reduce((result, second) => result + second, 0);
 
 const checkColumns = (
   design: Design,
   columns: ReadonlyArray<ArrayLike<number>>,
   operation: string,
 ) => {
-  if (columns.some((c) => c.length !== design.weights.length))
+  if (columns.some((column) => column.length !== design.weights.length))
     throw new RangeError(`SurveyDesign.${operation}: each variable needs one value per row`);
 };
 
 /**
  * Influence values `wᵢ · f(i, a)`, laid out `n × k`.
  */
-const influenceOf = (w: Float64Array, k: number, f: (i: number, a: number) => number) =>
-  Float64Array.from({ length: w.length * k }, (_, e) => {
-    const i = Math.floor(e / k);
-    return (w[i] ?? 0) * f(i, e % k);
+const influenceOf = (
+  weights: Float64Array,
+  count: number,
+  transform: (i: number, a: number) => number,
+) =>
+  Float64Array.from({ length: weights.length * count }, (_, index) => {
+    const whole = Math.floor(index / count);
+    return (weights[whole] ?? 0) * transform(whole, index % count);
   });
 
 /**
@@ -370,11 +377,13 @@ const influenceOf = (w: Float64Array, k: number, f: (i: number, a: number) => nu
  */
 export const total = (design: Design, variables: ReadonlyArray<ArrayLike<number>>): Estimate => {
   checkColumns(design, variables, "total");
-  const k = variables.length;
+  const length = variables.length;
   return evaluate(design, {
-    k,
-    estimate: (w) => Float64Array.from(variables, (y) => sum(w, (i) => y[i] ?? 0)),
-    influence: (w) => influenceOf(w, k, (i, a) => variables[a]?.[i] ?? 0),
+    k: length,
+    estimate: (weights) =>
+      Float64Array.from(variables, (responses) => sum(weights, (row) => responses[row] ?? 0)),
+    influence: (weights) =>
+      influenceOf(weights, length, (row, amount) => variables[amount]?.[row] ?? 0),
   });
 };
 
@@ -394,17 +403,24 @@ export const total = (design: Design, variables: ReadonlyArray<ArrayLike<number>
  */
 export const mean = (design: Design, variables: ReadonlyArray<ArrayLike<number>>): Estimate => {
   checkColumns(design, variables, "mean");
-  const k = variables.length;
-  const estimate = (w: Float64Array) => {
-    const total = sum(w, () => 1);
-    return Float64Array.from(variables, (y) => sum(w, (i) => y[i] ?? 0) / total);
+  const length = variables.length;
+  const estimate = (weights: Float64Array) => {
+    const total = sum(weights, () => 1);
+    return Float64Array.from(
+      variables,
+      (responses) => sum(weights, (row) => responses[row] ?? 0) / total,
+    );
   };
   return evaluate(design, {
-    k,
+    k: length,
     estimate,
-    influence: (w, theta) => {
-      const total = sum(w, () => 1);
-      return influenceOf(w, k, (i, a) => ((variables[a]?.[i] ?? 0) - (theta[a] ?? 0)) / total);
+    influence: (weights, theta) => {
+      const total = sum(weights, () => 1);
+      return influenceOf(
+        weights,
+        length,
+        (row, amount) => ((variables[amount]?.[row] ?? 0) - (theta[amount] ?? 0)) / total,
+      );
     },
   });
 };
@@ -432,14 +448,16 @@ export const ratio = (
   checkColumns(design, [numerator, denominator], "ratio");
   return evaluate(design, {
     k: 1,
-    estimate: (w) =>
-      Float64Array.of(sum(w, (i) => numerator[i] ?? 0) / sum(w, (i) => denominator[i] ?? 0)),
-    influence: (w, theta) => {
-      const x = sum(w, (i) => denominator[i] ?? 0);
+    estimate: (weights) =>
+      Float64Array.of(
+        sum(weights, (row) => numerator[row] ?? 0) / sum(weights, (row) => denominator[row] ?? 0),
+      ),
+    influence: (weights, theta) => {
+      const value = sum(weights, (row) => denominator[row] ?? 0);
       return influenceOf(
-        w,
+        weights,
         1,
-        (i) => ((numerator[i] ?? 0) - (theta[0] ?? 0) * (denominator[i] ?? 0)) / x,
+        (row) => ((numerator[row] ?? 0) - (theta[0] ?? 0) * (denominator[row] ?? 0)) / value,
       );
     },
   });
@@ -461,13 +479,21 @@ export interface Quantiles {
 
 /** The smallest `x` whose weighted CDF reaches `p` (R's `qrule = "math"`). */
 const weightedQuantile =
-  (order: ReadonlyArray<number>, x: ArrayLike<number>, w: ArrayLike<number>, total: number) =>
-  (p: number) => {
-    const target = p * total;
+  (
+    order: ReadonlyArray<number>,
+    design: ArrayLike<number>,
+    weights: ArrayLike<number>,
+    total: number,
+  ) =>
+  (parameters: number) => {
+    const target = parameters * total;
     const found = order.reduce<{ readonly cumulative: number; readonly value: number }>(
-      (acc, i) => {
+      (acc, row) => {
         if (acc.cumulative >= target && Number.isFinite(acc.value)) return acc;
-        return { cumulative: acc.cumulative + (w[i] ?? 0), value: x[i] ?? Number.NaN };
+        return {
+          cumulative: acc.cumulative + (weights[row] ?? 0),
+          value: design[row] ?? Number.NaN,
+        };
       },
       { cumulative: 0, value: Number.NaN },
     );
@@ -499,36 +525,37 @@ export const quantile = (
 ): Quantiles => {
   checkColumns(design, [variable], "quantile");
   const order = Array.sort(
-    globalThis.Array.from({ length: variable.length }, (_, i) => i),
-    Order.mapInput(Order.Number, (i: number) => variable[i] ?? 0),
+    globalThis.Array.from({ length: variable.length }, (_, row) => row),
+    Order.mapInput(Order.Number, (row: number) => variable[row] ?? 0),
   );
-  const w = design.weights;
-  const q = weightedQuantile(
+  const weights = design.weights;
+  const callback = weightedQuantile(
     order,
     variable,
-    w,
-    sum(w, () => 1),
+    weights,
+    sum(weights, () => 1),
   );
   const level = options.level ?? 0.95;
   const critical = Distribution.studentT(Math.max(1, design.degreesOfFreedom)).quantile(
     1 - (1 - level) / 2,
   );
-  const rows = probabilities.map((p) => {
-    const point = q(p);
-    const below = Float64Array.from(variable, (v) => (v <= point ? 1 : 0));
+  const rows = probabilities.map((probability) => {
+    const point = callback(probability);
+    const below = Float64Array.from(variable, (index) => (index <= point ? 1 : 0));
     const cdf = mean(design, [below]);
     const centre = cdf.estimate[0] ?? Number.NaN;
     const se = cdf.standardError[0] ?? Number.NaN;
-    const within = (u: number) => (u >= 0 && u <= 1 ? q(u) : Number.NaN);
+    const within = (uniform: number) =>
+      uniform >= 0 && uniform <= 1 ? callback(uniform) : Number.NaN;
     const lower = within(centre - critical * se);
     const upper = within(centre + critical * se);
     return { point, lower, upper, se: (upper - lower) / (2 * critical) };
   });
   return {
-    estimate: Float64Array.from(rows, (r) => r.point),
-    lower: Float64Array.from(rows, (r) => r.lower),
-    upper: Float64Array.from(rows, (r) => r.upper),
-    standardError: Float64Array.from(rows, (r) => r.se),
+    estimate: Float64Array.from(rows, (result) => result.point),
+    lower: Float64Array.from(rows, (result) => result.lower),
+    upper: Float64Array.from(rows, (result) => result.upper),
+    standardError: Float64Array.from(rows, (result) => result.se),
   };
 };
 
@@ -565,35 +592,40 @@ export interface GlmFit extends Estimate {
  */
 export const glm = (
   design: Design,
-  x: Linalg.Matrix,
-  y: ArrayLike<number>,
+  matrix: Linalg.Matrix,
+  responses: ArrayLike<number>,
   options: Pick<Glm.Options, "family" | "link" | "offset"> = {},
 ): Result.Result<
   GlmFit,
   Linalg.SingularMatrixError | Glm.SeparationError | Optimise.NotConvergedError
 > => {
-  checkColumns(design, [y], "glm");
-  const fitWith = (w: ArrayLike<number>) => Glm.fit(x, y, { ...options, weights: w });
-  const p = x.cols;
+  checkColumns(design, [responses], "glm");
+  const fitWith = (weights: ArrayLike<number>) =>
+    Glm.fit(matrix, responses, { ...options, weights });
+  const cols = matrix.cols;
   return Result.map(fitWith(design.weights), (fit) => {
     const coefficients = Float64Array.from(fit.coefficients);
     const statistic: Statistic = {
-      k: p,
-      estimate: (w) =>
-        w === design.weights
+      k: cols,
+      estimate: (weights) =>
+        weights === design.weights
           ? coefficients
-          : Result.match(fitWith(w), {
-              onSuccess: (f) => Float64Array.from(f.coefficients),
-              onFailure: () => new Float64Array(p).fill(Number.NaN),
+          : Result.match(fitWith(weights), {
+              onSuccess: (field) => Float64Array.from(field.coefficients),
+              onFailure: () => new Float64Array(cols).fill(Number.NaN),
             }),
       influence: () => {
         // Each row's score, x·(working residual)·(working weight), through (XᵀWX)⁻¹.
-        const unscaled = fit.covariance.map((row) => row.map((v) => v / fit.dispersion));
-        return Float64Array.from({ length: x.rows * p }, (_, e) => {
-          const i = Math.floor(e / p);
-          const b = e % p;
-          const score = (fit.workingResiduals[i] ?? 0) * (fit.workingWeights[i] ?? 0);
-          return unscaled.reduce((s, row, a) => s + Linalg.get(x, i, a) * score * (row[b] ?? 0), 0);
+        const unscaled = fit.covariance.map((row) => row.map((value) => value / fit.dispersion));
+        return Float64Array.from({ length: matrix.rows * cols }, (_, index) => {
+          const whole = Math.floor(index / cols);
+          const remainder = index % cols;
+          const score = (fit.workingResiduals[whole] ?? 0) * (fit.workingWeights[whole] ?? 0);
+          return unscaled.reduce(
+            (result, row, amount) =>
+              result + Linalg.get(matrix, whole, amount) * score * (row[remainder] ?? 0),
+            0,
+          );
         });
       },
     };

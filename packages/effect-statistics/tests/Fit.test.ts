@@ -16,42 +16,44 @@ const close = (actual: number, expected: number, tolerance: number, label: strin
 type Builder = (args: ReadonlyArray<number>) => Distribution.Univariate;
 
 const families = {
-  normal: ([m = 0, s = 1]) => Distribution.normal(m, s),
-  lognormal: ([m = 0, s = 1]) => Distribution.lognormal(m, s),
-  uniform: ([a = 0, b = 1]) => Distribution.uniform(a, b),
-  exponential: ([r = 1]) => Distribution.exponential(r),
-  gamma: ([k = 1, s = 1]) => Distribution.gamma(k, s),
-  gammaSmall: ([k = 1, s = 1]) => Distribution.gamma(k, s),
-  beta: ([a = 1, b = 1]) => Distribution.beta(a, b),
-  studentT: ([df = 1, l = 0, s = 1]) => Distribution.studentT(df, l, s),
-  pareto: ([a = 1, s = 1]) => Distribution.pareto(a, s),
-  binomial: ([n = 1, p = 0.5]) => Distribution.binomial(n, p),
-  poisson: ([l = 1]) => Distribution.poisson(l),
-  negativeBinomial: ([r = 1, p = 0.5]) => Distribution.negativeBinomial(r, p),
-  hypergeometric: ([n = 1, k = 1, d = 1]) => Distribution.hypergeometric(n, k, d),
+  normal: ([mean = 0, spread = 1]) => Distribution.normal(mean, spread),
+  lognormal: ([mean = 0, spread = 1]) => Distribution.lognormal(mean, spread),
+  uniform: ([first = 0, second = 1]) => Distribution.uniform(first, second),
+  exponential: ([correlation = 1]) => Distribution.exponential(correlation),
+  gamma: ([key = 1, spread = 1]) => Distribution.gamma(key, spread),
+  gammaSmall: ([key = 1, spread = 1]) => Distribution.gamma(key, spread),
+  beta: ([first = 1, second = 1]) => Distribution.beta(first, second),
+  studentT: ([df = 1, level = 0, spread = 1]) => Distribution.studentT(df, level, spread),
+  pareto: ([amount = 1, spread = 1]) => Distribution.pareto(amount, spread),
+  binomial: ([count = 1, probability = 0.5]) => Distribution.binomial(count, probability),
+  poisson: ([level = 1]) => Distribution.poisson(level),
+  negativeBinomial: ([correlation = 1, probability = 0.5]) =>
+    Distribution.negativeBinomial(correlation, probability),
+  hypergeometric: ([count = 1, component = 1, dimensions = 1]) =>
+    Distribution.hypergeometric(count, component, dimensions),
 } satisfies Record<string, Builder>;
 
 type Shape = Record<"mean" | "variance" | "skewness" | "kurtosis" | "entropy", number>;
 
 const assertShape = (
-  d: Distribution.Univariate,
+  univariate: Distribution.Univariate,
   expected: Shape,
   tolerance: number,
   label: string,
 ) =>
   Array.forEach(["mean", "variance", "skewness", "kurtosis", "entropy"] as const, (key) =>
-    close(d[key], expected[key], tolerance, `${label} ${key}`),
+    close(univariate[key], expected[key], tolerance, `${label} ${key}`),
   );
 
 describe("Distribution descriptors", () => {
   it("moments, entropy and median match SciPy for every family", () =>
     Array.forEach(Record.toEntries(fixtures.describe), ([name, expected]) => {
-      const d = Option.match(Record.get(families, name), {
+      const match = Option.match(Record.get(families, name), {
         onNone: () => assert.fail(`no family ${name}`),
         onSome: (build) => build(expected.args),
       });
-      assertShape(d, expected, 1e-10, name);
-      close(d.median, expected.median, 1e-10, `${name} median`);
+      assertShape(match, expected, 1e-10, name);
+      close(match.median, expected.median, 1e-10, `${name} median`);
     }));
 
   it("modes sit where the density peaks", () => {
@@ -91,21 +93,36 @@ describe("Distribution descriptors", () => {
     close(exp.logDensity(1.7), lognormal.logDensity(1.7), 1e-14, "exp density");
 
     // a + bX for a gamma, both ways round.
-    const g = Distribution.gamma(3.5, 2);
-    Array.forEach([2.5, -2.5], (b) => {
-      const y = Distribution.affine(g, 1, b);
-      close(y.mean, 1 + b * g.mean, 1e-14, "mean");
-      close(y.variance, b * b * g.variance, 1e-14, "variance");
-      close(y.skewness, Math.sign(b) * g.skewness, 1e-14, "skewness");
-      close(y.entropy, g.entropy + Math.log(Math.abs(b)), 1e-14, "entropy");
-      close(y.cdf(1 + b * 6), b > 0 ? g.cdf(6) : g.survival(6), 1e-14, "cdf");
+    const firstUnivariate = Distribution.gamma(3.5, 2);
+    Array.forEach([2.5, -2.5], (bound) => {
+      const univariate = Distribution.affine(firstUnivariate, 1, bound);
+      close(univariate.mean, 1 + bound * firstUnivariate.mean, 1e-14, "mean");
+      close(univariate.variance, bound * bound * firstUnivariate.variance, 1e-14, "variance");
+      close(univariate.skewness, Math.sign(bound) * firstUnivariate.skewness, 1e-14, "skewness");
       close(
-        y.quantile(0.3),
-        1 + b * (b > 0 ? g.quantile(0.3) : g.quantile(0.7)),
+        univariate.entropy,
+        firstUnivariate.entropy + Math.log(Math.abs(bound)),
+        1e-14,
+        "entropy",
+      );
+      close(
+        univariate.cdf(1 + bound * 6),
+        bound > 0 ? firstUnivariate.cdf(6) : firstUnivariate.survival(6),
+        1e-14,
+        "cdf",
+      );
+      close(
+        univariate.quantile(0.3),
+        1 + bound * (bound > 0 ? firstUnivariate.quantile(0.3) : firstUnivariate.quantile(0.7)),
         1e-12,
         "quantile",
       );
-      close(y.logDensity(1 + b * 6), g.logDensity(6) - Math.log(Math.abs(b)), 1e-14, "density");
+      close(
+        univariate.logDensity(1 + bound * 6),
+        firstUnivariate.logDensity(6) - Math.log(Math.abs(bound)),
+        1e-14,
+        "density",
+      );
     });
     // A normal scaled is a normal.
     assertShape(
@@ -116,20 +133,25 @@ describe("Distribution descriptors", () => {
     );
 
     // A reflected Poisson.
-    const p = Distribution.poisson(4);
-    const r = Distribution.affine(p, 10, -1);
-    close(r.cdf(7), p.survival(2), 1e-15, "reflected cdf");
-    close(r.quantile(0.4), 10 - p.inverseSurvival(0.4), 0, "reflected quantile");
-    close(r.skewness, -p.skewness, 1e-15, "reflected skewness");
+    const secondUnivariate = Distribution.poisson(4);
+    const thirdUnivariate = Distribution.affine(secondUnivariate, 10, -1);
+    close(thirdUnivariate.cdf(7), secondUnivariate.survival(2), 1e-15, "reflected cdf");
+    close(
+      thirdUnivariate.quantile(0.4),
+      10 - secondUnivariate.inverseSurvival(0.4),
+      0,
+      "reflected quantile",
+    );
+    close(thirdUnivariate.skewness, -secondUnivariate.skewness, 1e-15, "reflected skewness");
   });
 
   it("product distributions sum their log densities", () => {
-    const a = Distribution.normal(0, 2);
-    const b = Distribution.exponential(1.5);
-    const joint = Distribution.product([a, b]);
+    const firstUnivariate = Distribution.normal(0, 2);
+    const secondUnivariate = Distribution.exponential(1.5);
+    const joint = Distribution.product([firstUnivariate, secondUnivariate]);
     close(
       joint.logDensity([0.4, 0.7]),
-      a.logDensity(0.4) + b.logDensity(0.7),
+      firstUnivariate.logDensity(0.4) + secondUnivariate.logDensity(0.7),
       1e-15,
       "log density",
     );
@@ -140,18 +162,23 @@ describe("Distribution descriptors", () => {
 describe("Fit", () => {
   const { fits } = fixtures;
   const expectParams = (
-    f: Fit.Fitted,
+    fitted: Fit.Fitted,
     keys: ReadonlyArray<string>,
     expected: ReadonlyArray<number>,
     tolerance: number,
   ) =>
-    Array.forEach(keys, (k, i) =>
-      close(f.parameters[k] ?? Number.NaN, expected[i] ?? 0, tolerance, k),
+    Array.forEach(keys, (key, index) =>
+      close(fitted.parameters[key] ?? Number.NaN, expected[index] ?? 0, tolerance, key),
     );
 
   it("closed-form maximum likelihood matches SciPy", () => {
-    const [m = 0, s = 1] = fits.normal.params;
-    expectParams(assertSuccess(Fit.normal(fits.normal.data)), ["mean", "sd"], [m, s], 1e-12);
+    const [mean = 0, spread = 1] = fits.normal.params;
+    expectParams(
+      assertSuccess(Fit.normal(fits.normal.data)),
+      ["mean", "sd"],
+      [mean, spread],
+      1e-12,
+    );
     const [sigma = 1, , scale = 1] = fits.lognormal.params;
     expectParams(
       assertSuccess(Fit.lognormal(fits.lognormal.data)),
@@ -182,20 +209,20 @@ describe("Fit", () => {
   });
 
   it("iterative maximum likelihood matches SciPy and R, or beats their likelihood", () => {
-    const [k = 1, , theta = 1] = fits.gamma.params;
-    expectParams(assertSuccess(Fit.gamma(fits.gamma.data)), ["shape", "scale"], [k, theta], 1e-6);
-    const [a = 1, b = 1] = fits.beta.params;
-    expectParams(assertSuccess(Fit.beta(fits.beta.data)), ["a", "b"], [a, b], 1e-6);
+    const [key = 1, , theta = 1] = fits.gamma.params;
+    expectParams(assertSuccess(Fit.gamma(fits.gamma.data)), ["shape", "scale"], [key, theta], 1e-6);
+    const [first = 1, second = 1] = fits.beta.params;
+    expectParams(assertSuccess(Fit.beta(fits.beta.data)), ["a", "b"], [first, second], 1e-6);
 
     const [df = 1, loc = 0, scale = 1] = fits.studentT.params;
-    const t = assertSuccess(Fit.studentT(fits.studentT.data));
-    expectParams(t, ["df", "location", "scale"], [df, loc, scale], 1e-3);
+    const fitted = assertSuccess(Fit.studentT(fits.studentT.data));
+    expectParams(fitted, ["df", "location", "scale"], [df, loc, scale], 1e-3);
     const theirs = Array.reduce(
       fits.studentT.data,
       0,
-      (s, x) => s + Distribution.studentT(df, loc, scale).logDensity(x),
+      (total, datum) => total + Distribution.studentT(df, loc, scale).logDensity(datum),
     );
-    assert.isAtLeast(t.logLikelihood, theirs - 1e-8);
+    assert.isAtLeast(fitted.logLikelihood, theirs - 1e-8);
 
     const nb = assertSuccess(Fit.negativeBinomial(fixtures.counts));
     const { loglik, mu, size } = fixtures.negativeBinomial;
@@ -206,22 +233,22 @@ describe("Fit", () => {
 
   it("the method of moments recovers the sample moments", () => {
     const data = fits.gamma.data;
-    const f = assertSuccess(Fit.gammaMoments(data));
-    const m = Array.reduce(data, 0, (s, x) => s + x) / data.length;
-    close(f.distribution.mean, m, 1e-12, "mean");
-    const b = assertSuccess(Fit.betaMoments(fits.beta.data));
+    const firstFitted = assertSuccess(Fit.gammaMoments(data));
+    const quotient = Array.reduce(data, 0, (total, datum) => total + datum) / data.length;
+    close(firstFitted.distribution.mean, quotient, 1e-12, "mean");
+    const secondFitted = assertSuccess(Fit.betaMoments(fits.beta.data));
     close(
-      b.distribution.mean,
-      Array.reduce(fits.beta.data, 0, (s, x) => s + x) / fits.beta.data.length,
+      secondFitted.distribution.mean,
+      Array.reduce(fits.beta.data, 0, (total, datum) => total + datum) / fits.beta.data.length,
       1e-12,
       "beta mean",
     );
   });
 
   it("data outside the family's support is a FitError", () => {
-    const failure = (r: Result.Result<Fit.Fitted, unknown>) => {
-      assert.isTrue(Result.isFailure(r));
-      if (Result.isFailure(r)) assert.instanceOf(r.failure, Fit.FitError);
+    const failure = (result: Result.Result<Fit.Fitted, unknown>) => {
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) assert.instanceOf(result.failure, Fit.FitError);
     };
     failure(Fit.exponential([1, -1]));
     failure(Fit.beta([0.2, 1.4]));

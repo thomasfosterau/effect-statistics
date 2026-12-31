@@ -11,42 +11,43 @@ import type { Source } from "../Distribution.ts";
 import * as Linalg from "./linalg.ts";
 
 const squaredDistance = (
-  x: Float64Array,
-  i: number,
-  c: Float64Array,
-  k: number,
-  d: number,
+  values: Float64Array,
+  row: number,
+  coefficients: Float64Array,
+  inner: number,
+  dataStart: number,
 ): number => {
-  let s = 0;
-  for (let j = 0; j < d; j++) {
-    const e = x[i * d + j]! - c[k * d + j]!;
-    s += e * e;
+  let accumulated = 0;
+  for (let column = 0; column < dataStart; column++) {
+    const difference =
+      values[row * dataStart + column]! - coefficients[inner * dataStart + column]!;
+    accumulated += difference * difference;
   }
-  return s;
+  return accumulated;
 };
 
 /** Each row's nearest centre and its squared distance. */
 const assign = (
-  x: Float64Array,
-  n: number,
-  d: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
   centres: Float64Array,
-  k: number,
+  inner: number,
   labels: Int32Array,
   distances: Float64Array,
 ) => {
-  for (let i = 0; i < n; i++) {
+  for (let row = 0; row < count; row++) {
     let best = 0;
     let bestDistance = Number.POSITIVE_INFINITY;
-    for (let c = 0; c < k; c++) {
-      const s = squaredDistance(x, i, centres, c, d);
-      if (s < bestDistance) {
-        bestDistance = s;
-        best = c;
+    for (let column = 0; column < inner; column++) {
+      const squaredDistanceValue = squaredDistance(values, row, centres, column, dataStart);
+      if (squaredDistanceValue < bestDistance) {
+        bestDistance = squaredDistanceValue;
+        best = column;
       }
     }
-    labels[i] = best;
-    distances[i] = bestDistance;
+    labels[row] = best;
+    distances[row] = bestDistance;
   }
 };
 
@@ -65,25 +66,25 @@ export interface KMeans {
  */
 // fallow-ignore-next-line complexity -- Lloyd's assign and update steps in one loop
 export const lloyd = (
-  x: Float64Array,
-  n: number,
-  d: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
   start: Float64Array,
-  k: number,
+  inner: number,
   maxIterations: number,
 ): KMeans => {
   const centres = Float64Array.from(start);
-  const labels = new Int32Array(n).fill(-1);
-  const next = new Int32Array(n);
-  const distances = new Float64Array(n);
-  const sizes = new Float64Array(k);
+  const labels = new Int32Array(count).fill(-1);
+  const next = new Int32Array(count);
+  const distances = new Float64Array(count);
+  const sizes = new Float64Array(inner);
   let iterations = 0;
   let converged = false;
   while (iterations < maxIterations) {
-    assign(x, n, d, centres, k, next, distances);
+    assign(values, count, dataStart, centres, inner, next, distances);
     iterations++;
     let changed = false;
-    for (let i = 0; i < n; i++) if (next[i] !== labels[i]) changed = true;
+    for (let row = 0; row < count; row++) if (next[row] !== labels[row]) changed = true;
     labels.set(next);
     if (!changed && iterations > 1) {
       converged = true;
@@ -91,60 +92,69 @@ export const lloyd = (
     }
     centres.fill(0);
     sizes.fill(0);
-    for (let i = 0; i < n; i++) {
-      const c = labels[i]!;
-      sizes[c] = sizes[c]! + 1;
-      for (let j = 0; j < d; j++) centres[c * d + j] = centres[c * d + j]! + x[i * d + j]!;
+    for (let row = 0; row < count; row++) {
+      const label = labels[row]!;
+      sizes[label] = sizes[label]! + 1;
+      for (let column = 0; column < dataStart; column++)
+        centres[label * dataStart + column] =
+          centres[label * dataStart + column]! + values[row * dataStart + column]!;
     }
-    for (let c = 0; c < k; c++) {
-      if (sizes[c]! > 0) {
-        for (let j = 0; j < d; j++) centres[c * d + j] = centres[c * d + j]! / sizes[c]!;
+    for (let column = 0; column < inner; column++) {
+      if (sizes[column]! > 0) {
+        for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+          centres[column * dataStart + innerIndex] =
+            centres[column * dataStart + innerIndex]! / sizes[column]!;
         continue;
       }
       let far = 0;
-      for (let i = 1; i < n; i++) if (distances[i]! > distances[far]!) far = i;
-      for (let j = 0; j < d; j++) centres[c * d + j] = x[far * d + j]!;
+      for (let row = 1; row < count; row++) if (distances[row]! > distances[far]!) far = row;
+      for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+        centres[column * dataStart + innerIndex] = values[far * dataStart + innerIndex]!;
       distances[far] = 0;
     }
   }
-  assign(x, n, d, centres, k, labels, distances);
+  assign(values, count, dataStart, centres, inner, labels, distances);
   sizes.fill(0);
   let inertia = 0;
-  for (let i = 0; i < n; i++) {
-    sizes[labels[i]!] = sizes[labels[i]!]! + 1;
-    inertia += distances[i]!;
+  for (let row = 0; row < count; row++) {
+    sizes[labels[row]!] = sizes[labels[row]!]! + 1;
+    inertia += distances[row]!;
   }
   return { centres, labels, sizes, inertia, iterations, converged };
 };
 
 /** k-means++ seeding (Arthur and Vassilvitskii): each centre drawn in proportion to squared distance. */
 export const plusPlus = (
-  x: Float64Array,
-  n: number,
-  d: number,
-  k: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
+  inner: number,
   source: Source,
 ): Float64Array => {
-  const centres = new Float64Array(k * d);
-  const first = Math.min(n - 1, Math.floor(source.nextDouble() * n));
-  centres.set(x.subarray(first * d, (first + 1) * d));
-  const nearest = new Float64Array(n);
-  for (let i = 0; i < n; i++) nearest[i] = squaredDistance(x, i, centres, 0, d);
-  for (let c = 1; c < k; c++) {
+  const centres = new Float64Array(inner * dataStart);
+  const first = Math.min(count - 1, Math.floor(source.nextDouble() * count));
+  centres.set(values.subarray(first * dataStart, (first + 1) * dataStart));
+  const nearest = new Float64Array(count);
+  for (let row = 0; row < count; row++)
+    nearest[row] = squaredDistance(values, row, centres, 0, dataStart);
+  for (let column = 1; column < inner; column++) {
     let total = 0;
-    for (let i = 0; i < n; i++) total += nearest[i]!;
+    for (let row = 0; row < count; row++) total += nearest[row]!;
     let target = source.nextDouble() * total;
-    let pick = n - 1;
-    for (let i = 0; i < n; i++) {
-      target -= nearest[i]!;
-      if (target < 0 && nearest[i]! > 0) {
-        pick = i;
+    let pick = count - 1;
+    for (let row = 0; row < count; row++) {
+      target -= nearest[row]!;
+      if (target < 0 && nearest[row]! > 0) {
+        pick = row;
         break;
       }
     }
-    centres.set(x.subarray(pick * d, (pick + 1) * d), c * d);
-    for (let i = 0; i < n; i++)
-      nearest[i] = Math.min(nearest[i]!, squaredDistance(x, i, centres, c, d));
+    centres.set(values.subarray(pick * dataStart, (pick + 1) * dataStart), column * dataStart);
+    for (let row = 0; row < count; row++)
+      nearest[row] = Math.min(
+        nearest[row]!,
+        squaredDistance(values, row, centres, column, dataStart),
+      );
   }
   return centres;
 };
@@ -160,50 +170,50 @@ export interface Ckmeans {
  * by divide and conquer since the optimal `j` is monotone in `i`.
  */
 // fallow-ignore-next-line complexity -- the dynamic programme and its backtrack
-export const ckmeans = (sorted: Float64Array, k: number): Ckmeans => {
-  const n = sorted.length;
-  const prefix = new Float64Array(n + 1);
-  const prefix2 = new Float64Array(n + 1);
-  const shift = sorted[Math.floor(n / 2)]!;
-  for (let i = 0; i < n; i++) {
-    const v = sorted[i]! - shift;
-    prefix[i + 1] = prefix[i]! + v;
-    prefix2[i + 1] = prefix2[i]! + v * v;
+export const ckmeans = (sorted: Float64Array, inner: number): Ckmeans => {
+  const count = sorted.length;
+  const prefix = new Float64Array(count + 1);
+  const prefix2 = new Float64Array(count + 1);
+  const shift = sorted[Math.floor(count / 2)]!;
+  for (let row = 0; row < count; row++) {
+    const difference = sorted[row]! - shift;
+    prefix[row + 1] = prefix[row]! + difference;
+    prefix2[row + 1] = prefix2[row]! + difference * difference;
   }
   /** The within sum of squares of `sorted[j..i]`, inclusive. */
-  const ssq = (j: number, i: number): number => {
-    const m = i - j + 1;
-    const s = prefix[i + 1]! - prefix[j]!;
-    return Math.max(0, prefix2[i + 1]! - prefix2[j]! - (s * s) / m);
+  const ssq = (column: number, row: number): number => {
+    const sum = row - column + 1;
+    const difference = prefix[row + 1]! - prefix[column]!;
+    return Math.max(0, prefix2[row + 1]! - prefix2[column]! - (difference * difference) / sum);
   };
-  const cost = Array.from({ length: k }, () => new Float64Array(n));
-  const back = Array.from({ length: k }, () => new Int32Array(n));
-  for (let i = 0; i < n; i++) cost[0]![i] = ssq(0, i);
-  const fill = (c: number, lo: number, hi: number, jlo: number, jhi: number): void => {
+  const cost = Array.from({ length: inner }, () => new Float64Array(count));
+  const back = Array.from({ length: inner }, () => new Int32Array(count));
+  for (let row = 0; row < count; row++) cost[0]![row] = ssq(0, row);
+  const fill = (targetStart: number, lo: number, hi: number, jlo: number, jhi: number): void => {
     if (lo > hi) return;
     const mid = (lo + hi) >> 1;
     let best = Number.POSITIVE_INFINITY;
-    let at = Math.max(jlo, c);
-    for (let j = Math.max(jlo, c); j <= Math.min(jhi, mid); j++) {
-      const v = cost[c - 1]![j - 1]! + ssq(j, mid);
-      if (v < best) {
-        best = v;
-        at = j;
+    let at = Math.max(jlo, targetStart);
+    for (let column = Math.max(jlo, targetStart); column <= Math.min(jhi, mid); column++) {
+      const sum = cost[targetStart - 1]![column - 1]! + ssq(column, mid);
+      if (sum < best) {
+        best = sum;
+        at = column;
       }
     }
-    cost[c]![mid] = best;
-    back[c]![mid] = at;
-    fill(c, lo, mid - 1, jlo, at);
-    fill(c, mid + 1, hi, at, jhi);
+    cost[targetStart]![mid] = best;
+    back[targetStart]![mid] = at;
+    fill(targetStart, lo, mid - 1, jlo, at);
+    fill(targetStart, mid + 1, hi, at, jhi);
   };
-  for (let c = 1; c < k; c++) fill(c, c, n - 1, c, n - 1);
-  const starts = new Int32Array(k + 1);
-  starts[k] = n;
-  let end = n - 1;
-  for (let c = k - 1; c >= 0; c--) {
-    const j = c === 0 ? 0 : back[c]![end]!;
-    starts[c] = j;
-    end = j - 1;
+  for (let column = 1; column < inner; column++) fill(column, column, count - 1, column, count - 1);
+  const starts = new Int32Array(inner + 1);
+  starts[inner] = count;
+  let end = count - 1;
+  for (let column = inner - 1; column >= 0; column--) {
+    const innerIndex = column === 0 ? 0 : back[column]![end]!;
+    starts[column] = innerIndex;
+    end = innerIndex - 1;
   }
   return { starts };
 };
@@ -225,43 +235,55 @@ const LOG_2PI = Math.log(2 * Math.PI);
  * `out` (`n × k`). `None` when a covariance is not positive definite.
  */
 const weightedLogDensities = (
-  x: Float64Array,
-  n: number,
-  d: number,
-  m: Mixture,
-  k: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
+  mixture: Mixture,
+  inner: number,
   out: Float64Array,
 ): boolean => {
-  const e = new Float64Array(d);
-  for (let c = 0; c < k; c++) {
-    const factor = Linalg.cholesky(m.covariances.subarray(c * d * d, (c + 1) * d * d), d);
+  const offDiagonal = new Float64Array(dataStart);
+  for (let column = 0; column < inner; column++) {
+    const factor = Linalg.cholesky(
+      mixture.covariances.subarray(
+        column * dataStart * dataStart,
+        (column + 1) * dataStart * dataStart,
+      ),
+      dataStart,
+    );
     if (Option.isNone(factor)) return false;
-    const l = factor.value;
+    const value = factor.value;
     let logDet = 0;
-    for (let j = 0; j < d; j++) logDet += 2 * Math.log(l[j * d + j]!);
-    const constant = Math.log(m.weights[c]!) - 0.5 * (d * LOG_2PI + logDet);
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < d; j++) e[j] = x[i * d + j]! - m.means[c * d + j]!;
-      Linalg.forwardSubstitute(l, d, e);
-      let q = 0;
-      for (let j = 0; j < d; j++) q += e[j]! * e[j]!;
-      out[i * k + c] = constant - 0.5 * q;
+    for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+      logDet += 2 * Math.log(value[innerIndex * dataStart + innerIndex]!);
+    const constant = Math.log(mixture.weights[column]!) - 0.5 * (dataStart * LOG_2PI + logDet);
+    for (let row = 0; row < count; row++) {
+      for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+        offDiagonal[innerIndex] =
+          values[row * dataStart + innerIndex]! - mixture.means[column * dataStart + innerIndex]!;
+      Linalg.forwardSubstitute(value, dataStart, offDiagonal);
+      let basisStart = 0;
+      for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+        basisStart += offDiagonal[innerIndex]! * offDiagonal[innerIndex]!;
+      out[row * inner + column] = constant - 0.5 * basisStart;
     }
   }
   return true;
 };
 
 /** Turns weighted log densities into responsibilities in place, returning the log-likelihood. */
-const normalise = (log: Float64Array, n: number, k: number): number => {
+const normalise = (log: Float64Array, count: number, inner: number): number => {
   let total = 0;
-  for (let i = 0; i < n; i++) {
+  for (let row = 0; row < count; row++) {
     let max = Number.NEGATIVE_INFINITY;
-    for (let c = 0; c < k; c++) max = Math.max(max, log[i * k + c]!);
-    let s = 0;
-    for (let c = 0; c < k; c++) s += Math.exp(log[i * k + c]! - max);
-    const lse = max + Math.log(s);
+    for (let column = 0; column < inner; column++) max = Math.max(max, log[row * inner + column]!);
+    let accumulated = 0;
+    for (let column = 0; column < inner; column++)
+      accumulated += Math.exp(log[row * inner + column]! - max);
+    const lse = max + Math.log(accumulated);
     total += lse;
-    for (let c = 0; c < k; c++) log[i * k + c] = Math.exp(log[i * k + c]! - lse);
+    for (let column = 0; column < inner; column++)
+      log[row * inner + column] = Math.exp(log[row * inner + column]! - lse);
   }
   return total;
 };
@@ -271,60 +293,85 @@ const EPS = 2.220446049250313e-16;
 /** The M step, as scikit-learn's: weights, means, then covariances of the given form plus `reg` on the diagonal. */
 // fallow-ignore-next-line complexity -- one branch per covariance form
 export const maximise = (
-  x: Float64Array,
-  n: number,
-  d: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
   resp: Float64Array,
-  k: number,
+  inner: number,
   type: CovarianceType,
   reg: number,
 ): Mixture => {
-  const nk = new Float64Array(k).fill(10 * EPS);
-  for (let i = 0; i < n; i++) for (let c = 0; c < k; c++) nk[c] = nk[c]! + resp[i * k + c]!;
+  const nk = new Float64Array(inner).fill(10 * EPS);
+  for (let row = 0; row < count; row++)
+    for (let column = 0; column < inner; column++)
+      nk[column] = nk[column]! + resp[row * inner + column]!;
   let total = 0;
-  for (let c = 0; c < k; c++) total += nk[c]!;
-  const weights = Float64Array.from(nk, (v) => v / total);
-  const means = new Float64Array(k * d);
-  for (let i = 0; i < n; i++)
-    for (let c = 0; c < k; c++) {
-      const r = resp[i * k + c]!;
-      for (let j = 0; j < d; j++) means[c * d + j] = means[c * d + j]! + r * x[i * d + j]!;
+  for (let column = 0; column < inner; column++) total += nk[column]!;
+  const weights = Float64Array.from(nk, (index) => index / total);
+  const means = new Float64Array(inner * dataStart);
+  for (let row = 0; row < count; row++)
+    for (let column = 0; column < inner; column++) {
+      const respEntry = resp[row * inner + column]!;
+      for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+        means[column * dataStart + innerIndex] =
+          means[column * dataStart + innerIndex]! +
+          respEntry * values[row * dataStart + innerIndex]!;
     }
-  for (let c = 0; c < k; c++)
-    for (let j = 0; j < d; j++) means[c * d + j] = means[c * d + j]! / nk[c]!;
-  const covariances = new Float64Array(k * d * d);
-  for (let c = 0; c < k; c++) {
-    const block = covariances.subarray(c * d * d, (c + 1) * d * d);
-    for (let i = 0; i < n; i++) {
-      const r = resp[i * k + c]!;
-      for (let a = 0; a < d; a++) {
-        const ea = x[i * d + a]! - means[c * d + a]!;
-        for (let b = 0; b <= a; b++)
-          block[a * d + b] = block[a * d + b]! + r * ea * (x[i * d + b]! - means[c * d + b]!);
+  for (let column = 0; column < inner; column++)
+    for (let innerIndex = 0; innerIndex < dataStart; innerIndex++)
+      means[column * dataStart + innerIndex] =
+        means[column * dataStart + innerIndex]! / nk[column]!;
+  const covariances = new Float64Array(inner * dataStart * dataStart);
+  for (let column = 0; column < inner; column++) {
+    const block = covariances.subarray(
+      column * dataStart * dataStart,
+      (column + 1) * dataStart * dataStart,
+    );
+    for (let row = 0; row < count; row++) {
+      const respEntry = resp[row * inner + column]!;
+      for (let index = 0; index < dataStart; index++) {
+        const ea = values[row * dataStart + index]! - means[column * dataStart + index]!;
+        for (let other = 0; other <= index; other++)
+          block[index * dataStart + other] =
+            block[index * dataStart + other]! +
+            respEntry *
+              ea *
+              (values[row * dataStart + other]! - means[column * dataStart + other]!);
       }
     }
-    for (let a = 0; a < d; a++)
-      for (let b = 0; b <= a; b++) {
-        block[a * d + b] = block[a * d + b]! / nk[c]!;
-        block[b * d + a] = block[a * d + b]!;
+    for (let index = 0; index < dataStart; index++)
+      for (let other = 0; other <= index; other++) {
+        block[index * dataStart + other] = block[index * dataStart + other]! / nk[column]!;
+        block[other * dataStart + index] = block[index * dataStart + other]!;
       }
   }
   if (type === "tied") {
-    const pooled = new Float64Array(d * d);
-    for (let c = 0; c < k; c++)
-      for (let a = 0; a < d * d; a++)
-        pooled[a] = pooled[a]! + (nk[c]! / total) * covariances[c * d * d + a]!;
-    for (let c = 0; c < k; c++) covariances.set(pooled, c * d * d);
+    const pooled = new Float64Array(dataStart * dataStart);
+    for (let column = 0; column < inner; column++)
+      for (let index = 0; index < dataStart * dataStart; index++)
+        pooled[index] =
+          pooled[index]! +
+          (nk[column]! / total) * covariances[column * dataStart * dataStart + index]!;
+    for (let column = 0; column < inner; column++)
+      covariances.set(pooled, column * dataStart * dataStart);
   }
-  for (let c = 0; c < k; c++) {
-    const block = covariances.subarray(c * d * d, (c + 1) * d * d);
+  for (let column = 0; column < inner; column++) {
+    const block = covariances.subarray(
+      column * dataStart * dataStart,
+      (column + 1) * dataStart * dataStart,
+    );
     if (type === "diag" || type === "spherical") {
       let mean = 0;
-      for (let a = 0; a < d; a++) mean += block[a * d + a]! / d;
-      for (let a = 0; a < d; a++) for (let b = 0; b < d; b++) if (a !== b) block[a * d + b] = 0;
-      if (type === "spherical") for (let a = 0; a < d; a++) block[a * d + a] = mean;
+      for (let index = 0; index < dataStart; index++)
+        mean += block[index * dataStart + index]! / dataStart;
+      for (let index = 0; index < dataStart; index++)
+        for (let other = 0; other < dataStart; other++)
+          if (index !== other) block[index * dataStart + other] = 0;
+      if (type === "spherical")
+        for (let index = 0; index < dataStart; index++) block[index * dataStart + index] = mean;
     }
-    for (let a = 0; a < d; a++) block[a * d + a] = block[a * d + a]! + reg;
+    for (let index = 0; index < dataStart; index++)
+      block[index * dataStart + index] = block[index * dataStart + index]! + reg;
   }
   return { weights, means, covariances };
 };
@@ -344,33 +391,33 @@ export interface Em {
  * returned parameters. `None` when a covariance collapses.
  */
 export const em = (
-  x: Float64Array,
-  n: number,
-  d: number,
+  values: Float64Array,
+  count: number,
+  dataStart: number,
   start: Mixture,
-  k: number,
+  inner: number,
   type: CovarianceType,
   reg: number,
   tolerance: number,
   maxIterations: number,
 ): Option.Option<Em> => {
-  const resp = new Float64Array(n * k);
+  const resp = new Float64Array(count * inner);
   let mixture = start;
   let previous = Number.NEGATIVE_INFINITY;
   let iterations = 0;
   let converged = false;
   while (iterations < maxIterations) {
-    if (!weightedLogDensities(x, n, d, mixture, k, resp)) return Option.none();
-    const current = normalise(resp, n, k) / n;
+    if (!weightedLogDensities(values, count, dataStart, mixture, inner, resp)) return Option.none();
+    const current = normalise(resp, count, inner) / count;
     iterations++;
-    mixture = maximise(x, n, d, resp, k, type, reg);
+    mixture = maximise(values, count, dataStart, resp, inner, type, reg);
     if (Math.abs(current - previous) < tolerance) {
       converged = true;
       break;
     }
     previous = current;
   }
-  if (!weightedLogDensities(x, n, d, mixture, k, resp)) return Option.none();
-  const logLikelihood = normalise(resp, n, k);
+  if (!weightedLogDensities(values, count, dataStart, mixture, inner, resp)) return Option.none();
+  const logLikelihood = normalise(resp, count, inner);
   return Option.some({ mixture, responsibilities: resp, logLikelihood, iterations, converged });
 };

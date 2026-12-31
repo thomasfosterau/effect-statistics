@@ -26,8 +26,8 @@ const mcmc: Mrp.Config = {
 
 describe("Mrp", () => {
   it("the Laplace fit's plug-in estimates match lme4's", () => {
-    const n = sample.vote.length;
-    const design = Linalg.fromRows(Array.makeBy(n, (i) => [1, sample.female[i] ?? 0]));
+    const count = sample.vote.length;
+    const design = Linalg.fromRows(Array.makeBy(count, (row) => [1, sample.female[row] ?? 0]));
     const fit = assertSuccess(
       Multilevel.fit(
         design,
@@ -36,37 +36,55 @@ describe("Mrp", () => {
         { family: "binomial" },
       ),
     );
-    const cellDesign = Linalg.fromRows(Array.map(cells.female, (f) => [1, f]));
-    const p = Multilevel.predict(
+    const cellDesign = Linalg.fromRows(Array.map(cells.female, (femaleEntry) => [1, femaleEntry]));
+    const predictResult = Multilevel.predict(
       fit,
       cellDesign,
       Array.map(["state", "age", "eth"] as const, (name) => ({ levels: cells[name] })),
     );
-    Array.forEach(fixtures.plugin, (expected, a) => {
-      const k = Array.filter(Array.range(0, cells.n.length - 1), (c) => cells.state[c] === a);
-      const total = Array.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0));
-      const estimate = Array.reduce(k, 0, (s, c) => s + (cells.n[c] ?? 0) * (p[c] ?? 0)) / total;
-      assert.closeTo(estimate, expected, 1e-5, `state ${a}`);
+    Array.forEach(fixtures.plugin, (expected, index) => {
+      const component = Array.filter(
+        Array.range(0, cells.n.length - 1),
+        (code) => cells.state[code] === index,
+      );
+      const total = Array.reduce(component, 0, (result, code) => result + (cells.n[code] ?? 0));
+      const estimate =
+        Array.reduce(
+          component,
+          0,
+          (result, code) => result + (cells.n[code] ?? 0) * (predictResult[code] ?? 0),
+        ) / total;
+      assert.closeTo(estimate, expected, 1e-5, `state ${index}`);
     });
   });
 
   it("the MCMC method matches rstanarm's posterior by state", () => {
     const run = assertSuccess(Mrp.run(mcmc, sample, cells, stream));
     assert.strictEqual(run.method, "mcmc");
-    Array.forEach(run.estimates, (e, a) => {
-      const sd = fixtures.bayesSd[a] ?? 0;
-      assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.25 * sd + 0.002, `state ${a} mean`);
-      assert.closeTo(e.standardDeviation, sd, 0.2 * sd, `state ${a} sd`);
-      assert.isTrue(e.lower < e.mean && e.mean < e.upper);
+    Array.forEach(run.estimates, (estimate, index) => {
+      const sd = fixtures.bayesSd[index] ?? 0;
+      assert.closeTo(
+        estimate.mean,
+        fixtures.bayesMean[index] ?? 0,
+        0.25 * sd + 0.002,
+        `state ${index} mean`,
+      );
+      assert.closeTo(estimate.standardDeviation, sd, 0.2 * sd, `state ${index} sd`);
+      assert.isTrue(estimate.lower < estimate.mean && estimate.mean < estimate.upper);
     });
   }, 60_000);
 
   it("the Laplace method agrees with the full posterior, changing only the config", () => {
     const run = assertSuccess(Mrp.run(laplace, sample, cells, stream));
     assert.strictEqual(run.method, "laplace");
-    Array.forEach(run.estimates, (e, a) => {
-      const sd = fixtures.bayesSd[a] ?? 0;
-      assert.closeTo(e.mean, fixtures.bayesMean[a] ?? 0, 0.5 * sd + 0.005, `state ${a} mean`);
+    Array.forEach(run.estimates, (estimate, index) => {
+      const sd = fixtures.bayesSd[index] ?? 0;
+      assert.closeTo(
+        estimate.mean,
+        fixtures.bayesMean[index] ?? 0,
+        0.5 * sd + 0.005,
+        `state ${index} mean`,
+      );
     });
     assert.isTrue(run.overall.lower < run.overall.upper);
     // Results are data.
@@ -90,8 +108,8 @@ describe("Mrp", () => {
 
   it("raking targets add weighted direct estimates", () => {
     const totals = Array.makeBy(5, (age) =>
-      Array.reduce(Array.range(0, cells.n.length - 1), 0, (s, c) =>
-        cells.age[c] === age ? s + (cells.n[c] ?? 0) : s,
+      Array.reduce(Array.range(0, cells.n.length - 1), 0, (total, code) =>
+        cells.age[code] === age ? total + (cells.n[code] ?? 0) : total,
       ),
     );
     const run = assertSuccess(
@@ -106,9 +124,9 @@ describe("Mrp", () => {
         stream,
       ),
     );
-    Array.forEach(run.estimates, (e) => {
-      assert.isDefined(e.direct);
-      assert.isTrue((e.direct ?? -1) >= 0 && (e.direct ?? 2) <= 1);
+    Array.forEach(run.estimates, (estimate) => {
+      assert.isDefined(estimate.direct);
+      assert.isTrue((estimate.direct ?? -1) >= 0 && (estimate.direct ?? 2) <= 1);
     });
   });
 });

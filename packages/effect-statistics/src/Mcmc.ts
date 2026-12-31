@@ -90,12 +90,12 @@ const runChainsWith = <S>(
   const warmup = options.warmup ?? 1000;
   const draws = options.draws ?? 1000;
   const data = new Float64Array(chains * draws * dimension);
-  const results = Array.makeBy(chains, (c) =>
+  const results = Array.makeBy(chains, (index) =>
     chain(
-      options.stream(c),
+      options.stream(index),
       warmup,
       draws,
-      data.subarray(c * draws * dimension, (c + 1) * draws * dimension),
+      data.subarray(index * draws * dimension, (index + 1) * draws * dimension),
     ),
   );
   return { draws: Draws.make(chains, draws, options.parameters, data), chains: results };
@@ -110,24 +110,26 @@ const runChains = (
   return { draws: run.draws, acceptance: run.chains };
 };
 
-/** The sample covariance of `rows` (each `d` wide), plus a small ridge. */
-const covarianceOf = (rows: ReadonlyArray<Float64Array>, d: number): Float64Array => {
-  const n = rows.length;
-  const mean = new Float64Array(d);
-  Array.forEach(rows, (r) =>
-    Array.forEach(Array.range(0, d - 1), (j) => {
-      mean[j] = (mean[j] ?? 0) + (r[j] ?? 0) / n;
+/** The sample covariance of `rows` (each `dimensions` wide), plus a small ridge. */
+const covarianceOf = (rows: ReadonlyArray<Float64Array>, dimensions: number): Float64Array => {
+  const count = rows.length;
+  const mean = new Float64Array(dimensions);
+  Array.forEach(rows, (row) =>
+    Array.forEach(Array.range(0, dimensions - 1), (column) => {
+      mean[column] = (mean[column] ?? 0) + (row[column] ?? 0) / count;
     }),
   );
-  return Float64Array.from({ length: d * d }, (_, at) => {
-    const i = Math.floor(at / d);
-    const j = at % d;
-    const c = Array.reduce(
+  return Float64Array.from({ length: dimensions * dimensions }, (_, at) => {
+    const whole = Math.floor(at / dimensions);
+    const remainder = at % dimensions;
+    const code = Array.reduce(
       rows,
       0,
-      (s, r) => s + ((r[i] ?? 0) - (mean[i] ?? 0)) * ((r[j] ?? 0) - (mean[j] ?? 0)),
+      (total, row) =>
+        total +
+        ((row[whole] ?? 0) - (mean[whole] ?? 0)) * ((row[remainder] ?? 0) - (mean[remainder] ?? 0)),
     );
-    return c / Math.max(1, n - 1) + (i === j ? 1e-8 : 0);
+    return code / Math.max(1, count - 1) + (whole === remainder ? 1e-8 : 0);
   });
 };
 
@@ -160,43 +162,46 @@ export const metropolis = (
     readonly scale?: ArrayLike<number>;
   },
 ): Sampled => {
-  const d = start.length;
-  return runChains(options, d, (source, warmup, draws, out) => {
-    let x = Float64Array.from(start);
-    let lp = logDensity(x);
-    let shape: Float64Array = Float64Array.from({ length: d * d }, (_, at) =>
-      Math.floor(at / d) === at % d ? (options.scale?.[at % d] ?? 0.1) : 0,
+  const length = start.length;
+  return runChains(options, length, (source, warmup, draws, out) => {
+    let position = Float64Array.from(start);
+    let lp = logDensity(position);
+    let shape: Float64Array = Float64Array.from({ length: length * length }, (_, at) =>
+      Math.floor(at / length) === at % length ? (options.scale?.[at % length] ?? 0.1) : 0,
     );
     let logScale = 0;
     const history: Array<Float64Array> = [];
     let accepted = 0;
-    Array.forEach(Array.range(1, warmup + draws), (t) => {
-      const z = Float64Array.from({ length: d }, () => Kernel.normal(source));
-      const step = new Float64Array(d);
-      LinalgKernel.lowerTimes(shape, d, z, step);
-      const s = Math.exp(logScale);
-      const proposal = Float64Array.from(x, (xi, i) => xi + s * (step[i] ?? 0));
+    Array.forEach(Array.range(1, warmup + draws), (time) => {
+      const standard = Float64Array.from({ length }, () => Kernel.normal(source));
+      const step = new Float64Array(length);
+      LinalgKernel.lowerTimes(shape, length, standard, step);
+      const exponential = Math.exp(logScale);
+      const proposal = Float64Array.from(
+        position,
+        (xi, row) => xi + exponential * (step[row] ?? 0),
+      );
       const lq = logDensity(proposal);
       const alpha = Number.isFinite(lq) ? Math.min(1, Math.exp(lq - lp)) : 0;
       const take = source.nextDouble() < alpha;
       if (take) {
-        x = proposal;
+        position = proposal;
         lp = lq;
       }
-      if (t <= warmup) {
-        logScale += (alpha - 0.234) / t ** 0.6;
-        if (t > warmup / 4) history.push(Float64Array.from(x));
-        if (t === Math.floor(warmup / 2) && history.length > 2 * d) {
-          const factor = LinalgKernel.cholesky(covarianceOf(history, d), d);
+      if (time <= warmup) {
+        logScale += (alpha - 0.234) / time ** 0.6;
+        if (time > warmup / 4) history.push(Float64Array.from(position));
+        if (time === Math.floor(warmup / 2) && history.length > 2 * length) {
+          const factor = LinalgKernel.cholesky(covarianceOf(history, length), length);
           if (Option.isSome(factor)) {
             shape = factor.value;
-            logScale = Math.log(2.38 / Math.sqrt(d));
+            logScale = Math.log(2.38 / Math.sqrt(length));
           }
         }
         return;
       }
       if (take) accepted++;
-      out.set(x, (t - warmup - 1) * d);
+      out.set(position, (time - warmup - 1) * length);
     });
     return draws > 0 ? accepted / draws : Number.NaN;
   });
@@ -230,20 +235,23 @@ export const slice = (
     readonly width?: ArrayLike<number>;
   },
 ): Sampled => {
-  const d = start.length;
-  return runChains(options, d, (source, warmup, draws, out) => {
-    const x = Float64Array.from(start);
-    let lp = logDensity(x);
-    const width = Float64Array.from({ length: d }, (_, j) => options.width?.[j] ?? 1);
-    const moved = new Float64Array(d);
-    Array.forEach(Array.range(1, warmup + draws), (t) => {
-      Array.forEach(Array.range(0, d - 1), (j) => {
-        const before = x[j] ?? 0;
-        lp = Kernel.sliceStep(logDensity, x, lp, j, width[j] ?? 1, source);
-        moved[j] = (moved[j] ?? 0) + Math.abs((x[j] ?? 0) - before);
-        if (t <= warmup) width[j] = Math.max(1e-8, (2 * (moved[j] ?? 0)) / t);
+  const length = start.length;
+  return runChains(options, length, (source, warmup, draws, out) => {
+    const position = Float64Array.from(start);
+    let lp = logDensity(position);
+    const width = Float64Array.from(
+      { length },
+      (_, innerIndex) => options.width?.[innerIndex] ?? 1,
+    );
+    const moved = new Float64Array(length);
+    Array.forEach(Array.range(1, warmup + draws), (time) => {
+      Array.forEach(Array.range(0, length - 1), (column) => {
+        const before = position[column] ?? 0;
+        lp = Kernel.sliceStep(logDensity, position, lp, column, width[column] ?? 1, source);
+        moved[column] = (moved[column] ?? 0) + Math.abs((position[column] ?? 0) - before);
+        if (time <= warmup) width[column] = Math.max(1e-8, (2 * (moved[column] ?? 0)) / time);
       });
-      if (t > warmup) out.set(x, (t - warmup - 1) * d);
+      if (time > warmup) out.set(position, (time - warmup - 1) * length);
     });
     return 1;
   });
@@ -308,52 +316,60 @@ export interface LogisticOptions extends Omit<ChainOptions, "parameters"> {
  */
 export const logistic = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: LogisticOptions,
 ): Sampled => {
-  const { cols: p, rows: n } = design;
-  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
-  const trials = Int32Array.from({ length: n }, (_, i) => options.trials?.[i] ?? 1);
+  const { cols, rows } = design;
+  require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
+  const trials = Int32Array.from({ length: rows }, (_, row) => options.trials?.[row] ?? 1);
   const random = options.random ?? [];
-  const factors = random.reduce<ReadonlyArray<Kernel.Intercepts>>((acc, r) => {
-    require(r.levels.length === n, `${r.name} needs ${n} levels`);
-    const index = Int32Array.from(r.levels);
-    const levels = r.count ?? Math.max(0, ...index) + 1;
+  const factors = random.reduce<ReadonlyArray<Kernel.Intercepts>>((acc, randomIntercept) => {
+    require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
+    const index = Int32Array.from(randomIntercept.levels);
+    const levels = randomIntercept.count ?? Math.max(0, ...index) + 1;
     const last = acc[acc.length - 1];
-    return [...acc, { index, levels, start: last === undefined ? p : last.start + last.levels }];
+    return [...acc, { index, levels, start: last === undefined ? cols : last.start + last.levels }];
   }, []);
   const model: Kernel.Logistic = {
     x: design.data,
-    n,
-    p,
+    n: rows,
+    p: cols,
     trials,
-    kappa: Float64Array.from({ length: n }, (_, i) => (y[i] ?? 0) - (trials[i] ?? 1) / 2),
+    kappa: Float64Array.from(
+      { length: rows },
+      (_, row) => (responses[row] ?? 0) - (trials[row] ?? 1) / 2,
+    ),
     factors,
-    priorPrecision: Float64Array.from({ length: p }, (_, j) => {
+    priorPrecision: Float64Array.from({ length: cols }, (_, innerIndex) => {
       const sd = Predicate.isNumber(options.priorSd)
         ? options.priorSd
-        : (options.priorSd?.[j] ?? 2.5);
+        : (options.priorSd?.[innerIndex] ?? 2.5);
       return 1 / (sd * sd);
     }),
     rate: options.sigmaRate ?? 1,
-    m: p + factors.reduce((s, f) => s + f.levels, 0),
+    m: cols + factors.reduce((total, factor) => total + factor.levels, 0),
   };
   const parameters = [
-    ...Array.makeBy(p, (j) => `beta[${j}]`),
-    ...Array.map(random, (r) => `sigma[${r.name}]`),
-    ...random.flatMap((r, k) => Array.makeBy(factors[k]?.levels ?? 0, (l) => `${r.name}[${l}]`)),
+    ...Array.makeBy(cols, (innerIndex) => `beta[${innerIndex}]`),
+    ...Array.map(random, (randomIntercept) => `sigma[${randomIntercept.name}]`),
+    ...random.flatMap((randomIntercept, index) =>
+      Array.makeBy(
+        factors[index]?.levels ?? 0,
+        (logDensity) => `${randomIntercept.name}[${logDensity}]`,
+      ),
+    ),
   ];
   const width = parameters.length;
   return runChains({ ...options, parameters }, width, (source, warmup, draws, out) => {
     const theta = new Float64Array(model.m);
     const sigma = Float64Array.from(factors, () => 1);
-    Array.forEach(Array.range(1, warmup + draws), (t) => {
+    Array.forEach(Array.range(1, warmup + draws), (time) => {
       Kernel.logisticSweep(model, source, theta, sigma);
-      if (t <= warmup) return;
-      const row = out.subarray((t - warmup - 1) * width, (t - warmup) * width);
-      row.set(theta.subarray(0, p));
-      row.set(sigma, p);
-      row.set(theta.subarray(p), p + factors.length);
+      if (time <= warmup) return;
+      const row = out.subarray((time - warmup - 1) * width, (time - warmup) * width);
+      row.set(theta.subarray(0, cols));
+      row.set(sigma, cols);
+      row.set(theta.subarray(cols), cols + factors.length);
     });
     return 1;
   });
@@ -378,25 +394,25 @@ export const logistic = (
  */
 export const logisticLogDensity = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: { readonly trials?: ArrayLike<number>; readonly priorSd?: number } = {},
 ): ((beta: Float64Array) => number) => {
-  const { cols: p, rows: n } = design;
+  const { cols, rows } = design;
   const sd = options.priorSd ?? 2.5;
   return (beta) => {
     const prior = Array.reduce(
-      Array.range(0, p - 1),
+      Array.range(0, cols - 1),
       0,
-      (s, j) => s - 0.5 * ((beta[j] ?? 0) / sd) ** 2,
+      (total, column) => total - 0.5 * ((beta[column] ?? 0) / sd) ** 2,
     );
-    return Array.reduce(Array.range(0, n - 1), prior, (s, i) => {
+    return Array.reduce(Array.range(0, rows - 1), prior, (total, row) => {
       const eta = Array.reduce(
-        Array.range(0, p - 1),
+        Array.range(0, cols - 1),
         0,
-        (e, j) => e + (design.data[i * p + j] ?? 0) * (beta[j] ?? 0),
+        (result, column) => result + (design.data[row * cols + column] ?? 0) * (beta[column] ?? 0),
       );
-      const trialsI = options.trials?.[i] ?? 1;
-      return s + (y[i] ?? 0) * eta - trialsI * Special.log1pExp(eta);
+      const trialsI = options.trials?.[row] ?? 1;
+      return total + (responses[row] ?? 0) * eta - trialsI * Special.log1pExp(eta);
     });
   };
 };
@@ -491,44 +507,44 @@ const runHamiltonian = (
   maxDepth: number,
   transition: (s: Hmc.Sampler, source: Source) => Hmc.Transition,
 ): HamiltonianSampled => {
-  const d = start.length;
+  const length = start.length;
   const delta = options.targetAcceptance ?? 0.8;
   require(delta > 0 && delta < 1, "targetAcceptance must be in (0, 1)");
-  const run = runChainsWith(options, d, (source, warmup, draws, out): HamiltonianChain => {
-    const s = Hmc.sampler(
+  const run = runChainsWith(options, length, (source, warmup, draws, out): HamiltonianChain => {
+    const sampler = Hmc.sampler(
       logDensity,
       start,
-      Hmc.unitMetric(options.metric ?? "diagonal", d),
+      Hmc.unitMetric(options.metric ?? "diagonal", length),
       maxDepth,
       options.stepSize ?? 1,
     );
-    require(Number.isFinite(s.z.lp), "the log density is not finite at the start");
-    Hmc.initialiseStepSize(s, source);
-    const adaptation = Hmc.adaptation(s, delta, warmup);
+    require(Number.isFinite(sampler.z.lp), "the log density is not finite at the start");
+    Hmc.initialiseStepSize(sampler, source);
+    const adaptation = Hmc.adaptation(sampler, delta, warmup);
     Array.forEach(Array.range(1, warmup), () =>
-      Hmc.adapt(adaptation, s, source, transition(s, source).acceptance),
+      Hmc.adapt(adaptation, sampler, source, transition(sampler, source).acceptance),
     );
-    Hmc.finishAdaptation(adaptation, s);
-    const kept = Array.map(Array.range(1, draws), (t) => {
-      const step = transition(s, source);
-      out.set(s.z.q, (t - 1) * d);
+    Hmc.finishAdaptation(adaptation, sampler);
+    const kept = Array.map(Array.range(1, draws), (time) => {
+      const step = transition(sampler, source);
+      out.set(sampler.z.q, (time - 1) * length);
       return step;
     });
     return {
-      acceptance: Array.reduce(kept, 0, (sum, k) => sum + k.acceptance) / draws,
-      divergences: Array.reduce(kept, 0, (sum, k) => sum + (k.divergent ? 1 : 0)),
-      stepSize: s.stepSize,
-      inverseMetric: Float64Array.from(s.metric.inverse),
-      leapfrogs: Array.reduce(kept, 0, (sum, k) => sum + k.leapfrogs) / draws,
+      acceptance: Array.reduce(kept, 0, (sum, key) => sum + key.acceptance) / draws,
+      divergences: Array.reduce(kept, 0, (sum, key) => sum + (key.divergent ? 1 : 0)),
+      stepSize: sampler.stepSize,
+      inverseMetric: Float64Array.from(sampler.metric.inverse),
+      leapfrogs: Array.reduce(kept, 0, (sum, key) => sum + key.leapfrogs) / draws,
     };
   });
   return {
     draws: run.draws,
-    acceptance: Array.map(run.chains, (c) => c.acceptance),
-    divergences: Array.map(run.chains, (c) => c.divergences),
-    stepSize: Array.map(run.chains, (c) => c.stepSize),
-    inverseMetric: Array.map(run.chains, (c) => c.inverseMetric),
-    leapfrogs: Array.map(run.chains, (c) => c.leapfrogs),
+    acceptance: Array.map(run.chains, (chain) => chain.acceptance),
+    divergences: Array.map(run.chains, (chain) => chain.divergences),
+    stepSize: Array.map(run.chains, (chain) => chain.stepSize),
+    inverseMetric: Array.map(run.chains, (chain) => chain.inverseMetric),
+    leapfrogs: Array.map(run.chains, (chain) => chain.leapfrogs),
   };
 };
 
@@ -601,8 +617,8 @@ export const hmc = (
 ): HamiltonianSampled => {
   require(Number.isInteger(options.steps) &&
     options.steps >= 1, "steps must be a positive integer");
-  return runHamiltonian(logDensity, start, options, 0, (s, source) =>
-    Hmc.staticTransition(s, source, options.steps),
+  return runHamiltonian(logDensity, start, options, 0, (sampler, source) =>
+    Hmc.staticTransition(sampler, source, options.steps),
   );
 };
 
@@ -641,13 +657,13 @@ export interface Block {
 }
 
 const gather = (from: Float64Array, indices: ReadonlyArray<number>, to: Float64Array): void =>
-  Array.forEach(indices, (j, k) => {
-    to[k] = from[j] ?? Number.NaN;
+  Array.forEach(indices, (index, count) => {
+    to[count] = from[index] ?? Number.NaN;
   });
 
 const scatter = (from: Float64Array, indices: ReadonlyArray<number>, to: Float64Array): void =>
-  Array.forEach(indices, (j, k) => {
-    to[j] = from[k] ?? Number.NaN;
+  Array.forEach(indices, (index, count) => {
+    to[index] = from[count] ?? Number.NaN;
   });
 
 /**
@@ -676,31 +692,31 @@ export const nutsUpdate = (
   make: (indices, start, warmup) => {
     const full = new Float64Array(start.length);
     let state: Float64Array = Float64Array.from(start);
-    const target: Hmc.Target = (q, g) => {
-      scatter(q, indices, state);
+    const target: Hmc.Target = (values, gradient) => {
+      scatter(values, indices, state);
       const lp = logDensity(state, full);
-      gather(full, indices, g);
+      gather(full, indices, gradient);
       return lp;
     };
-    const q = new Float64Array(indices.length);
-    gather(start, indices, q);
-    const s = Hmc.sampler(
+    const position = new Float64Array(indices.length);
+    gather(start, indices, position);
+    const sampler = Hmc.sampler(
       target,
-      q,
+      position,
       Hmc.unitMetric(tuning.metric ?? "diagonal", indices.length),
       tuning.maxTreeDepth ?? 10,
       tuning.stepSize ?? 1,
     );
-    const adaptation = Hmc.adaptation(s, tuning.targetAcceptance ?? 0.8, warmup);
-    return (x, source, iteration) => {
-      state = x;
-      gather(x, indices, s.z.q);
-      Hmc.refresh(s);
-      if (iteration === 1) Hmc.initialiseStepSize(s, source);
-      const { acceptance } = Hmc.nutsTransition(s, source);
-      if (iteration <= warmup) Hmc.adapt(adaptation, s, source, acceptance);
-      if (iteration === warmup) Hmc.finishAdaptation(adaptation, s);
-      scatter(s.z.q, indices, x);
+    const adaptation = Hmc.adaptation(sampler, tuning.targetAcceptance ?? 0.8, warmup);
+    return (values, source, iteration) => {
+      state = values;
+      gather(values, indices, sampler.z.q);
+      Hmc.refresh(sampler);
+      if (iteration === 1) Hmc.initialiseStepSize(sampler, source);
+      const { acceptance } = Hmc.nutsTransition(sampler, source);
+      if (iteration <= warmup) Hmc.adapt(adaptation, sampler, source, acceptance);
+      if (iteration === warmup) Hmc.finishAdaptation(adaptation, sampler);
+      scatter(sampler.z.q, indices, values);
       return acceptance;
     };
   },
@@ -730,13 +746,14 @@ export const sliceUpdate = (
   make: (indices, _start, warmup) => {
     const width = Float64Array.from(indices, () => options.width ?? 1);
     const moved = new Float64Array(indices.length);
-    return (x, source, iteration) => {
-      let lp = logDensity(x);
-      Array.forEach(indices, (j, k) => {
-        const before = x[j] ?? 0;
-        lp = Kernel.sliceStep(logDensity, x, lp, j, width[k] ?? 1, source);
-        moved[k] = (moved[k] ?? 0) + Math.abs((x[j] ?? 0) - before);
-        if (iteration <= warmup) width[k] = Math.max(1e-8, (2 * (moved[k] ?? 0)) / iteration);
+    return (position, source, iteration) => {
+      let lp = logDensity(position);
+      Array.forEach(indices, (index, count) => {
+        const before = position[index] ?? 0;
+        lp = Kernel.sliceStep(logDensity, position, lp, index, width[count] ?? 1, source);
+        moved[count] = (moved[count] ?? 0) + Math.abs((position[index] ?? 0) - before);
+        if (iteration <= warmup)
+          width[count] = Math.max(1e-8, (2 * (moved[count] ?? 0)) / iteration);
       });
       return 1;
     };
@@ -765,8 +782,8 @@ export const sliceUpdate = (
  * @since 0.3.0
  */
 export const conditionalUpdate = (draw: (x: Float64Array, source: Source) => void): Update => ({
-  make: () => (x, source) => {
-    draw(x, source);
+  make: () => (position, source) => {
+    draw(position, source);
     return 1;
   },
 });
@@ -802,25 +819,27 @@ export const gibbs = (
   start: ArrayLike<number>,
   options: ChainOptions,
 ): Sampled => {
-  const d = start.length;
-  const indices = Array.map(blocks, (b) =>
-    Array.map(b.parameters, (name) => {
-      const j = options.parameters.indexOf(name);
-      require(j >= 0, `no parameter named ${name}`);
-      return j;
+  const length = start.length;
+  const indices = Array.map(blocks, (block) =>
+    Array.map(block.parameters, (name) => {
+      const found = options.parameters.indexOf(name);
+      require(found >= 0, `no parameter named ${name}`);
+      return found;
     }),
   );
-  return runChains(options, d, (source, warmup, draws, out) => {
-    const x = Float64Array.from(start);
-    const steps = Array.map(blocks, (b, k) =>
-      b.update.make(indices[k] ?? [], Float64Array.from(x), warmup),
+  return runChains(options, length, (source, warmup, draws, out) => {
+    const position = Float64Array.from(start);
+    const steps = Array.map(blocks, (block, index) =>
+      block.update.make(indices[index] ?? [], Float64Array.from(position), warmup),
     );
     let accepted = 0;
-    Array.forEach(Array.range(1, warmup + draws), (t) => {
-      const acceptance = Array.reduce(steps, 0, (s, step) => s + step(x, source, t)) / steps.length;
-      if (t <= warmup) return;
+    Array.forEach(Array.range(1, warmup + draws), (time) => {
+      const acceptance =
+        Array.reduce(steps, 0, (total, step) => total + step(position, source, time)) /
+        steps.length;
+      if (time <= warmup) return;
       accepted += acceptance;
-      out.set(x, (t - warmup - 1) * d);
+      out.set(position, (time - warmup - 1) * length);
     });
     return draws > 0 ? accepted / draws : Number.NaN;
   });

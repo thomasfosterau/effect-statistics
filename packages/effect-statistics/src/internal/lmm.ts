@@ -31,34 +31,48 @@ export interface Data {
 }
 
 export const prepare = (
-  x: Float64Array,
-  n: number,
-  p: number,
-  y: Float64Array,
+  values: Float64Array,
+  count: number,
+  columns: number,
+  responses: Float64Array,
   factors: ReadonlyArray<Factor>,
-  q: number,
+  basisStart: number,
 ): Data => {
   let leading = 0;
-  for (let k = 1; k < factors.length; k++)
-    if (factors[k]!.levels * factors[k]!.r > factors[leading]!.levels * factors[leading]!.r)
-      leading = k;
+  for (let inner = 1; inner < factors.length; inner++)
+    if (factors[inner]!.levels * factors[inner]!.r > factors[leading]!.levels * factors[leading]!.r)
+      leading = inner;
   const lead = factors[leading]!;
   const q1 = lead.levels * lead.r;
-  const slot = new Int32Array(q);
+  const slot = new Int32Array(basisStart);
   let next = q1;
-  for (let k = 0; k < q; k++) {
-    const inLead = k >= lead.start && k < lead.start + q1;
-    slot[k] = inLead ? k - lead.start : next++;
+  for (let inner = 0; inner < basisStart; inner++) {
+    const inLead = inner >= lead.start && inner < lead.start + q1;
+    slot[inner] = inLead ? inner - lead.start : next++;
   }
-  const xtx = new Float64Array(p * p);
-  const xty = new Float64Array(p);
-  for (let i = 0; i < n; i++)
-    for (let a = 0; a < p; a++) {
-      const xa = x[i * p + a]!;
-      xty[a] = xty[a]! + xa * y[i]!;
-      for (let b = 0; b < p; b++) xtx[a * p + b] = xtx[a * p + b]! + xa * x[i * p + b]!;
+  const xtx = new Float64Array(columns * columns);
+  const xty = new Float64Array(columns);
+  for (let row = 0; row < count; row++)
+    for (let index = 0; index < columns; index++) {
+      const xa = values[row * columns + index]!;
+      xty[index] = xty[index]! + xa * responses[row]!;
+      for (let other = 0; other < columns; other++)
+        xtx[index * columns + other] =
+          xtx[index * columns + other]! + xa * values[row * columns + other]!;
     }
-  return { x, n, p, y, factors, q, leading, slot, q1, xtx, xty };
+  return {
+    x: values,
+    n: count,
+    p: columns,
+    y: responses,
+    factors,
+    q: basisStart,
+    leading,
+    slot,
+    q1,
+    xtx,
+    xty,
+  };
 };
 
 /** The solution and profiled deviance at one `θ`. */
@@ -89,211 +103,250 @@ interface Factorised {
 
 /** Accumulates `ΛᵀZᵀZΛ + I` in its three blocks, `ΛᵀZᵀX` and `ΛᵀZᵀy`, in slot order. */
 // fallow-ignore-next-line complexity -- one pass over the rows, scattering into three blocks
-const assemble = (d: Data, theta: Float64Array) => {
-  const { n, p, q, q1, slot } = d;
-  const lead = d.factors[d.leading]!;
-  const r = lead.r;
-  const q2 = q - q1;
-  const v = zLambda(d.factors, n, theta);
-  const width = d.factors.reduce((s, f) => s + f.r, 0);
+const assemble = (data: Data, theta: Float64Array) => {
+  const { n: count, p: columns, q: basisStart, q1, slot } = data;
+  const lead = data.factors[data.leading]!;
+  const leadR = lead.r;
+  const q2 = basisStart - q1;
+  const zLambdaResult = zLambda(data.factors, count, theta);
+  const width = data.factors.reduce((total, factor) => total + factor.r, 0);
   const at = new Int32Array(width);
-  const blocks = new Float64Array(lead.levels * r * r);
-  const c = new Float64Array(q1 * q2);
-  const e = new Float64Array(q2 * q2);
-  const vtx = new Float64Array(q * p);
-  const vty = new Float64Array(q);
-  for (let l = 0; l < lead.levels; l++)
-    for (let a = 0; a < r; a++) blocks[l * r * r + a * r + a] = 1;
-  for (let k = 0; k < q2; k++) e[k * q2 + k] = 1;
-  for (let i = 0; i < n; i++) {
-    positions(d.factors, i, at);
-    for (let a = 0; a < width; a++) {
-      if (at[a]! < 0) continue;
-      const sa = slot[at[a]!]!;
-      const va = v[i * width + a]!;
-      vty[sa] = vty[sa]! + va * d.y[i]!;
-      for (let j = 0; j < p; j++) vtx[sa * p + j] = vtx[sa * p + j]! + va * d.x[i * p + j]!;
-      for (let b = 0; b < width; b++) {
-        if (at[b]! < 0) continue;
-        const sb = slot[at[b]!]!;
-        const w = va * v[i * width + b]!;
+  const blocks = new Float64Array(lead.levels * leadR * leadR);
+  const coefficients = new Float64Array(q1 * q2);
+  const offDiagonal = new Float64Array(q2 * q2);
+  const vtx = new Float64Array(basisStart * columns);
+  const vty = new Float64Array(basisStart);
+  for (let level = 0; level < lead.levels; level++)
+    for (let index = 0; index < leadR; index++)
+      blocks[level * leadR * leadR + index * leadR + index] = 1;
+  for (let inner = 0; inner < q2; inner++) offDiagonal[inner * q2 + inner] = 1;
+  for (let row = 0; row < count; row++) {
+    positions(data.factors, row, at);
+    for (let index = 0; index < width; index++) {
+      if (at[index]! < 0) continue;
+      const sa = slot[at[index]!]!;
+      const va = zLambdaResult[row * width + index]!;
+      vty[sa] = vty[sa]! + va * data.y[row]!;
+      for (let column = 0; column < columns; column++)
+        vtx[sa * columns + column] =
+          vtx[sa * columns + column]! + va * data.x[row * columns + column]!;
+      for (let other = 0; other < width; other++) {
+        if (at[other]! < 0) continue;
+        const sb = slot[at[other]!]!;
+        const product = va * zLambdaResult[row * width + other]!;
         if (sa < q1 && sb < q1) {
-          const level = Math.floor(sa / r);
-          blocks[level * r * r + (sa % r) * r + (sb % r)] =
-            blocks[level * r * r + (sa % r) * r + (sb % r)]! + w;
-        } else if (sa < q1) c[sa * q2 + sb - q1] = c[sa * q2 + sb - q1]! + w;
-        else if (sb >= q1) e[(sa - q1) * q2 + sb - q1] = e[(sa - q1) * q2 + sb - q1]! + w;
+          const level = Math.floor(sa / leadR);
+          blocks[level * leadR * leadR + (sa % leadR) * leadR + (sb % leadR)] =
+            blocks[level * leadR * leadR + (sa % leadR) * leadR + (sb % leadR)]! + product;
+        } else if (sa < q1)
+          coefficients[sa * q2 + sb - q1] = coefficients[sa * q2 + sb - q1]! + product;
+        else if (sb >= q1)
+          offDiagonal[(sa - q1) * q2 + sb - q1] = offDiagonal[(sa - q1) * q2 + sb - q1]! + product;
       }
     }
   }
-  return { blocks, c, e, vtx, vty, q2, r, levels: lead.levels };
+  return { blocks, c: coefficients, e: offDiagonal, vtx, vty, q2, r: leadR, levels: lead.levels };
 };
 
 // fallow-ignore-next-line complexity -- block Cholesky: diagonal blocks, off-diagonal solve, Schur complement
 const factorise = (parts: ReturnType<typeof assemble>, q1: number): Option.Option<Factorised> => {
-  const { blocks, c, e, levels, q2, r } = parts;
+  const { blocks, c: coefficients, e: offDiagonal, levels, q2, r: rank } = parts;
   let logDet = 0;
   const factors = new Float64Array(blocks.length);
-  for (let l = 0; l < levels; l++) {
-    const f = Linalg.cholesky(blocks.subarray(l * r * r, (l + 1) * r * r), r);
-    if (Option.isNone(f)) return Option.none();
-    factors.set(f.value, l * r * r);
-    for (let a = 0; a < r; a++) logDet += 2 * Math.log(f.value[a * r + a]!);
+  for (let level = 0; level < levels; level++) {
+    const option = Linalg.cholesky(
+      blocks.subarray(level * rank * rank, (level + 1) * rank * rank),
+      rank,
+    );
+    if (Option.isNone(option)) return Option.none();
+    factors.set(option.value, level * rank * rank);
+    for (let index = 0; index < rank; index++)
+      logDet += 2 * Math.log(option.value[index * rank + index]!);
   }
   // C̃ = L_D⁻¹·C, block row by block row.
-  const ct = Float64Array.from(c);
-  const column = new Float64Array(r);
-  for (let l = 0; l < levels; l++) {
-    const lf = factors.subarray(l * r * r, (l + 1) * r * r);
-    for (let j = 0; j < q2; j++) {
-      for (let a = 0; a < r; a++) column[a] = ct[(l * r + a) * q2 + j]!;
-      Linalg.forwardSubstitute(lf, r, column);
-      for (let a = 0; a < r; a++) ct[(l * r + a) * q2 + j] = column[a]!;
+  const ct = Float64Array.from(coefficients);
+  const column = new Float64Array(rank);
+  for (let level = 0; level < levels; level++) {
+    const lf = factors.subarray(level * rank * rank, (level + 1) * rank * rank);
+    for (let innerIndex = 0; innerIndex < q2; innerIndex++) {
+      for (let index = 0; index < rank; index++)
+        column[index] = ct[(level * rank + index) * q2 + innerIndex]!;
+      Linalg.forwardSubstitute(lf, rank, column);
+      for (let index = 0; index < rank; index++)
+        ct[(level * rank + index) * q2 + innerIndex] = column[index]!;
     }
   }
-  const schur = Float64Array.from(e);
-  for (let a = 0; a < q2; a++)
-    for (let b = 0; b <= a; b++) {
-      let s = 0;
-      for (let k = 0; k < q1; k++) s += ct[k * q2 + a]! * ct[k * q2 + b]!;
-      schur[a * q2 + b] = schur[a * q2 + b]! - s;
-      schur[b * q2 + a] = schur[a * q2 + b]!;
+  const schur = Float64Array.from(offDiagonal);
+  for (let index = 0; index < q2; index++)
+    for (let other = 0; other <= index; other++) {
+      let accumulated = 0;
+      for (let inner = 0; inner < q1; inner++)
+        accumulated += ct[inner * q2 + index]! * ct[inner * q2 + other]!;
+      schur[index * q2 + other] = schur[index * q2 + other]! - accumulated;
+      schur[other * q2 + index] = schur[index * q2 + other]!;
     }
   const ls = Linalg.cholesky(schur, q2);
   if (Option.isNone(ls)) return Option.none();
-  for (let a = 0; a < q2; a++) logDet += 2 * Math.log(ls.value[a * q2 + a]!);
+  for (let index = 0; index < q2; index++) logDet += 2 * Math.log(ls.value[index * q2 + index]!);
   return Option.some({ blocks: factors, c: ct, s: ls.value, logDet });
 };
 
-/** `L⁻¹·b` in place, for `b` of `q` entries in slot order. */
+/** `L⁻¹·b` in place, for `rightHandSide` of `q` entries in slot order. */
 const solveLower = (
-  f: Factorised,
-  r: number,
+  factorised: Factorised,
+  rank: number,
   levels: number,
   q1: number,
   q2: number,
-  b: Float64Array,
+  rightHandSide: Float64Array,
 ): void => {
-  for (let l = 0; l < levels; l++)
+  for (let level = 0; level < levels; level++)
     Linalg.forwardSubstitute(
-      f.blocks.subarray(l * r * r, (l + 1) * r * r),
-      r,
-      b.subarray(l * r, (l + 1) * r),
+      factorised.blocks.subarray(level * rank * rank, (level + 1) * rank * rank),
+      rank,
+      rightHandSide.subarray(level * rank, (level + 1) * rank),
     );
-  const tail = b.subarray(q1);
-  for (let j = 0; j < q2; j++) {
-    let s = 0;
-    for (let k = 0; k < q1; k++) s += f.c[k * q2 + j]! * b[k]!;
-    tail[j] = tail[j]! - s;
+  const tail = rightHandSide.subarray(q1);
+  for (let column = 0; column < q2; column++) {
+    let accumulated = 0;
+    for (let inner = 0; inner < q1; inner++)
+      accumulated += factorised.c[inner * q2 + column]! * rightHandSide[inner]!;
+    tail[column] = tail[column]! - accumulated;
   }
-  Linalg.forwardSubstitute(f.s, q2, tail);
+  Linalg.forwardSubstitute(factorised.s, q2, tail);
 };
 
 /** `L⁻ᵀ·b` in place. */
 const solveUpper = (
-  f: Factorised,
-  r: number,
+  factorised: Factorised,
+  rank: number,
   levels: number,
   q1: number,
   q2: number,
-  b: Float64Array,
+  rightHandSide: Float64Array,
 ): void => {
-  const tail = b.subarray(q1);
-  Linalg.backSubstituteTransposed(f.s, q2, tail);
-  for (let k = 0; k < q1; k++) {
-    let s = 0;
-    for (let j = 0; j < q2; j++) s += f.c[k * q2 + j]! * tail[j]!;
-    b[k] = b[k]! - s;
+  const tail = rightHandSide.subarray(q1);
+  Linalg.backSubstituteTransposed(factorised.s, q2, tail);
+  for (let inner = 0; inner < q1; inner++) {
+    let accumulated = 0;
+    for (let column = 0; column < q2; column++)
+      accumulated += factorised.c[inner * q2 + column]! * tail[column]!;
+    rightHandSide[inner] = rightHandSide[inner]! - accumulated;
   }
-  for (let l = 0; l < levels; l++)
+  for (let level = 0; level < levels; level++)
     Linalg.backSubstituteTransposed(
-      f.blocks.subarray(l * r * r, (l + 1) * r * r),
-      r,
-      b.subarray(l * r, (l + 1) * r),
+      factorised.blocks.subarray(level * rank * rank, (level + 1) * rank * rank),
+      rank,
+      rightHandSide.subarray(level * rank, (level + 1) * rank),
     );
 };
 
 /** Solves the penalised least squares at `θ` and evaluates the profiled deviance. */
 // fallow-ignore-next-line complexity -- lme4's PLS steps in sequence
-export const solve = (d: Data, theta: Float64Array, reml: boolean): Option.Option<Solution> => {
-  const { n, p, q, q1 } = d;
-  const parts = assemble(d, theta);
-  const { levels, q2, r } = parts;
-  return Option.flatMap(factorise(parts, q1), (f) => {
+export const solve = (data: Data, theta: Float64Array, reml: boolean): Option.Option<Solution> => {
+  const { n: count, p: columns, q: basisStart, q1 } = data;
+  const parts = assemble(data, theta);
+  const { levels, q2, r: rank } = parts;
+  return Option.flatMap(factorise(parts, q1), (factorised) => {
     const cu = Float64Array.from(parts.vty);
-    solveLower(f, r, levels, q1, q2, cu);
+    solveLower(factorised, rank, levels, q1, q2, cu);
     // R_ZX = L⁻¹·ΛᵀZᵀX, column by column.
-    const rzx = new Float64Array(q * p);
-    const col = new Float64Array(q);
-    for (let j = 0; j < p; j++) {
-      for (let k = 0; k < q; k++) col[k] = parts.vtx[k * p + j]!;
-      solveLower(f, r, levels, q1, q2, col);
-      for (let k = 0; k < q; k++) rzx[k * p + j] = col[k]!;
+    const rzx = new Float64Array(basisStart * columns);
+    const col = new Float64Array(basisStart);
+    for (let column = 0; column < columns; column++) {
+      for (let inner = 0; inner < basisStart; inner++)
+        col[inner] = parts.vtx[inner * columns + column]!;
+      solveLower(factorised, rank, levels, q1, q2, col);
+      for (let inner = 0; inner < basisStart; inner++) rzx[inner * columns + column] = col[inner]!;
     }
-    const m = Float64Array.from(d.xtx);
-    const rhs = Float64Array.from(d.xty);
-    for (let a = 0; a < p; a++) {
-      for (let k = 0; k < q; k++) rhs[a] = rhs[a]! - rzx[k * p + a]! * cu[k]!;
-      for (let b = 0; b < p; b++) {
-        let s = 0;
-        for (let k = 0; k < q; k++) s += rzx[k * p + a]! * rzx[k * p + b]!;
-        m[a * p + b] = m[a * p + b]! - s;
+    const matrix = Float64Array.from(data.xtx);
+    const rhs = Float64Array.from(data.xty);
+    for (let index = 0; index < columns; index++) {
+      for (let inner = 0; inner < basisStart; inner++)
+        rhs[index] = rhs[index]! - rzx[inner * columns + index]! * cu[inner]!;
+      for (let other = 0; other < columns; other++) {
+        let accumulated = 0;
+        for (let inner = 0; inner < basisStart; inner++)
+          accumulated += rzx[inner * columns + index]! * rzx[inner * columns + other]!;
+        matrix[index * columns + other] = matrix[index * columns + other]! - accumulated;
       }
     }
-    return Option.map(Linalg.cholesky(m, p), (rx) => {
+    return Option.map(Linalg.cholesky(matrix, columns), (rx) => {
       const beta = Linalg.backSubstituteTransposed(
         rx,
-        p,
-        Linalg.forwardSubstitute(rx, p, Float64Array.from(rhs)),
+        columns,
+        Linalg.forwardSubstitute(rx, columns, Float64Array.from(rhs)),
       );
-      const slotted = Float64Array.from(cu, (c, k) => {
-        let s = c;
-        for (let j = 0; j < p; j++) s -= rzx[k * p + j]! * beta[j]!;
-        return s;
+      const slotted = Float64Array.from(cu, (index, inner) => {
+        let accumulated = index;
+        for (let column = 0; column < columns; column++)
+          accumulated -= rzx[inner * columns + column]! * beta[column]!;
+        return accumulated;
       });
-      solveUpper(f, r, levels, q1, q2, slotted);
-      const u = Float64Array.from({ length: q }, (_, k) => slotted[d.slot[k]!]!);
-      const pwrss = penalisedResiduals(d, theta, beta, u);
+      solveUpper(factorised, rank, levels, q1, q2, slotted);
+      const upper = Float64Array.from(
+        { length: basisStart },
+        (_, index) => slotted[data.slot[index]!]!,
+      );
+      const pwrss = penalisedResiduals(data, theta, beta, upper);
       let logDetRX = 0;
-      for (let a = 0; a < p; a++) logDetRX += 2 * Math.log(rx[a * p + a]!);
-      const identity = new Float64Array(p * p);
-      for (let a = 0; a < p; a++) identity[a * p + a] = 1;
-      const unscaledCovariance = new Float64Array(p * p);
-      for (let j = 0; j < p; j++) {
-        const e = identity.slice(j * p, (j + 1) * p);
-        const sol = Linalg.backSubstituteTransposed(rx, p, Linalg.forwardSubstitute(rx, p, e));
-        for (let a = 0; a < p; a++) unscaledCovariance[a * p + j] = sol[a]!;
+      for (let index = 0; index < columns; index++)
+        logDetRX += 2 * Math.log(rx[index * columns + index]!);
+      const identity = new Float64Array(columns * columns);
+      for (let index = 0; index < columns; index++) identity[index * columns + index] = 1;
+      const unscaledCovariance = new Float64Array(columns * columns);
+      for (let column = 0; column < columns; column++) {
+        const sliceResult = identity.slice(column * columns, (column + 1) * columns);
+        const sol = Linalg.backSubstituteTransposed(
+          rx,
+          columns,
+          Linalg.forwardSubstitute(rx, columns, sliceResult),
+        );
+        for (let index = 0; index < columns; index++)
+          unscaledCovariance[index * columns + column] = sol[index]!;
       }
-      const dof = reml ? n - p : n;
+      const dof = reml ? count - columns : count;
       const deviance =
-        f.logDet + (reml ? logDetRX : 0) + dof * (1 + Math.log((2 * Math.PI * pwrss) / dof));
-      return { beta, u, pwrss, logDetL: f.logDet, logDetRX, unscaledCovariance, deviance };
+        factorised.logDet +
+        (reml ? logDetRX : 0) +
+        dof * (1 + Math.log((2 * Math.PI * pwrss) / dof));
+      return {
+        beta,
+        u: upper,
+        pwrss,
+        logDetL: factorised.logDet,
+        logDetRX,
+        unscaledCovariance,
+        deviance,
+      };
     });
   });
 };
 
 /** `|y − Xβ − ZΛu|² + |u|²`, and the fitted values into `fitted` when given. */
 export const penalisedResiduals = (
-  d: Data,
+  data: Data,
   theta: Float64Array,
   beta: Float64Array,
-  u: Float64Array,
+  upper: Float64Array,
   fitted?: Float64Array,
 ): number => {
-  const { n, p } = d;
-  const v = zLambda(d.factors, n, theta);
-  const width = d.factors.reduce((s, f) => s + f.r, 0);
+  const { n: count, p: columns } = data;
+  const zLambdaResult = zLambda(data.factors, count, theta);
+  const width = data.factors.reduce((result, factor) => result + factor.r, 0);
   const at = new Int32Array(width);
   let total = 0;
-  for (let k = 0; k < u.length; k++) total += u[k]! * u[k]!;
-  for (let i = 0; i < n; i++) {
-    positions(d.factors, i, at);
+  for (let inner = 0; inner < upper.length; inner++) total += upper[inner]! * upper[inner]!;
+  for (let row = 0; row < count; row++) {
+    positions(data.factors, row, at);
     let mu = 0;
-    for (let j = 0; j < p; j++) mu += d.x[i * p + j]! * beta[j]!;
-    for (let a = 0; a < width; a++) if (at[a]! >= 0) mu += v[i * width + a]! * u[at[a]!]!;
-    if (fitted !== undefined) fitted[i] = mu;
-    const e = d.y[i]! - mu;
-    total += e * e;
+    for (let column = 0; column < columns; column++)
+      mu += data.x[row * columns + column]! * beta[column]!;
+    for (let index = 0; index < width; index++)
+      if (at[index]! >= 0) mu += zLambdaResult[row * width + index]! * upper[at[index]!]!;
+    if (fitted !== undefined) fitted[row] = mu;
+    const difference = data.y[row]! - mu;
+    total += difference * difference;
   }
   return total;
 };

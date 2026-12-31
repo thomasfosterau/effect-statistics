@@ -115,11 +115,16 @@ export interface Options {
   readonly maxIterations?: number;
 }
 
-const checkCategories = (categories: ArrayLike<number>, n: number, count: number, what: string) => {
-  require(categories.length === n, `${what} needs ${n} entries, got ${categories.length}`);
+const checkCategories = (
+  categories: ArrayLike<number>,
+  total: number,
+  count: number,
+  what: string,
+) => {
+  require(categories.length === total, `${what} needs ${total} entries, got ${categories.length}`);
   require(Array.every(
     globalThis.Array.from(categories),
-    (c) => Number.isInteger(c) && c >= 0 && c < count,
+    (code) => Number.isInteger(code) && code >= 0 && code < count,
   ), `${what}'s categories must be integers in [0, ${count})`);
 };
 
@@ -129,15 +134,18 @@ const categoryTotals = (
   count: number,
 ): Float64Array => {
   const totals = new Float64Array(count);
-  Array.forEach(globalThis.Array.from(weights), (w, i) => {
-    const c = categories[i] ?? 0;
-    totals[c] = (totals[c] ?? 0) + w;
+  Array.forEach(globalThis.Array.from(weights), (weight, index) => {
+    const category = categories[index] ?? 0;
+    totals[category] = (totals[category] ?? 0) + weight;
   });
   return totals;
 };
 
 const emptyCategory = (totals: Float64Array, targets: ArrayLike<number>): Option.Option<number> =>
-  Array.findFirstIndex(globalThis.Array.from(totals), (t, c) => !(t > 0) && (targets[c] ?? 0) > 0);
+  Array.findFirstIndex(
+    globalThis.Array.from(totals),
+    (point, index) => !(point > 0) && (targets[index] ?? 0) > 0,
+  );
 
 /**
  * Post-stratifies `weights`: scales each stratum's weights to its
@@ -158,12 +166,12 @@ export const postStratify = (
   strata: ArrayLike<number>,
   totals: ArrayLike<number>,
 ): Float64Array => {
-  const w = Float64Array.from(weights);
-  checkCategories(strata, w.length, totals.length, "strata");
-  const sums = categoryTotals(w, strata, totals.length);
-  return Float64Array.from(w, (wi, i) => {
-    const s = strata[i] ?? 0;
-    return (wi * (totals[s] ?? 0)) / (sums[s] ?? 1);
+  const values = Float64Array.from(weights);
+  checkCategories(strata, values.length, totals.length, "strata");
+  const sums = categoryTotals(values, strata, totals.length);
+  return Float64Array.from(values, (wi, row) => {
+    const strataEntry = strata[row] ?? 0;
+    return (wi * (totals[strataEntry] ?? 0)) / (sums[strataEntry] ?? 1);
   });
 };
 
@@ -196,17 +204,20 @@ export const rake = (
   margins: ReadonlyArray<Margin>,
   options: Options = {},
 ): Result.Result<Float64Array, EmptyCategoryError | NotConvergedError> => {
-  const n = weights.length;
-  Array.forEach(margins, (m, k) =>
-    checkCategories(m.categories, n, m.targets.length, `margin ${k}`),
+  const count = weights.length;
+  Array.forEach(margins, (margin, index) =>
+    checkCategories(margin.categories, count, margin.targets.length, `margin ${index}`),
   );
   const tolerance = options.tolerance ?? 1e-10;
   const maxIterations = options.maxIterations ?? 1000;
-  const w = Float64Array.from(weights);
+  const values = Float64Array.from(weights);
   const empty = Array.findFirst(
-    Array.map(margins, (m, margin) =>
+    Array.map(margins, (match, margin) =>
       Option.map(
-        emptyCategory(categoryTotals(w, m.categories, m.targets.length), m.targets),
+        emptyCategory(
+          categoryTotals(values, match.categories, match.targets.length),
+          match.targets,
+        ),
         (category) => ({
           margin,
           category,
@@ -221,24 +232,27 @@ export const rake = (
   const miss = () =>
     Math.max(
       0,
-      ...Array.flatMap(margins, (m) =>
+      ...Array.flatMap(margins, (margin) =>
         globalThis.Array.from(
-          categoryTotals(w, m.categories, m.targets.length),
-          (t, c) => Math.abs(t - (m.targets[c] ?? 0)) / Math.max(1, Math.abs(m.targets[c] ?? 0)),
+          categoryTotals(values, margin.categories, margin.targets.length),
+          (index, code) =>
+            Math.abs(index - (margin.targets[code] ?? 0)) /
+            Math.max(1, Math.abs(margin.targets[code] ?? 0)),
         ),
       ),
     );
   const sweep = (iteration: number): Result.Result<Float64Array, NotConvergedError> => {
-    Array.forEach(margins, (m) => {
-      const totals = categoryTotals(w, m.categories, m.targets.length);
-      Array.forEach(Array.range(0, n - 1), (i) => {
-        const c = m.categories[i] ?? 0;
-        const t = totals[c] ?? 0;
-        w[i] = t > 0 ? ((w[i] ?? 0) * (m.targets[c] ?? 0)) / t : 0;
+    Array.forEach(margins, (margin) => {
+      const totals = categoryTotals(values, margin.categories, margin.targets.length);
+      Array.forEach(Array.range(0, count - 1), (row) => {
+        const category = margin.categories[row] ?? 0;
+        const total = totals[category] ?? 0;
+        values[row] =
+          total > 0 ? ((values[row] ?? 0) * (margin.targets[category] ?? 0)) / total : 0;
       });
     });
     const achieved = miss();
-    if (achieved <= tolerance) return Result.succeed(w);
+    if (achieved <= tolerance) return Result.succeed(values);
     if (iteration >= maxIterations) {
       return Result.fail(
         new NotConvergedError({
@@ -279,10 +293,10 @@ export interface CalibrateOptions extends Options {
 
 const calfun = (method: Calibration, bounds: readonly [number, number]) =>
   method === "raking"
-    ? { g: (u: number) => Math.expm1(u), dg: (u: number) => Math.exp(u) }
+    ? { g: (uniform: number) => Math.expm1(uniform), dg: (uniform: number) => Math.exp(uniform) }
     : {
-        g: (u: number) => Math.min(Math.max(u, bounds[0] - 1), bounds[1] - 1),
-        dg: (u: number) => (u < bounds[1] - 1 && u > bounds[0] - 1 ? 1 : 0),
+        g: (uniform: number) => Math.min(Math.max(uniform, bounds[0] - 1), bounds[1] - 1),
+        dg: (uniform: number) => (uniform < bounds[1] - 1 && uniform > bounds[0] - 1 ? 1 : 0),
       };
 
 /**
@@ -315,59 +329,82 @@ export const calibrate = (
   totals: ArrayLike<number>,
   options: CalibrateOptions = {},
 ): Result.Result<Float64Array, NotConvergedError | Linalg.SingularMatrixError> => {
-  const { cols: k, rows: n } = design;
-  require(weights.length === n, `weights needs ${n} entries, got ${weights.length}`);
-  require(totals.length === k, `totals needs ${k} entries, got ${totals.length}`);
+  const { cols, rows } = design;
+  require(weights.length === rows, `weights needs ${rows} entries, got ${weights.length}`);
+  require(totals.length === cols, `totals needs ${cols} entries, got ${totals.length}`);
   const tolerance = options.tolerance ?? 1e-10;
   const maxIterations = options.maxIterations ?? 1000;
-  const f = calfun(options.method ?? "linear", options.bounds ?? [-Infinity, Infinity]);
-  const w = Float64Array.from(weights);
-  const x = (i: number, j: number) => design.data[i * k + j] ?? 0;
-  const indices = Array.range(0, n - 1);
-  const columns = Array.range(0, k - 1);
-  const sampleTotals = Array.map(columns, (j) =>
-    Array.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * x(i, j)),
+  const calfunResult = calfun(options.method ?? "linear", options.bounds ?? [-Infinity, Infinity]);
+  const values = Float64Array.from(weights);
+  const callback = (row: number, right: number) => design.data[row * cols + right] ?? 0;
+  const indices = Array.range(0, rows - 1);
+  const columns = Array.range(0, cols - 1);
+  const sampleTotals = Array.map(columns, (column) =>
+    Array.reduce(
+      indices,
+      0,
+      (total, index) => total + (values[index] ?? 0) * callback(index, column),
+    ),
   );
-  const misfit = (g: Float64Array) =>
+  const misfit = (gradient: Float64Array) =>
     Array.map(
       columns,
-      (j) =>
-        (totals[j] ?? 0) -
-        (sampleTotals[j] ?? 0) -
-        Array.reduce(indices, 0, (s, i) => s + (w[i] ?? 0) * (g[i] ?? 0) * x(i, j)),
+      (column) =>
+        (totals[column] ?? 0) -
+        (sampleTotals[column] ?? 0) -
+        Array.reduce(
+          indices,
+          0,
+          (total, index) =>
+            total + (values[index] ?? 0) * (gradient[index] ?? 0) * callback(index, column),
+        ),
     );
   const evaluate = (lambda: ReadonlyArray<number>) => {
-    const u = Float64Array.from(indices, (i) =>
-      Array.reduce(columns, 0, (s, j) => s + x(i, j) * (lambda[j] ?? 0)),
+    const upper = Float64Array.from(indices, (row) =>
+      Array.reduce(
+        columns,
+        0,
+        (total, column) => total + callback(row, column) * (lambda[column] ?? 0),
+      ),
     );
-    return { g: Float64Array.from(u, f.g), dg: Float64Array.from(u, f.dg) };
+    return {
+      g: Float64Array.from(upper, calfunResult.g),
+      dg: Float64Array.from(upper, calfunResult.dg),
+    };
   };
-  const achieved = (m: ReadonlyArray<number>) =>
-    Math.max(...Array.map(m, (v, j) => Math.abs(v) / (1 + Math.abs(totals[j] ?? 0))));
+  const achieved = (size: ReadonlyArray<number>) =>
+    Math.max(
+      ...Array.map(size, (value, index) => Math.abs(value) / (1 + Math.abs(totals[index] ?? 0))),
+    );
   const step = (
     lambda: ReadonlyArray<number>,
     iteration: number,
   ): Result.Result<Float64Array, NotConvergedError | Linalg.SingularMatrixError> => {
-    const { dg, g } = evaluate(lambda);
-    const t = Linalg.make(
-      k,
-      k,
-      Float64Array.from({ length: k * k }, (_, at) =>
+    const { dg, g: gradient } = evaluate(lambda);
+    const linalg = Linalg.make(
+      cols,
+      cols,
+      Float64Array.from({ length: cols * cols }, (_, at) =>
         Array.reduce(
           indices,
           0,
-          (s, i) => s + (w[i] ?? 0) * (dg[i] ?? 0) * x(i, Math.floor(at / k)) * x(i, at % k),
+          (total, index) =>
+            total +
+            (values[index] ?? 0) *
+              (dg[index] ?? 0) *
+              callback(index, Math.floor(at / cols)) *
+              callback(index, at % cols),
         ),
       ),
     );
-    const solved = Linalg.solve(t, misfit(g));
+    const solved = Linalg.solve(linalg, misfit(gradient));
     if (Result.isFailure(solved))
       return Result.fail(new Linalg.SingularMatrixError({ operation: "Survey.calibrate" }));
-    const next = Array.map(lambda, (l, j) => l + (solved.success[j] ?? 0));
+    const next = Array.map(lambda, (level, index) => level + (solved.success[index] ?? 0));
     const after = evaluate(next);
     const left = achieved(misfit(after.g));
     if (left < tolerance)
-      return Result.succeed(Float64Array.from(w, (wi, i) => wi * (1 + (after.g[i] ?? 0))));
+      return Result.succeed(Float64Array.from(values, (wi, row) => wi * (1 + (after.g[row] ?? 0))));
     if (iteration >= maxIterations) {
       return Result.fail(
         new NotConvergedError({
@@ -381,7 +418,7 @@ export const calibrate = (
     return step(next, iteration + 1);
   };
   return step(
-    Array.makeBy(k, () => 0),
+    Array.makeBy(cols, () => 0),
     1,
   );
 };
@@ -402,8 +439,8 @@ export const calibrate = (
  */
 export const effectiveSampleSize = (weights: ArrayLike<number>): number => {
   const ws = globalThis.Array.from(weights);
-  const total = Array.reduce(ws, 0, (s, w) => s + w);
-  return (total * total) / Array.reduce(ws, 0, (s, w) => s + w * w);
+  const total = Array.reduce(ws, 0, (result, weight) => result + weight);
+  return (total * total) / Array.reduce(ws, 0, (result, weight) => result + weight * weight);
 };
 
 /**
@@ -452,13 +489,14 @@ export const poststratify = (
   checkCategories(index, cells, count, "groups");
   const numerator = new Float64Array(count);
   const denominator = new Float64Array(count);
-  Array.forEach(Array.range(0, cells - 1), (c) => {
-    if (c >= cells) return;
-    const g = index[c] ?? 0;
-    numerator[g] = (numerator[g] ?? 0) + (counts[c] ?? 0) * (values[c] ?? 0);
-    denominator[g] = (denominator[g] ?? 0) + (counts[c] ?? 0);
+  Array.forEach(Array.range(0, cells - 1), (code) => {
+    if (code >= cells) return;
+    const indexEntry = index[code] ?? 0;
+    numerator[indexEntry] =
+      (numerator[indexEntry] ?? 0) + (counts[code] ?? 0) * (values[code] ?? 0);
+    denominator[indexEntry] = (denominator[indexEntry] ?? 0) + (counts[code] ?? 0);
   });
-  return Float64Array.from(numerator, (s, g) => s / (denominator[g] ?? Number.NaN));
+  return Float64Array.from(numerator, (scale, group) => scale / (denominator[group] ?? Number.NaN));
 };
 
 /**
@@ -491,14 +529,19 @@ export const poststratifyDraws = (
   require(counts.length === cells, `counts needs ${cells} entries, got ${counts.length}`);
   const count = groups?.count ?? 1;
   const names =
-    groups?.names ?? (count === 1 ? ["population"] : Array.makeBy(count, (g) => `group[${g}]`));
+    groups?.names ??
+    (count === 1 ? ["population"] : Array.makeBy(count, (index) => `group[${index}]`));
   const total = draws.chains * draws.draws;
   const out = Draws.make(draws.chains, draws.draws, names);
-  Array.forEach(Array.range(0, total - 1), (d) => {
-    if (d >= total) return;
+  Array.forEach(Array.range(0, total - 1), (dimensions) => {
+    if (dimensions >= total) return;
     out.data.set(
-      poststratify(draws.data.subarray(d * cells, (d + 1) * cells), counts, groups),
-      d * count,
+      poststratify(
+        draws.data.subarray(dimensions * cells, (dimensions + 1) * cells),
+        counts,
+        groups,
+      ),
+      dimensions * count,
     );
   });
   return out;

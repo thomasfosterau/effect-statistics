@@ -37,9 +37,9 @@ export class BandwidthError extends Schema.TaggedError<
   }
 }
 
-const spread = (x: ArrayLike<number>): number => {
-  const sd = Math.sqrt(Summary.variance(Summary.moments(x)));
-  const iqr = Summary.interquartileRange(x) / 1.34;
+const spread = (design: ArrayLike<number>): number => {
+  const sd = Math.sqrt(Summary.variance(Summary.moments(design)));
+  const iqr = Summary.interquartileRange(design) / 1.34;
   return Math.min(sd, iqr > 0 ? iqr : sd);
 };
 
@@ -57,7 +57,8 @@ const spread = (x: ArrayLike<number>): number => {
  * @category bandwidths
  * @since 0.3.0
  */
-export const silverman = (x: ArrayLike<number>): number => 0.9 * spread(x) * x.length ** -0.2;
+export const silverman = (design: ArrayLike<number>): number =>
+  0.9 * spread(design) * design.length ** -0.2;
 
 /**
  * Scott's rule of thumb, `1.06 · min(sd, IQR / 1.34) · n^(−1/5)`, as R's
@@ -73,7 +74,8 @@ export const silverman = (x: ArrayLike<number>): number => 0.9 * spread(x) * x.l
  * @category bandwidths
  * @since 0.3.0
  */
-export const scott = (x: ArrayLike<number>): number => 1.06 * spread(x) * x.length ** -0.2;
+export const scott = (design: ArrayLike<number>): number =>
+  1.06 * spread(design) * design.length ** -0.2;
 
 /**
  * Sheather and Jones's bandwidth, as R's `bw.SJ` with its 1000 bins: by
@@ -92,37 +94,41 @@ export const scott = (x: ArrayLike<number>): number => 1.06 * spread(x) * x.leng
  * @since 0.3.0
  */
 export const sheatherJones = (
-  x: ArrayLike<number>,
+  design: ArrayLike<number>,
   method: "ste" | "dpi" = "ste",
 ): Result.Result<number, BandwidthError> => {
-  const n = x.length;
-  const sd = Math.sqrt(Summary.variance(Summary.moments(x)));
-  if (n < 2 || !(sd > 0))
+  const count = design.length;
+  const sd = Math.sqrt(Summary.variance(Summary.moments(design)));
+  if (count < 2 || !(sd > 0))
     return Result.fail(new BandwidthError({ reason: "needs two distinct values" }));
-  const pairs = Kernel.pairCounts(x, 1000);
-  const sdh = (h: number) => Kernel.phi(n, pairs, h, 4);
-  const tdh = (h: number) => Kernel.phi(n, pairs, h, 6);
-  const scale = Math.min(sd, Summary.interquartileRange(x) / 1.349);
-  const a = 1.24 * scale * n ** (-1 / 7);
-  const b = 1.23 * scale * n ** (-1 / 9);
-  const c1 = 1 / (2 * Math.sqrt(Math.PI) * n);
-  const td = -tdh(b);
+  const pairs = Kernel.pairCounts(design, 1000);
+  const sdh = (h: number) => Kernel.phi(count, pairs, h, 4);
+  const tdh = (h: number) => Kernel.phi(count, pairs, h, 6);
+  const scale = Math.min(sd, Summary.interquartileRange(design) / 1.349);
+  const firstProduct = 1.24 * scale * count ** (-1 / 7);
+  const secondProduct = 1.23 * scale * count ** (-1 / 9);
+  const c1 = 1 / (2 * Math.sqrt(Math.PI) * count);
+  const td = -tdh(secondProduct);
   if (!(Number.isFinite(td) && td > 0)) {
     return Result.fail(new BandwidthError({ reason: "the sample is too sparse" }));
   }
-  if (method === "dpi") return Result.succeed((c1 / sdh((2.394 / (n * td)) ** (1 / 7))) ** 0.2);
-  const alpha2 = 1.357 * (sdh(a) / td) ** (1 / 7);
+  if (method === "dpi") return Result.succeed((c1 / sdh((2.394 / (count * td)) ** (1 / 7))) ** 0.2);
+  const alpha2 = 1.357 * (sdh(firstProduct) / td) ** (1 / 7);
   const equation = (h: number) => (c1 / sdh(alpha2 * h ** (5 / 7))) ** 0.2 - h;
-  const hmax = 1.144 * scale * n ** -0.2;
+  const hmax = 1.144 * scale * count ** -0.2;
   // Widen the bracket as R does, alternately up and down.
   const [lower, upper] = Array.reduce(
     Array.range(1, 99),
     [0.1 * hmax, hmax] as const,
-    ([lo, hi], i): readonly [number, number] =>
-      equation(lo) * equation(hi) > 0 ? (i % 2 === 1 ? [lo, hi * 1.2] : [lo / 1.2, hi]) : [lo, hi],
+    ([lo, hi], row): readonly [number, number] =>
+      equation(lo) * equation(hi) > 0
+        ? row % 2 === 1
+          ? [lo, hi * 1.2]
+          : [lo / 1.2, hi]
+        : [lo, hi],
   );
   return Result.mapError(
-    Result.map(Roots.brent(equation, lower, upper, { tolerance: 1e-14 }), (r) => r.root),
+    Result.map(Roots.brent(equation, lower, upper, { tolerance: 1e-14 }), (root) => root.root),
     () => new BandwidthError({ reason: "no bandwidth solves the equation" }),
   );
 };
@@ -179,6 +185,6 @@ export const density2 = (
     vx * f2,
     cxy * f2,
     vy * f2,
-    Float64Array.from(Array.flatten(Array.map(points, ([x, y]) => [x, y]))),
+    Float64Array.from(Array.flatten(Array.map(points, ([value, response]) => [value, response]))),
   );
 };

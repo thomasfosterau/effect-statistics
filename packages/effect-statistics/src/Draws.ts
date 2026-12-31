@@ -115,10 +115,10 @@ export const fromRows = (
   parameters: ReadonlyArray<string>,
   rows: ReadonlyArray<ArrayLike<number>>,
 ): Draws => {
-  const k = parameters.length;
-  require(Array.every(rows, (r) => r.length === k), `every row needs ${k} values`);
-  const data = new Float64Array(rows.length * k);
-  Array.forEach(rows, (r, i) => data.set(globalThis.Array.from(r), i * k));
+  const length = parameters.length;
+  require(Array.every(rows, (row) => row.length === length), `every row needs ${length} values`);
+  const data = new Float64Array(rows.length * length);
+  Array.forEach(rows, (row, index) => data.set(globalThis.Array.from(row), index * length));
   return make(1, rows.length, parameters, data);
 };
 
@@ -141,21 +141,21 @@ export const fromChains = (
   parameters: ReadonlyArray<string>,
   chains: ReadonlyArray<ReadonlyArray<ArrayLike<number>>>,
 ): Draws => {
-  const k = parameters.length;
-  const n = chains[0]?.[0]?.length ?? 0;
+  const length = parameters.length;
+  const count = chains[0]?.[0]?.length ?? 0;
   require(Array.every(
     chains,
-    (c) => c.length === k && Array.every(c, (col) => col.length === n),
-  ), `every chain needs ${k} columns of ${n} draws`);
-  const d = make(chains.length, n, parameters);
-  Array.forEach(chains, (c, ci) =>
-    Array.forEach(c, (col, p) =>
-      Array.forEach(Array.range(0, n - 1), (i) => {
-        d.data[(ci * n + i) * k + p] = col[i] ?? 0;
+    (chain) => chain.length === length && Array.every(chain, (col) => col.length === count),
+  ), `every chain needs ${length} columns of ${count} draws`);
+  const draws = make(chains.length, count, parameters);
+  Array.forEach(chains, (chain, ci) =>
+    Array.forEach(chain, (col, index) =>
+      Array.forEach(Array.range(0, count - 1), (row) => {
+        draws.data[(ci * count + row) * length + index] = col[row] ?? 0;
       }),
     ),
   );
-  return d;
+  return draws;
 };
 
 /**
@@ -178,43 +178,49 @@ export const concat = (parts: ReadonlyArray<Draws>, along: "draws" | "chains" = 
   const first = parts[0];
   require(first !== undefined, "needs at least one part");
   const parameters = first?.parameters ?? [];
-  const k = parameters.length;
+  const length = parameters.length;
   require(Array.every(
     parts,
-    (d) => d.parameters.join("\u0000") === parameters.join("\u0000"),
+    (part) => part.parameters.join("\u0000") === parameters.join("\u0000"),
   ), "every part needs the same parameters");
   if (along === "chains") {
-    const n = first?.draws ?? 0;
-    require(Array.every(parts, (d) => d.draws === n), "every part needs the same number of draws");
-    const data = new Float64Array(parts.reduce((s, d) => s + d.data.length, 0));
-    parts.reduce((at, d) => {
-      data.set(d.data, at);
-      return at + d.data.length;
+    const firstDraws = first?.draws ?? 0;
+    require(Array.every(
+      parts,
+      (part) => part.draws === firstDraws,
+    ), "every part needs the same number of draws");
+    const data = new Float64Array(parts.reduce((total, part) => total + part.data.length, 0));
+    parts.reduce((at, part) => {
+      data.set(part.data, at);
+      return at + part.data.length;
     }, 0);
     return make(
-      parts.reduce((s, d) => s + d.chains, 0),
-      n,
+      parts.reduce((total, part) => total + part.chains, 0),
+      firstDraws,
       parameters,
       data,
     );
   }
   const chains = first?.chains ?? 1;
-  require(Array.every(parts, (d) => d.chains === chains), "every part needs the same chains");
-  const draws = parts.reduce((s, d) => s + d.draws, 0);
+  require(Array.every(parts, (part) => part.chains === chains), "every part needs the same chains");
+  const draws = parts.reduce((total, part) => total + part.draws, 0);
   const out = make(chains, draws, parameters);
-  Array.forEach(Array.range(0, chains - 1), (c) =>
-    parts.reduce((at, d) => {
-      out.data.set(d.data.subarray(c * d.draws * k, (c + 1) * d.draws * k), (c * draws + at) * k);
-      return at + d.draws;
+  Array.forEach(Array.range(0, chains - 1), (code) =>
+    parts.reduce((at, part) => {
+      out.data.set(
+        part.data.subarray(code * part.draws * length, (code + 1) * part.draws * length),
+        (code * draws + at) * length,
+      );
+      return at + part.draws;
     }, 0),
   );
   return out;
 };
 
-const indexOf = (d: Draws, parameter: string | number): number => {
-  const i = Predicate.isNumber(parameter) ? parameter : d.parameters.indexOf(parameter);
-  require(i >= 0 && i < d.parameters.length, `no parameter ${parameter}`);
-  return i;
+const indexOf = (draws: Draws, parameter: string | number): number => {
+  const found = Predicate.isNumber(parameter) ? parameter : draws.parameters.indexOf(parameter);
+  require(found >= 0 && found < draws.parameters.length, `no parameter ${parameter}`);
+  return found;
 };
 
 /**
@@ -230,11 +236,14 @@ const indexOf = (d: Draws, parameter: string | number): number => {
  * @category accessors
  * @since 0.2.0
  */
-export const chainsOf = (d: Draws, parameter: string | number): Array<Float64Array> => {
-  const p = indexOf(d, parameter);
-  const k = d.parameters.length;
-  return Array.makeBy(d.chains, (c) =>
-    Float64Array.from({ length: d.draws }, (_, i) => d.data[(c * d.draws + i) * k + p] ?? 0),
+export const chainsOf = (draws: Draws, parameter: string | number): Array<Float64Array> => {
+  const found = indexOf(draws, parameter);
+  const length = draws.parameters.length;
+  return Array.makeBy(draws.chains, (index) =>
+    Float64Array.from(
+      { length: draws.draws },
+      (_, row) => draws.data[(index * draws.draws + row) * length + found] ?? 0,
+    ),
   );
 };
 
@@ -251,14 +260,17 @@ export const chainsOf = (d: Draws, parameter: string | number): Array<Float64Arr
  * @category accessors
  * @since 0.2.0
  */
-export const values = (d: Draws, parameter: string | number): Float64Array => {
-  const p = indexOf(d, parameter);
-  const k = d.parameters.length;
-  return Float64Array.from({ length: d.chains * d.draws }, (_, i) => d.data[i * k + p] ?? 0);
+export const values = (draws: Draws, parameter: string | number): Float64Array => {
+  const found = indexOf(draws, parameter);
+  const length = draws.parameters.length;
+  return Float64Array.from(
+    { length: draws.chains * draws.draws },
+    (_, row) => draws.data[row * length + found] ?? 0,
+  );
 };
 
 /**
- * Applies `f` to each draw's row of parameters, giving draws of a derived
+ * Applies `transform` to each draw's row of parameters, giving draws of a derived
  * quantity (a seat total, a two-party share).
  *
  * @example
@@ -272,14 +284,20 @@ export const values = (d: Draws, parameter: string | number): Float64Array => {
  * @category transforms
  * @since 0.2.0
  */
-export const derive = (d: Draws, name: string, f: (row: Float64Array) => number): Draws => {
-  const k = d.parameters.length;
-  const total = d.chains * d.draws;
+export const derive = (
+  draws: Draws,
+  name: string,
+  transform: (row: Float64Array) => number,
+): Draws => {
+  const length = draws.parameters.length;
+  const total = draws.chains * draws.draws;
   return make(
-    d.chains,
-    d.draws,
+    draws.chains,
+    draws.draws,
     [name],
-    Float64Array.from({ length: total }, (_, i) => f(d.data.subarray(i * k, (i + 1) * k))),
+    Float64Array.from({ length: total }, (_, row) =>
+      transform(draws.data.subarray(row * length, (row + 1) * length)),
+    ),
   );
 };
 
@@ -296,11 +314,11 @@ export const derive = (d: Draws, name: string, f: (row: Float64Array) => number)
  * @category summaries
  * @since 0.2.0
  */
-export const probability = (d: Draws, event: (row: Float64Array) => boolean): number => {
-  const k = d.parameters.length;
-  const total = d.chains * d.draws;
-  const hits = Array.reduce(Array.range(0, total - 1), 0, (s, i) =>
-    event(d.data.subarray(i * k, (i + 1) * k)) ? s + 1 : s,
+export const probability = (draws: Draws, event: (row: Float64Array) => boolean): number => {
+  const length = draws.parameters.length;
+  const total = draws.chains * draws.draws;
+  const hits = Array.reduce(Array.range(0, total - 1), 0, (result, row) =>
+    event(draws.data.subarray(row * length, (row + 1) * length)) ? result + 1 : result,
   );
   return total === 0 ? Number.NaN : hits / total;
 };
@@ -320,19 +338,22 @@ export const probability = (d: Draws, event: (row: Float64Array) => boolean): nu
  * @category summaries
  * @since 0.2.0
  */
-export const countDistribution = (d: Draws, count: (row: Float64Array) => number): Float64Array => {
-  const k = d.parameters.length;
-  const total = d.chains * d.draws;
-  const counts = Array.makeBy(Math.max(total, 1), (i) =>
-    i < total ? count(d.data.subarray(i * k, (i + 1) * k)) : 0,
+export const countDistribution = (
+  draws: Draws,
+  count: (row: Float64Array) => number,
+): Float64Array => {
+  const length = draws.parameters.length;
+  const total = draws.chains * draws.draws;
+  const counts = Array.makeBy(Math.max(total, 1), (row) =>
+    row < total ? count(draws.data.subarray(row * length, (row + 1) * length)) : 0,
   );
   require(Array.every(
     counts,
-    (c) => Number.isInteger(c) && c >= 0,
+    (code) => Number.isInteger(code) && code >= 0,
   ), "counts must be non-negative integers");
   const out = new Float64Array(Math.max(...counts) + 1);
-  Array.forEach(counts.slice(0, total), (c) => {
-    out[c] = (out[c] ?? 0) + 1 / total;
+  Array.forEach(counts.slice(0, total), (code) => {
+    out[code] = (out[code] ?? 0) + 1 / total;
   });
   return out;
 };
@@ -361,13 +382,13 @@ export type IntervalKind = "central" | "hdi";
  * @since 0.2.0
  */
 export const interval = (
-  d: Draws,
+  draws: Draws,
   parameter: string | number,
   level = 0.9,
   kind: IntervalKind = "central",
 ): readonly [number, number] => {
   require(level > 0 && level < 1, "level must be in (0, 1)");
-  const sorted = Summary.sortedCopy(values(d, parameter));
+  const sorted = Summary.sortedCopy(values(draws, parameter));
   return kind === "hdi"
     ? Kernel.hdi(sorted, level)
     : [
@@ -392,8 +413,8 @@ export const interval = (
  * @category diagnostics
  * @since 0.2.0
  */
-export const rhat = (d: Draws, parameter: string | number): number => {
-  const chains = Kernel.split(chainsOf(d, parameter));
+export const rhat = (draws: Draws, parameter: string | number): number => {
+  const chains = Kernel.split(chainsOf(draws, parameter));
   return Math.max(
     Kernel.rhatBasic(Kernel.rankNormalise(chains)),
     Kernel.rhatBasic(Kernel.rankNormalise(Kernel.fold(chains))),
@@ -415,8 +436,8 @@ export const rhat = (d: Draws, parameter: string | number): number => {
  * @category diagnostics
  * @since 0.2.0
  */
-export const essBulk = (d: Draws, parameter: string | number): number =>
-  Kernel.essBasic(Kernel.rankNormalise(Kernel.split(chainsOf(d, parameter))));
+export const essBulk = (draws: Draws, parameter: string | number): number =>
+  Kernel.essBasic(Kernel.rankNormalise(Kernel.split(chainsOf(draws, parameter))));
 
 /**
  * The tail effective sample size: the smaller of those of the 5% and 95%
@@ -433,8 +454,8 @@ export const essBulk = (d: Draws, parameter: string | number): number =>
  * @category diagnostics
  * @since 0.2.0
  */
-export const essTail = (d: Draws, parameter: string | number): number => {
-  const chains = chainsOf(d, parameter);
+export const essTail = (draws: Draws, parameter: string | number): number => {
+  const chains = chainsOf(draws, parameter);
   return Math.min(
     Kernel.essBasic(Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(chains, 0.05)))),
     Kernel.essBasic(Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(chains, 0.95)))),
@@ -457,11 +478,13 @@ export const essTail = (d: Draws, parameter: string | number): number => {
  * @category diagnostics
  * @since 0.2.0
  */
-export const mcseMean = (d: Draws, parameter: string | number): number => {
-  const chains = chainsOf(d, parameter);
-  const all = values(d, parameter);
-  const m = Summary.accumulate(all);
-  return Math.sqrt(m.m2 / (all.length - 1)) / Math.sqrt(Kernel.essBasic(Kernel.split(chains)));
+export const mcseMean = (draws: Draws, parameter: string | number): number => {
+  const chains = chainsOf(draws, parameter);
+  const all = values(draws, parameter);
+  const accumulated = Summary.accumulate(all);
+  return (
+    Math.sqrt(accumulated.m2 / (all.length - 1)) / Math.sqrt(Kernel.essBasic(Kernel.split(chains)))
+  );
 };
 
 /**
@@ -514,21 +537,21 @@ export type ParameterSummary = typeof ParameterSummary.Type;
  * @category summaries
  * @since 0.2.0
  */
-export const summarise = (d: Draws): Array<ParameterSummary> =>
-  Array.map(d.parameters, (parameter) => {
-    const all = values(d, parameter);
-    const m = Summary.accumulate(all);
+export const summarise = (draws: Draws): Array<ParameterSummary> =>
+  Array.map(draws.parameters, (parameter) => {
+    const all = values(draws, parameter);
+    const accumulated = Summary.accumulate(all);
     const sorted = Summary.sortedCopy(all);
     return {
       parameter,
-      mean: m.mean,
-      standardDeviation: Math.sqrt(m.m2 / (all.length - 1)),
+      mean: accumulated.mean,
+      standardDeviation: Math.sqrt(accumulated.m2 / (all.length - 1)),
       q5: Summary.quantileSorted(sorted, 0.05, 7),
       median: Summary.quantileSorted(sorted, 0.5, 7),
       q95: Summary.quantileSorted(sorted, 0.95, 7),
-      rhat: rhat(d, parameter),
-      essBulk: essBulk(d, parameter),
-      essTail: essTail(d, parameter),
-      mcseMean: mcseMean(d, parameter),
+      rhat: rhat(draws, parameter),
+      essBulk: essBulk(draws, parameter),
+      essTail: essTail(draws, parameter),
+      mcseMean: mcseMean(draws, parameter),
     };
   });

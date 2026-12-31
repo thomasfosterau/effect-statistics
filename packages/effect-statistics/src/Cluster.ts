@@ -84,23 +84,26 @@ export interface KMeans {
  * @since 0.3.0
  */
 export const kMeans = (
-  x: Linalg.Matrix,
-  k: number,
+  matrix: Linalg.Matrix,
+  count: number,
   options: KMeansOptions = {},
 ): Result.Result<KMeans, NotConvergedError> => {
-  const { rows: n, cols: d } = x;
-  require(Number.isInteger(k) && k >= 1 && k <= n, "kMeans", `k must be 1 to ${n}`);
+  const { rows, cols } = matrix;
+  require(Number.isInteger(count) &&
+    count >= 1 &&
+    count <= rows, "kMeans", `k must be 1 to ${rows}`);
   const maxIterations = options.maxIterations ?? 300;
   const starts = Option.match(Option.fromUndefinedOr(options.init), {
     onSome: (init) => {
-      require(init.rows === k && init.cols === d, "kMeans", `init must be ${k} × ${d}`);
+      require(init.rows === count &&
+        init.cols === cols, "kMeans", `init must be ${count} × ${cols}`);
       return [init.data];
     },
     onNone: () =>
       Option.match(Option.fromUndefinedOr(options.source), {
         onSome: (source) =>
           Array.makeBy(Math.max(1, options.restarts ?? 10), () =>
-            Kernel.plusPlus(x.data, n, d, k, source),
+            Kernel.plusPlus(matrix.data, rows, cols, count, source),
           ),
         onNone: () => {
           throw new Linalg.DimensionError({
@@ -110,11 +113,13 @@ export const kMeans = (
         },
       }),
   });
-  const runs = Array.map(starts, (start) => Kernel.lloyd(x.data, n, d, start, k, maxIterations));
+  const runs = Array.map(starts, (start) =>
+    Kernel.lloyd(matrix.data, rows, cols, start, count, maxIterations),
+  );
   const best = Array.reduce(
     runs,
-    runs[0] ?? Kernel.lloyd(x.data, n, d, new Float64Array(k * d), k, 0),
-    (b, r) => (r.inertia < b.inertia ? r : b),
+    runs[0] ?? Kernel.lloyd(matrix.data, rows, cols, new Float64Array(count * cols), count, 0),
+    (accumulated, run) => (run.inertia < accumulated.inertia ? run : accumulated),
   );
   if (!best.converged) {
     return Result.fail(
@@ -127,7 +132,7 @@ export const kMeans = (
     );
   }
   return Result.succeed({
-    centres: Linalg.make(k, d, best.centres),
+    centres: Linalg.make(count, cols, best.centres),
     labels: best.labels,
     sizes: best.sizes,
     inertia: best.inertia,
@@ -155,9 +160,9 @@ export interface Ckmeans {
 /**
  * Optimal k-means in one dimension (Wang and Song's Ckmeans.1d.dp, as
  * simple-statistics' `ckmeans`): the partition of the sorted values into
- * `k` runs with the least within-cluster sum of squares, found exactly by
+ * `count` runs with the least within-cluster sum of squares, found exactly by
  * dynamic programming in `O(k n log n)`. Gives fewer clusters when there
- * are fewer distinct values. Throws a `DimensionError` for a `k` below 1,
+ * are fewer distinct values. Throws a `DimensionError` for a `count` below 1,
  * no values, or a value that is not finite.
  *
  * @example
@@ -170,42 +175,47 @@ export interface Ckmeans {
  * @category one-dimensional
  * @since 0.3.0
  */
-export const ckmeans = (values: ArrayLike<number>, k: number): Ckmeans => {
-  const n = values.length;
-  require(n >= 1 &&
-    Number.isInteger(k) &&
-    k >= 1, "ckmeans", "needs values and a positive integer k");
+export const ckmeans = (values: ArrayLike<number>, count: number): Ckmeans => {
+  const valuesLength = values.length;
+  require(valuesLength >= 1 &&
+    Number.isInteger(count) &&
+    count >= 1, "ckmeans", "needs values and a positive integer k");
   require(Array.every(
     globalThis.Array.from(values),
     Number.isFinite,
   ), "ckmeans", "values must be finite");
   const order = Array.sort(
-    Array.makeBy(n, (i) => i),
-    Order.mapInput(Order.Number, (i: number) => values[i] ?? 0),
+    Array.makeBy(valuesLength, (row) => row),
+    Order.mapInput(Order.Number, (row: number) => values[row] ?? 0),
   );
-  const sorted = Float64Array.from(order, (i) => values[i] ?? 0);
-  const distinct = Array.reduce(Array.range(1, n - 1), 1, (c, i) =>
-    i < n && sorted[i] !== sorted[i - 1] ? c + 1 : c,
+  const sorted = Float64Array.from(order, (row) => values[row] ?? 0);
+  const distinct = Array.reduce(Array.range(1, valuesLength - 1), 1, (total, row) =>
+    row < valuesLength && sorted[row] !== sorted[row - 1] ? total + 1 : total,
   );
-  const m = Math.min(k, distinct);
-  const { starts } = Kernel.ckmeans(sorted, m);
-  const labels = new Int32Array(n);
-  const clusters = Array.makeBy(m, (c) => sorted.subarray(starts[c] ?? 0, starts[c + 1] ?? n));
-  Array.forEach(clusters, (_, c) =>
-    Array.forEach(Array.range(starts[c] ?? 0, (starts[c + 1] ?? n) - 1), (s) => {
-      labels[order[s] ?? 0] = c;
-    }),
+  const smallest = Math.min(count, distinct);
+  const { starts } = Kernel.ckmeans(sorted, smallest);
+  const labels = new Int32Array(valuesLength);
+  const clusters = Array.makeBy(smallest, (index) =>
+    sorted.subarray(starts[index] ?? 0, starts[index + 1] ?? valuesLength),
+  );
+  Array.forEach(clusters, (_, index) =>
+    Array.forEach(
+      Array.range(starts[index] ?? 0, (starts[index + 1] ?? valuesLength) - 1),
+      (scale) => {
+        labels[order[scale] ?? 0] = index;
+      },
+    ),
   );
   const centres = Float64Array.from(
     clusters,
-    (cl) => Array.reduce(cl, 0, (s, v) => s + v) / cl.length,
+    (cl) => Array.reduce(cl, 0, (total, value) => total + value) / cl.length,
   );
   return {
     labels,
     centres,
     sizes: Float64Array.from(clusters, (cl) => cl.length),
-    withinSumOfSquares: Float64Array.from(clusters, (cl, c) =>
-      Array.reduce(cl, 0, (s, v) => s + (v - (centres[c] ?? 0)) ** 2),
+    withinSumOfSquares: Float64Array.from(clusters, (cl, index) =>
+      Array.reduce(cl, 0, (total, value) => total + (value - (centres[index] ?? 0)) ** 2),
     ),
     bounds: Array.map(
       clusters,
@@ -282,40 +292,42 @@ export interface Mixture {
   readonly iterations: number;
 }
 
-const parameterCount = (type: CovarianceType, k: number, d: number): number => {
+const parameterCount = (type: CovarianceType, count: number, dimensions: number): number => {
   const covariance = {
-    full: (k * d * (d + 1)) / 2,
-    tied: (d * (d + 1)) / 2,
-    diag: k * d,
-    spherical: k,
+    full: (count * dimensions * (dimensions + 1)) / 2,
+    tied: (dimensions * (dimensions + 1)) / 2,
+    diag: count * dimensions,
+    spherical: count,
   }[type];
-  return covariance + k * d + k - 1;
+  return covariance + count * dimensions + count - 1;
 };
 
 const fromHard = (
-  x: Linalg.Matrix,
-  k: number,
+  matrix: Linalg.Matrix,
+  count: number,
   labels: Int32Array,
   type: CovarianceType,
   reg: number,
 ): Kernel.Mixture => {
-  const resp = new Float64Array(x.rows * k);
-  Array.forEach(Array.range(0, x.rows - 1), (i) => {
-    resp[i * k + (labels[i] ?? 0)] = 1;
+  const resp = new Float64Array(matrix.rows * count);
+  Array.forEach(Array.range(0, matrix.rows - 1), (row) => {
+    resp[row * count + (labels[row] ?? 0)] = 1;
   });
-  return Kernel.maximise(x.data, x.rows, x.cols, resp, k, type, reg);
+  return Kernel.maximise(matrix.data, matrix.rows, matrix.cols, resp, count, type, reg);
 };
 
-const fromStart = (start: MixtureStart, k: number, d: number): Kernel.Mixture => {
-  require(start.weights.length === k &&
-    start.means.rows === k &&
-    start.means.cols === d &&
+const fromStart = (start: MixtureStart, count: number, dimensions: number): Kernel.Mixture => {
+  require(start.weights.length === count &&
+    start.means.rows === count &&
+    start.means.cols === dimensions &&
     start.covariances.length ===
-      k, "gaussianMixture", `init needs ${k} weights, a ${k} × ${d} matrix of means and ${k} covariances`);
-  const covariances = new Float64Array(k * d * d);
-  Array.forEach(start.covariances, (c, i) => {
-    require(c.rows === d && c.cols === d, "gaussianMixture", `each covariance must be ${d} × ${d}`);
-    covariances.set(c.data, i * d * d);
+      count, "gaussianMixture", `init needs ${count} weights, a ${count} × ${dimensions} matrix of means and ${count} covariances`);
+  const covariances = new Float64Array(count * dimensions * dimensions);
+  Array.forEach(start.covariances, (covariance, index) => {
+    require(covariance.rows === dimensions &&
+      covariance.cols ===
+        dimensions, "gaussianMixture", `each covariance must be ${dimensions} × ${dimensions}`);
+    covariances.set(covariance.data, index * dimensions * dimensions);
   });
   return {
     weights: Float64Array.from(start.weights),
@@ -325,11 +337,11 @@ const fromStart = (start: MixtureStart, k: number, d: number): Kernel.Mixture =>
 };
 
 /**
- * Fits a mixture of `k` Gaussians by EM, as scikit-learn's
+ * Fits a mixture of `count` Gaussians by EM, as scikit-learn's
  * `GaussianMixture`. Fails with a `NotConvergedError` when EM runs out of
  * iterations, or a `Linalg.NotPositiveDefiniteError` when a covariance
  * collapses (raise `regularisation`). Throws a `DimensionError` for a bad
- * `k` or `init`, or neither `init` nor `source`.
+ * `count` or `init`, or neither `init` nor `source`.
  *
  * @example
  * ```ts
@@ -351,27 +363,29 @@ const fromStart = (start: MixtureStart, k: number, d: number): Kernel.Mixture =>
  * @since 0.3.0
  */
 export const gaussianMixture = (
-  x: Linalg.Matrix,
-  k: number,
+  matrix: Linalg.Matrix,
+  count: number,
   options: MixtureOptions = {},
 ): Result.Result<Mixture, NotConvergedError | Linalg.NotPositiveDefiniteError> => {
-  const { rows: n, cols: d } = x;
-  require(Number.isInteger(k) && k >= 1 && k <= n, "gaussianMixture", `k must be 1 to ${n}`);
+  const { rows, cols } = matrix;
+  require(Number.isInteger(count) &&
+    count >= 1 &&
+    count <= rows, "gaussianMixture", `k must be 1 to ${rows}`);
   const type = options.covariance ?? "full";
   const reg = options.regularisation ?? 1e-6;
   const start: Result.Result<Kernel.Mixture, NotConvergedError> = Option.match(
     Option.fromUndefinedOr(options.init),
     {
-      onSome: (init) => Result.succeed(fromStart(init, k, d)),
+      onSome: (init) => Result.succeed(fromStart(init, count, cols)),
       onNone: () =>
         Result.map(
-          kMeans(x, k, {
+          kMeans(matrix, count, {
             ...Option.match(Option.fromUndefinedOr(options.source), {
               onSome: (source) => ({ source, restarts: 1 }),
               onNone: () => ({}),
             }),
           }),
-          (fit) => fromHard(x, k, fit.labels, type, reg),
+          (fit) => fromHard(matrix, count, fit.labels, type, reg),
         ),
     },
   );
@@ -379,11 +393,11 @@ export const gaussianMixture = (
   return Result.flatMap(start, (mixture): Outcome =>
     Option.match(
       Kernel.em(
-        x.data,
-        n,
-        d,
+        matrix.data,
+        rows,
+        cols,
         mixture,
-        k,
+        count,
         type,
         reg,
         options.tolerance ?? 1e-8,
@@ -402,26 +416,30 @@ export const gaussianMixture = (
               }),
             );
           }
-          const responsibilities = Linalg.make(n, k, fit.responsibilities);
-          const parameters = parameterCount(type, k, d);
+          const responsibilities = Linalg.make(rows, count, fit.responsibilities);
+          const parameters = parameterCount(type, count, cols);
           return Result.succeed({
             covarianceType: type,
             weights: fit.mixture.weights,
-            means: Linalg.make(k, d, fit.mixture.means),
-            covariances: Array.makeBy(k, (c) =>
-              Linalg.make(d, d, fit.mixture.covariances.slice(c * d * d, (c + 1) * d * d)),
+            means: Linalg.make(count, cols, fit.mixture.means),
+            covariances: Array.makeBy(count, (index) =>
+              Linalg.make(
+                cols,
+                cols,
+                fit.mixture.covariances.slice(index * cols * cols, (index + 1) * cols * cols),
+              ),
             ),
             responsibilities,
-            labels: Int32Array.from({ length: n }, (_, i) =>
-              Array.reduce(Array.range(0, k - 1), 0, (best, c) =>
-                Linalg.get(responsibilities, i, c) > Linalg.get(responsibilities, i, best)
-                  ? c
+            labels: Int32Array.from({ length: rows }, (_, row) =>
+              Array.reduce(Array.range(0, count - 1), 0, (best, code) =>
+                Linalg.get(responsibilities, row, code) > Linalg.get(responsibilities, row, best)
+                  ? code
                   : best,
               ),
             ),
             logLikelihood: fit.logLikelihood,
             aic: -2 * fit.logLikelihood + 2 * parameters,
-            bic: -2 * fit.logLikelihood + parameters * Math.log(n),
+            bic: -2 * fit.logLikelihood + parameters * Math.log(rows),
             iterations: fit.iterations,
           });
         },

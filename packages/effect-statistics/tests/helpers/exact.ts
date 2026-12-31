@@ -7,9 +7,9 @@ const hashed = (rows: number, cols = rows) =>
   Linalg.make(
     rows,
     cols,
-    Float64Array.from({ length: rows * cols }, (_, i) => {
-      const x = Math.sin(i + 1) * 43758.5453;
-      return x - Math.floor(x) - 0.5;
+    Float64Array.from({ length: rows * cols }, (_, row) => {
+      const product = Math.sin(row + 1) * 43758.5453;
+      return product - Math.floor(product) - 0.5;
     }),
   );
 
@@ -19,33 +19,33 @@ const hashed = (rows: number, cols = rows) =>
  * inverse must equal the solve for that column of the identity.
  */
 export const assertExactLu = (): void => {
-  const n = 37;
-  const a = hashed(n);
-  const x = assertSuccess(
+  const count = 37;
+  const matrix = hashed(count);
+  const assertSuccessResult = assertSuccess(
     Linalg.solve(
-      a,
-      Float64Array.from({ length: n }, (_, i) => Math.cos(i)),
+      matrix,
+      Float64Array.from({ length: count }, (_, row) => Math.cos(row)),
     ),
   );
-  assert.strictEqual(Linalg.determinant(a), -199.29207215863266);
+  assert.strictEqual(Linalg.determinant(matrix), -199.29207215863266);
   assert.strictEqual(
-    x.reduce((s, v) => s + v, 0),
+    assertSuccessResult.reduce((total, value) => total + value, 0),
     2.0111109073293028,
   );
-  const inverse = assertSuccess(Linalg.inverse(a)).data;
+  const inverse = assertSuccess(Linalg.inverse(matrix)).data;
   assert.strictEqual(
-    inverse.reduce((s, v) => s + v, 0),
+    inverse.reduce((total, value) => total + value, 0),
     -0.3173785254572062,
   );
   const column = assertSuccess(
     Linalg.solve(
-      a,
-      Float64Array.from({ length: n }, (_, i) => (i === 5 ? 1 : 0)),
+      matrix,
+      Float64Array.from({ length: count }, (_, row) => (row === 5 ? 1 : 0)),
     ),
   );
   assert.deepStrictEqual(
     column,
-    Float64Array.from({ length: n }, (_, i) => inverse[i * n + 5] ?? Number.NaN),
+    Float64Array.from({ length: count }, (_, row) => inverse[row * count + 5] ?? Number.NaN),
   );
 };
 
@@ -54,39 +54,40 @@ export const assertExactLu = (): void => {
  * exact bits trunk's unblocked JS factorisation gives.
  */
 export const assertExactCholesky = (): void => {
-  const n = 53;
-  const a = hashed(n);
-  const s = Linalg.multiply(Linalg.transpose(a), a);
+  const count = 53;
+  const firstMatrix = hashed(count);
+  const secondMatrix = Linalg.multiply(Linalg.transpose(firstMatrix), firstMatrix);
   const spd = Linalg.make(
-    n,
-    n,
-    s.data.map((v, k) => (k % (n + 1) === 0 ? v + 1 : v)),
+    count,
+    count,
+    secondMatrix.data.map((datum, index) => (index % (count + 1) === 0 ? datum + 1 : datum)),
   );
-  const c = assertSuccess(Linalg.cholesky(spd));
+  const cholesky = assertSuccess(Linalg.cholesky(spd));
   assert.strictEqual(
-    c.lower.data.reduce((t, v) => t + v, 0),
+    cholesky.lower.data.reduce((total, datum) => total + datum, 0),
     118.86418736875773,
   );
-  assert.strictEqual(c.logDeterminant, 68.87666354776654);
+  assert.strictEqual(cholesky.logDeterminant, 68.87666354776654);
 };
 
-const sum = (x: ArrayLike<number>) => Array.from(x).reduce((s, v) => s + v, 0);
+const sum = (design: ArrayLike<number>) =>
+  Array.from(design).reduce((total, value) => total + value, 0);
 
 /**
  * A 211 × 23 QR and least-squares fit (large enough for the SIMD path),
  * against the exact bits trunk's JS reflections give.
  */
 export const assertExactQr = (): void => {
-  const a = hashed(211, 23);
+  const firstMatrix = hashed(211, 23);
   const fit = assertSuccess(
     Linalg.leastSquares(
-      a,
-      Float64Array.from({ length: 211 }, (_, i) => Math.cos(i)),
+      firstMatrix,
+      Float64Array.from({ length: 211 }, (_, row) => Math.cos(row)),
     ),
   );
-  const { q, r } = Linalg.qr(a);
+  const { q: secondMatrix, r: thirdMatrix } = Linalg.qr(firstMatrix);
   assert.deepStrictEqual(
-    [sum(fit.solution), fit.residualSumOfSquares, sum(q.data), sum(r.data)],
+    [sum(fit.solution), fit.residualSumOfSquares, sum(secondMatrix.data), sum(thirdMatrix.data)],
     [0.9779548905260804, 91.98749894068787, 0.10705980554372578, -32.68418001792897],
   );
 };
@@ -96,21 +97,22 @@ export const assertExactQr = (): void => {
  * against the bits the row-by-row JS rotations give.
  */
 export const assertExactEigen = (): void => {
-  const n = 37;
-  const h = hashed(n).data;
-  const a = Linalg.make(
-    n,
-    n,
+  const count = 37;
+  const data = hashed(count).data;
+  const linalg = Linalg.make(
+    count,
+    count,
     Float64Array.from(
-      { length: n * n },
-      (_, k) => (h[k] ?? 0) + (h[(k % n) * n + Math.floor(k / n)] ?? 0),
+      { length: count * count },
+      (_, index) =>
+        (data[index] ?? 0) + (data[(index % count) * count + Math.floor(index / count)] ?? 0),
     ),
   );
-  const e = Linalg.eigenSymmetric(a);
+  const eigen = Linalg.eigenSymmetric(linalg);
   assert.deepStrictEqual(
-    [sum(e.values), sum(e.vectors.data), sum(e.vectors.data.map(Math.abs))],
+    [sum(eigen.values), sum(eigen.vectors.data), sum(eigen.vectors.data.map(Math.abs))],
     [1.344573370508268, 2.408625484648364, 181.13281836932094],
   );
   // The same QL on the same tridiagonal form, without the rotations.
-  assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(a), e.values);
+  assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(linalg), eigen.values);
 };

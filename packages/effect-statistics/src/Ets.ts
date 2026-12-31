@@ -102,10 +102,10 @@ export interface Forecast {
 
 const LOW = 1e-4;
 const HIGH = 1 - 1e-4;
-const logistic = (x: number) => 1 / (1 + Math.exp(-x));
-const logit = (p: number) => Math.log(p / (1 - p));
-const bounded = (x: number, low: number, high: number) => low + (high - low) * logistic(x);
-const unbounded = (v: number, low: number, high: number) => logit((v - low) / (high - low));
+const logistic = (value: number) => 1 / (1 + Math.exp(-value));
+const logit = (parameters: number) => Math.log(parameters / (1 - parameters));
+const bounded = (value: number, low: number, high: number) => low + (high - low) * logistic(value);
+const unbounded = (value: number, low: number, high: number) => logit((value - low) / (high - low));
 
 interface Layout {
   readonly spec: Kernel.Spec;
@@ -144,49 +144,56 @@ interface Decoded {
   readonly initial: States;
 }
 
-const decode = (l: Layout, x: ArrayLike<number>): Decoded => {
-  const at = (i: number) => x[i] ?? 0;
+const decode = (item: Layout, design: ArrayLike<number>): Decoded => {
+  const at = (row: number) => design[row] ?? 0;
   const alpha = bounded(at(0), LOW, HIGH);
-  const m = l.spec.period;
-  const first = l.level + (l.spec.trend ? 2 : 1);
-  const seasonal = Float64Array.from({ length: m }, (_, i) => (i === 0 ? 0 : at(first + i - 1)));
+  const period = item.spec.period;
+  const first = item.level + (item.spec.trend ? 2 : 1);
+  const seasonal = Float64Array.from({ length: period }, (_, row) =>
+    row === 0 ? 0 : at(first + row - 1),
+  );
   return {
     smoothing: {
       alpha,
-      beta: l.beta < 0 ? 0 : alpha * bounded(at(l.beta), LOW, HIGH),
-      gamma: l.gamma < 0 ? 0 : (1 - alpha) * bounded(at(l.gamma), LOW, HIGH),
-      phi: l.phi < 0 ? 1 : bounded(at(l.phi), 0.8, 0.98),
+      beta: item.beta < 0 ? 0 : alpha * bounded(at(item.beta), LOW, HIGH),
+      gamma: item.gamma < 0 ? 0 : (1 - alpha) * bounded(at(item.gamma), LOW, HIGH),
+      phi: item.phi < 0 ? 1 : bounded(at(item.phi), 0.8, 0.98),
     },
-    initial: { level: at(l.level), trend: l.spec.trend ? at(l.level + 1) : 0, seasonal },
+    initial: { level: at(item.level), trend: item.spec.trend ? at(item.level + 1) : 0, seasonal },
   };
 };
 
-const mean = (y: ArrayLike<number>, from: number, to: number) =>
-  Array.from({ length: to - from }, (_, i) => y[from + i] ?? 0).reduce((s, v) => s + v, 0) /
+const mean = (responses: ArrayLike<number>, from: number, to: number) =>
+  Array.from({ length: to - from }, (_, row) => responses[from + row] ?? 0).reduce(
+    (total, value) => total + value,
+    0,
+  ) /
   (to - from);
 
 /** A starting slope: the change between the first two seasons' means, or the first step. */
-const startingTrend = (y: Float64Array, m: number, base: number) =>
-  m > 0 && y.length >= 2 * m ? (mean(y, m, 2 * m) - base) / m : (y[1] ?? 0) - (y[0] ?? 0);
+const startingTrend = (responses: Float64Array, size: number, base: number) =>
+  size > 0 && responses.length >= 2 * size
+    ? (mean(responses, size, 2 * size) - base) / size
+    : (responses[1] ?? 0) - (responses[0] ?? 0);
 
 /** Starting values: smoothing as statsmodels' defaults, states from the first season or two. */
-const start = (l: Layout, y: Float64Array): Float64Array => {
-  const x = new Float64Array(l.size);
-  const m = l.spec.period;
-  x[0] = unbounded(0.1, LOW, HIGH);
-  if (l.beta >= 0) x[l.beta] = unbounded(0.1, LOW, HIGH);
-  if (l.gamma >= 0) x[l.gamma] = unbounded(0.01 / 0.9, LOW, HIGH);
-  if (l.phi >= 0) x[l.phi] = unbounded(0.95, 0.8, 0.98);
-  const span = m > 0 ? m : Math.min(10, y.length);
-  const base = mean(y, 0, span);
-  const seasonal = Float64Array.from({ length: m }, (_, i) => (y[i] ?? 0) - base);
-  x[l.level] = base + (seasonal[0] ?? 0);
-  if (l.spec.trend) x[l.level + 1] = startingTrend(y, m, base);
-  x.set(
-    seasonal.subarray(1).map((s) => s - (seasonal[0] ?? 0)),
-    l.level + (l.spec.trend ? 2 : 1),
+const start = (item: Layout, responses: Float64Array): Float64Array => {
+  const design = new Float64Array(item.size);
+  const period = item.spec.period;
+  design[0] = unbounded(0.1, LOW, HIGH);
+  if (item.beta >= 0) design[item.beta] = unbounded(0.1, LOW, HIGH);
+  if (item.gamma >= 0) design[item.gamma] = unbounded(0.01 / 0.9, LOW, HIGH);
+  if (item.phi >= 0) design[item.phi] = unbounded(0.95, 0.8, 0.98);
+  const span = period > 0 ? period : Math.min(10, responses.length);
+  const base = mean(responses, 0, span);
+  const seasonal = Float64Array.from({ length: period }, (_, row) => (responses[row] ?? 0) - base);
+  design[item.level] = base + (seasonal[0] ?? 0);
+  if (item.spec.trend) design[item.level + 1] = startingTrend(responses, period, base);
+  design.set(
+    seasonal.subarray(1).map((scale) => scale - (seasonal[0] ?? 0)),
+    item.level + (item.spec.trend ? 2 : 1),
   );
-  return x;
+  return design;
 };
 
 /**
@@ -206,27 +213,27 @@ const start = (l: Layout, y: Float64Array): Float64Array => {
  * @since 0.3.0
  */
 export const fit = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options = {},
 ): Result.Result<Fit, Optimise.NotConvergedError> => {
-  const series = Float64Array.from(y);
-  const n = series.length;
-  const l = layout(options);
-  const errors = new Float64Array(n);
-  const negative = (x: Float64Array) => {
-    const { initial, smoothing } = decode(l, x);
-    Kernel.filter(l.spec, smoothing, initial, series, errors);
-    const sse = errors.reduce((s, e) => s + e * e, 0);
-    const value = (n / 2) * Math.log(sse / n);
+  const series = Float64Array.from(responses);
+  const count = series.length;
+  const layoutResult = layout(options);
+  const errors = new Float64Array(count);
+  const negative = (design: Float64Array) => {
+    const { initial, smoothing } = decode(layoutResult, design);
+    Kernel.filter(layoutResult.spec, smoothing, initial, series, errors);
+    const sse = errors.reduce((total, error) => total + error * error, 0);
+    const value = (count / 2) * Math.log(sse / count);
     return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
   };
   return Result.map(
-    Fitting.minimise(negative, start(l, series), {
+    Fitting.minimise(negative, start(layoutResult, series), {
       gradientTolerance: 1e-6,
       maxIterations: 5000,
       ...options.optimiser,
     }),
-    (x) => evaluate(series, decode(l, x), options),
+    (design) => evaluate(series, decode(layoutResult, design), options),
   );
 };
 
@@ -251,12 +258,12 @@ export const fit = (
  * @since 0.3.0
  */
 export const evaluate = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   parameters: { readonly smoothing: Smoothing; readonly initial: States },
   options: Options = {},
 ): Fit => {
   const { beta, gamma, phi, spec } = layout(options);
-  const n = y.length;
+  const total = responses.length;
   const { initial } = parameters;
   if (initial.seasonal.length !== spec.period)
     throw new RangeError(`Ets.evaluate: needs ${spec.period} initial seasonals`);
@@ -266,10 +273,10 @@ export const evaluate = (
     gamma: gamma < 0 ? 0 : parameters.smoothing.gamma,
     phi: phi < 0 ? 1 : parameters.smoothing.phi,
   };
-  const residuals = new Float64Array(n);
-  const final = Kernel.filter(spec, smoothing, initial, y, residuals);
-  const sigma2 = residuals.reduce((s, e) => s + e * e, 0) / n;
-  const logLikelihood = (-n / 2) * (Math.log(2 * Math.PI * sigma2) + 1);
+  const residuals = new Float64Array(total);
+  const final = Kernel.filter(spec, smoothing, initial, responses, residuals);
+  const sigma2 = residuals.reduce((result, residual) => result + residual * residual, 0) / total;
+  const logLikelihood = (-total / 2) * (Math.log(2 * Math.PI * sigma2) + 1);
   const count = 1 + (beta >= 0 ? 1 : 0) + (gamma >= 0 ? 1 : 0) + (phi >= 0 ? 1 : 0);
   const states = 1 + (spec.trend ? 1 : 0) + spec.period;
   return {
@@ -304,5 +311,8 @@ export const evaluate = (
 export const forecast = (fitted: Fit, horizon: number): Forecast => {
   const { spec } = layout(fitted.options);
   const out = Kernel.forecast(spec, fitted.smoothing, fitted.final, horizon);
-  return { mean: out.mean, variance: out.variance.map((v) => v * fitted.sigma2) };
+  return {
+    mean: out.mean,
+    variance: out.variance.map((varianceEntry) => varianceEntry * fitted.sigma2),
+  };
 };

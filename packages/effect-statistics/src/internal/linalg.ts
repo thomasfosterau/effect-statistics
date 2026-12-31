@@ -17,74 +17,75 @@ const EPS = 2.220446049250313e-16;
  * `a[i, p] · b[p, j]` in order of `p`, so results don't depend on blocking.
  */
 export const matmul = (
-  a: Float64Array,
-  b: Float64Array,
-  m: number,
-  k: number,
-  n: number,
+  matrix: Float64Array,
+  rightHandSide: Float64Array,
+  rows: number,
+  inner: number,
+  columns: number,
   out: Float64Array,
 ): Float64Array => {
-  if (n === 1) return matvec(a, b, m, k, out);
-  const m4 = m - (m % 4);
-  const n4 = n - (n % 4);
+  if (columns === 1) return matvec(matrix, rightHandSide, rows, inner, out);
+  const m4 = rows - (rows % 4);
+  const n4 = columns - (columns % 4);
   // Even a 4 × 4 product is several times faster in WebAssembly, copies included.
-  if (m4 > 0 && n4 > 0 && Simd.matmulBlocks(a, b, k, n, m4, n4, out)) {
-    entries(a, b, k, n, 0, m4, n4, n, out);
-    entries(a, b, k, n, m4, m, 0, n, out);
+  if (m4 > 0 && n4 > 0 && Simd.matmulBlocks(matrix, rightHandSide, inner, columns, m4, n4, out)) {
+    entries(matrix, rightHandSide, inner, columns, 0, m4, n4, columns, out);
+    entries(matrix, rightHandSide, inner, columns, m4, rows, 0, columns, out);
     return out;
   }
   // Columns `j..j+3` of `b`, packed so the micro-kernel reads them contiguously.
-  const panel = new Float64Array(4 * k);
-  for (let j = 0; j < n4; j += 4) {
-    for (let p = 0, q = 0; p < k; p++, q += 4) {
-      const r = p * n + j;
-      panel[q] = b[r]!;
-      panel[q + 1] = b[r + 1]!;
-      panel[q + 2] = b[r + 2]!;
-      panel[q + 3] = b[r + 3]!;
+  const panel = new Float64Array(4 * inner);
+  for (let column = 0; column < n4; column += 4) {
+    for (let term = 0, position = 0; term < inner; term++, position += 4) {
+      const sum = term * columns + column;
+      panel[position] = rightHandSide[sum]!;
+      panel[position + 1] = rightHandSide[sum + 1]!;
+      panel[position + 2] = rightHandSide[sum + 2]!;
+      panel[position + 3] = rightHandSide[sum + 3]!;
     }
-    for (let i = 0; i < m4; i += 4) block4x4(a, panel, k, n, i, j, out);
-    for (let i = m4; i < m; i++) block1x4(a, panel, k, n, i, j, out);
+    for (let row = 0; row < m4; row += 4) block4x4(matrix, panel, inner, columns, row, column, out);
+    for (let row = m4; row < rows; row++) block1x4(matrix, panel, inner, columns, row, column, out);
   }
-  entries(a, b, k, n, 0, m, n4, n, out);
+  entries(matrix, rightHandSide, inner, columns, 0, rows, n4, columns, out);
   return out;
 };
 
 /** `out[i, j]` for `i` in `[i0, i1)` and `j` in `[j0, j1)`, one in-order dot product each. */
 const entries = (
-  a: Float64Array,
-  b: Float64Array,
-  k: number,
-  n: number,
+  matrix: Float64Array,
+  rightHandSide: Float64Array,
+  inner: number,
+  columns: number,
   i0: number,
   i1: number,
   j0: number,
   j1: number,
   out: Float64Array,
 ): void => {
-  for (let i = i0; i < i1; i++) {
-    for (let j = j0; j < j1; j++) {
-      let s = 0;
-      for (let p = 0, r = i * k; p < k; p++) s += a[r + p]! * b[p * n + j]!;
-      out[i * n + j] = s;
+  for (let row = i0; row < i1; row++) {
+    for (let column = j0; column < j1; column++) {
+      let accumulated = 0;
+      for (let term = 0, product = row * inner; term < inner; term++)
+        accumulated += matrix[product + term]! * rightHandSide[term * columns + column]!;
+      out[row * columns + column] = accumulated;
     }
   }
 };
 
 /** Rows `i..i+3` by panel columns `j..j+3`, in sixteen accumulators. */
 const block4x4 = (
-  a: Float64Array,
+  matrix: Float64Array,
   panel: Float64Array,
-  k: number,
-  n: number,
-  i: number,
-  j: number,
+  inner: number,
+  columns: number,
+  row: number,
+  column: number,
   out: Float64Array,
 ): void => {
-  const r0 = i * k;
-  const r1 = r0 + k;
-  const r2 = r1 + k;
-  const r3 = r2 + k;
+  const r0 = row * inner;
+  const r1 = r0 + inner;
+  const r2 = r1 + inner;
+  const r3 = r2 + inner;
   let c00 = 0;
   let c01 = 0;
   let c02 = 0;
@@ -101,15 +102,15 @@ const block4x4 = (
   let c31 = 0;
   let c32 = 0;
   let c33 = 0;
-  for (let p = 0, q = 0; p < k; p++, q += 4) {
-    const a0 = a[r0 + p]!;
-    const a1 = a[r1 + p]!;
-    const a2 = a[r2 + p]!;
-    const a3 = a[r3 + p]!;
-    const b0 = panel[q]!;
-    const b1 = panel[q + 1]!;
-    const b2 = panel[q + 2]!;
-    const b3 = panel[q + 3]!;
+  for (let term = 0, position = 0; term < inner; term++, position += 4) {
+    const a0 = matrix[r0 + term]!;
+    const a1 = matrix[r1 + term]!;
+    const a2 = matrix[r2 + term]!;
+    const a3 = matrix[r3 + term]!;
+    const b0 = panel[position]!;
+    const b1 = panel[position + 1]!;
+    const b2 = panel[position + 2]!;
+    const b3 = panel[position + 3]!;
     c00 += a0 * b0;
     c01 += a0 * b1;
     c02 += a0 * b2;
@@ -127,10 +128,10 @@ const block4x4 = (
     c32 += a3 * b2;
     c33 += a3 * b3;
   }
-  const o0 = i * n + j;
-  const o1 = o0 + n;
-  const o2 = o1 + n;
-  const o3 = o2 + n;
+  const o0 = row * columns + column;
+  const o1 = o0 + columns;
+  const o2 = o1 + columns;
+  const o3 = o2 + columns;
   out[o0] = c00;
   out[o0 + 1] = c01;
   out[o0 + 2] = c02;
@@ -149,83 +150,86 @@ const block4x4 = (
   out[o3 + 3] = c33;
 };
 
-/** Row `i` by panel columns `j..j+3`. */
+/** Row `row` by panel columns `j..j+3`. */
 const block1x4 = (
-  a: Float64Array,
+  matrix: Float64Array,
   panel: Float64Array,
-  k: number,
-  n: number,
-  i: number,
-  j: number,
+  inner: number,
+  columns: number,
+  row: number,
+  column: number,
   out: Float64Array,
 ): void => {
-  const r0 = i * k;
+  const r0 = row * inner;
   let c0 = 0;
   let c1 = 0;
   let c2 = 0;
   let c3 = 0;
-  for (let p = 0, q = 0; p < k; p++, q += 4) {
-    const a0 = a[r0 + p]!;
-    c0 += a0 * panel[q]!;
-    c1 += a0 * panel[q + 1]!;
-    c2 += a0 * panel[q + 2]!;
-    c3 += a0 * panel[q + 3]!;
+  for (let term = 0, position = 0; term < inner; term++, position += 4) {
+    const a0 = matrix[r0 + term]!;
+    c0 += a0 * panel[position]!;
+    c1 += a0 * panel[position + 1]!;
+    c2 += a0 * panel[position + 2]!;
+    c3 += a0 * panel[position + 3]!;
   }
-  const o = i * n + j;
-  out[o] = c0;
-  out[o + 1] = c1;
-  out[o + 2] = c2;
-  out[o + 3] = c3;
+  const sum = row * columns + column;
+  out[sum] = c0;
+  out[sum + 1] = c1;
+  out[sum + 2] = c2;
+  out[sum + 3] = c3;
 };
 
-/** `out = a · x` for `a` of `m × k`: one dot product per row. */
+/** `out = a · x` for `matrix` of `m × k`: one dot product per row. */
 const matvec = (
-  a: Float64Array,
-  x: Float64Array,
-  m: number,
-  k: number,
+  matrix: Float64Array,
+  values: Float64Array,
+  rows: number,
+  inner: number,
   out: Float64Array,
 ): Float64Array => {
-  for (let i = 0; i < m; i++) {
-    let s = 0;
-    for (let p = 0, r = i * k; p < k; p++) s += a[r + p]! * x[p]!;
-    out[i] = s;
+  for (let row = 0; row < rows; row++) {
+    let accumulated = 0;
+    for (let term = 0, product = row * inner; term < inner; term++)
+      accumulated += matrix[product + term]! * values[term]!;
+    out[row] = accumulated;
   }
   return out;
 };
 
-/** `out = aᵀ` for `a` of `m × n`. */
+/** `out = aᵀ` for `matrix` of `m × n`. */
 export const transpose = (
-  a: Float64Array,
-  m: number,
-  n: number,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
   out: Float64Array,
 ): Float64Array => {
-  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) out[j * m + i] = a[i * n + j]!;
+  for (let row = 0; row < rows; row++)
+    for (let column = 0; column < columns; column++)
+      out[column * rows + row] = matrix[row * columns + column]!;
   return out;
 };
 
 /** The largest absolute entry. */
-export const maxAbs = (a: ArrayLike<number>): number => {
+export const maxAbs = (matrix: ArrayLike<number>): number => {
   // Four running maxima, so the comparisons don't wait on each other; NaN is skipped either way.
   let m0 = 0;
   let m1 = 0;
   let m2 = 0;
   let m3 = 0;
-  let i = 0;
-  for (; i + 3 < a.length; i += 4) {
-    const v0 = Math.abs(a[i]!);
-    const v1 = Math.abs(a[i + 1]!);
-    const v2 = Math.abs(a[i + 2]!);
-    const v3 = Math.abs(a[i + 3]!);
+  let row = 0;
+  for (; row + 3 < matrix.length; row += 4) {
+    const v0 = Math.abs(matrix[row]!);
+    const v1 = Math.abs(matrix[row + 1]!);
+    const v2 = Math.abs(matrix[row + 2]!);
+    const v3 = Math.abs(matrix[row + 3]!);
     if (v0 > m0) m0 = v0;
     if (v1 > m1) m1 = v1;
     if (v2 > m2) m2 = v2;
     if (v3 > m3) m3 = v3;
   }
-  for (; i < a.length; i++) {
-    const v = Math.abs(a[i]!);
-    if (v > m0) m0 = v;
+  for (; row < matrix.length; row++) {
+    const magnitude = Math.abs(matrix[row]!);
+    if (magnitude > m0) m0 = magnitude;
   }
   return Math.max(m0, m1, m2, m3);
 };
@@ -244,56 +248,63 @@ export interface Lu {
 }
 
 /** The row at or below `k` with the largest entry in column `k`. */
-const pivotRow = (m: Float64Array, n: number, k: number): number => {
-  let p = k;
-  let best = Math.abs(m[k * n + k]!);
-  for (let i = k + 1; i < n; i++) {
-    const v = Math.abs(m[i * n + k]!);
-    if (v > best) {
-      best = v;
-      p = i;
+const pivotRow = (matrix: Float64Array, columns: number, inner: number): number => {
+  let value = inner;
+  let best = Math.abs(matrix[inner * columns + inner]!);
+  for (let row = inner + 1; row < columns; row++) {
+    const magnitude = Math.abs(matrix[row * columns + inner]!);
+    if (magnitude > best) {
+      best = magnitude;
+      value = row;
     }
   }
-  return p;
+  return value;
 };
 
-/** Swaps rows `i` and `j` of an `n`-column matrix, through `row`. */
-const swapRows = (m: Float64Array, n: number, i: number, j: number, row: Float64Array): void => {
-  row.set(m.subarray(i * n, i * n + n));
-  m.copyWithin(i * n, j * n, j * n + n);
-  m.set(row, j * n);
+/** Swaps rows `index` and `column` of an `columns`-column matrix, through `row`. */
+const swapRows = (
+  matrix: Float64Array,
+  columns: number,
+  index: number,
+  column: number,
+  row: Float64Array,
+): void => {
+  row.set(matrix.subarray(index * columns, index * columns + columns));
+  matrix.copyWithin(index * columns, column * columns, column * columns + columns);
+  matrix.set(row, column * columns);
 };
 
 /**
- * Eliminates column `k` below the pivot in columns before `end`, storing the
+ * Eliminates column `inner` below the pivot in columns before `end`, storing the
  * multipliers in place. Rows go in fours so each pass reads the pivot row once; every entry gets
  * the same single update as one row at a time.
  */
-const eliminate = (m: Float64Array, n: number, k: number, end: number): void => {
-  const pivotRow = k * n;
-  const pivot = m[pivotRow + k]!;
-  let i = k + 1;
-  for (; i + 3 < n; i += 4) {
-    const r0 = i * n;
-    const r1 = r0 + n;
-    const r2 = r1 + n;
-    const r3 = r2 + n;
-    const f0 = (m[r0 + k]! /= pivot);
-    const f1 = (m[r1 + k]! /= pivot);
-    const f2 = (m[r2 + k]! /= pivot);
-    const f3 = (m[r3 + k]! /= pivot);
-    for (let j = k + 1; j < end; j++) {
-      const p = m[pivotRow + j]!;
-      m[r0 + j]! -= f0 * p;
-      m[r1 + j]! -= f1 * p;
-      m[r2 + j]! -= f2 * p;
-      m[r3 + j]! -= f3 * p;
+const eliminate = (matrix: Float64Array, columns: number, inner: number, end: number): void => {
+  const pivotRow = inner * columns;
+  const pivot = matrix[pivotRow + inner]!;
+  let sum = inner + 1;
+  for (; sum + 3 < columns; sum += 4) {
+    const r0 = sum * columns;
+    const r1 = r0 + columns;
+    const r2 = r1 + columns;
+    const r3 = r2 + columns;
+    const f0 = (matrix[r0 + inner]! /= pivot);
+    const f1 = (matrix[r1 + inner]! /= pivot);
+    const f2 = (matrix[r2 + inner]! /= pivot);
+    const f3 = (matrix[r3 + inner]! /= pivot);
+    for (let column = inner + 1; column < end; column++) {
+      const value = matrix[pivotRow + column]!;
+      matrix[r0 + column]! -= f0 * value;
+      matrix[r1 + column]! -= f1 * value;
+      matrix[r2 + column]! -= f2 * value;
+      matrix[r3 + column]! -= f3 * value;
     }
   }
-  for (; i < n; i++) {
-    const r = i * n;
-    const factor = (m[r + k]! /= pivot);
-    for (let j = k + 1; j < end; j++) m[r + j]! -= factor * m[pivotRow + j]!;
+  for (; sum < columns; sum++) {
+    const product = sum * columns;
+    const factor = (matrix[product + inner]! /= pivot);
+    for (let column = inner + 1; column < end; column++)
+      matrix[product + column]! -= factor * matrix[pivotRow + column]!;
   }
 };
 
@@ -308,44 +319,61 @@ const LU_BLOCK = 4;
  * order. Stops at the first negligible pivot: a singular factor's `lu` and
  * `pivots` mean nothing.
  */
-export const lu = (a: Float64Array, n: number): Lu => {
-  const w = workspace(n * n);
-  const m = w.data;
-  m.set(a);
-  const pivots = Int32Array.from({ length: n }, (_, i) => i);
-  const tolerance = n * EPS * maxAbs(a);
-  const row = new Float64Array(n);
+export const lu = (matrix: Float64Array, columns: number): Lu => {
+  const workspaceResult = workspace(columns * columns);
+  const data = workspaceResult.data;
+  data.set(matrix);
+  const pivots = Int32Array.from({ length: columns }, (_, index) => index);
+  const tolerance = columns * EPS * maxAbs(matrix);
+  const row = new Float64Array(columns);
   let sign = 1;
-  for (let k0 = 0; k0 < n; k0 += LU_BLOCK) {
-    const end = Math.min(k0 + LU_BLOCK, n);
-    for (let k = k0; k < end; k++) {
-      const p = pivotRow(m, n, k);
-      if (p !== k) {
-        swapRows(m, n, k, p, row);
-        const t = pivots[k]!;
-        pivots[k] = pivots[p]!;
-        pivots[p] = t;
+  for (let k0 = 0; k0 < columns; k0 += LU_BLOCK) {
+    const end = Math.min(k0 + LU_BLOCK, columns);
+    for (let inner = k0; inner < end; inner++) {
+      const pivotRowValue = pivotRow(data, columns, inner);
+      if (pivotRowValue !== inner) {
+        swapRows(data, columns, inner, pivotRowValue, row);
+        const pivot = pivots[inner]!;
+        pivots[inner] = pivots[pivotRowValue]!;
+        pivots[pivotRowValue] = pivot;
         sign = -sign;
       }
-      if (!(Math.abs(m[k * n + k]!) > tolerance))
-        return { n, lu: m.slice(0, n * n), pivots, sign, singular: true };
-      eliminate(m, n, k, end);
+      if (!(Math.abs(data[inner * columns + inner]!) > tolerance))
+        return { n: columns, lu: data.slice(0, columns * columns), pivots, sign, singular: true };
+      eliminate(data, columns, inner, end);
     }
-    if (end < n) {
-      for (let k = k0; k < end; k++) eliminateRight(m, n, k, end);
-      update(w, end * n + k0, n, k0 * n + end, n, end * n + end, n, n - end, end - k0, n - end);
+    if (end < columns) {
+      for (let inner = k0; inner < end; inner++) eliminateRight(data, columns, inner, end);
+      update(
+        workspaceResult,
+        end * columns + k0,
+        columns,
+        k0 * columns + end,
+        columns,
+        end * columns + end,
+        columns,
+        columns - end,
+        end - k0,
+        columns - end,
+      );
     }
   }
-  return { n, lu: m.slice(0, n * n), pivots, sign, singular: false };
+  return { n: columns, lu: data.slice(0, columns * columns), pivots, sign, singular: false };
 };
 
-/** The panel's rows of `U` right of it: eliminates column `k` from rows `k+1..end-1`, columns `end..n-1`. */
-const eliminateRight = (m: Float64Array, n: number, k: number, end: number): void => {
-  const rk = k * n;
-  for (let i = k + 1; i < end; i++) {
-    const r = i * n;
-    const f = m[r + k]!;
-    for (let j = end; j < n; j++) m[r + j]! -= f * m[rk + j]!;
+/** The panel's rows of `U` right of it: eliminates column `inner` from rows `k+1..end-1`, columns `end..n-1`. */
+const eliminateRight = (
+  matrix: Float64Array,
+  columns: number,
+  inner: number,
+  end: number,
+): void => {
+  const rk = inner * columns;
+  for (let row = inner + 1; row < end; row++) {
+    const product = row * columns;
+    const projection = matrix[product + inner]!;
+    for (let column = end; column < columns; column++)
+      matrix[product + column]! -= projection * matrix[rk + column]!;
   }
 };
 
@@ -355,40 +383,51 @@ const workspace = (doubles: number): Simd.Workspace =>
     const data = new Float64Array(doubles);
     return {
       data,
-      subtract: (a, lda, b, ldb, c, ldc, mb, k, nb) => {
-        for (let i = 0; i < mb; i += 4)
-          for (let j = 0; j < nb; j += 4)
-            subtractBlock(data, a + i * lda, lda, b + j, ldb, c + i * ldc + j, ldc, k);
+      subtract: (leftStart, lda, rightStart, ldb, targetStart, ldc, mb, inner, nb) => {
+        for (let row = 0; row < mb; row += 4)
+          for (let column = 0; column < nb; column += 4)
+            subtractBlock(
+              data,
+              leftStart + row * lda,
+              lda,
+              rightStart + column,
+              ldb,
+              targetStart + row * ldc + column,
+              ldc,
+              inner,
+            );
       },
     };
   });
 
 /**
- * `c -= a · b` over an `m × n` block with inner dimension `k`, every entry's
+ * `c -= a · b` over an `m × n` block with inner dimension `inner`, every entry's
  * terms subtracted in order: the workspace's kernel for the multiple-of-four
  * part, scalar loops for the edges.
  */
 const update = (
-  w: Simd.Workspace,
-  a: number,
+  word: Simd.Workspace,
+  leftStart: number,
   lda: number,
-  b: number,
+  rightStart: number,
   ldb: number,
-  c: number,
+  targetStart: number,
   ldc: number,
-  m: number,
-  k: number,
-  n: number,
+  rows: number,
+  inner: number,
+  columns: number,
 ): void => {
-  const m4 = m - (m % 4);
-  const n4 = n - (n % 4);
-  if (m4 > 0 && n4 > 0) w.subtract(a, lda, b, ldb, c, ldc, m4, k, n4);
-  const d = w.data;
-  for (let i = 0; i < m; i++) {
-    for (let j = i < m4 ? n4 : 0; j < n; j++) {
-      let x = d[c + i * ldc + j]!;
-      for (let p = 0; p < k; p++) x -= d[a + i * lda + p]! * d[b + p * ldb + j]!;
-      d[c + i * ldc + j] = x;
+  const m4 = rows - (rows % 4);
+  const n4 = columns - (columns % 4);
+  if (m4 > 0 && n4 > 0)
+    word.subtract(leftStart, lda, rightStart, ldb, targetStart, ldc, m4, inner, n4);
+  const data = word.data;
+  for (let row = 0; row < rows; row++) {
+    for (let column = row < m4 ? n4 : 0; column < columns; column++) {
+      let blockStart = data[targetStart + row * ldc + column]!;
+      for (let term = 0; term < inner; term++)
+        blockStart -= data[leftStart + row * lda + term]! * data[rightStart + term * ldb + column]!;
+      data[targetStart + row * ldc + column] = blockStart;
     }
   }
 };
@@ -396,46 +435,46 @@ const update = (
 /** One 4 × 4 block of the JS block update, in sixteen accumulators. */
 // fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
 const subtractBlock = (
-  d: Float64Array,
-  a: number,
+  diagonal: Float64Array,
+  leftStart: number,
   lda: number,
-  b: number,
+  rightStart: number,
   ldb: number,
-  c: number,
+  targetStart: number,
   ldc: number,
-  k: number,
+  inner: number,
 ): void => {
-  const a1 = a + lda;
+  const a1 = leftStart + lda;
   const a2 = a1 + lda;
   const a3 = a2 + lda;
-  const c1 = c + ldc;
+  const c1 = targetStart + ldc;
   const c2 = c1 + ldc;
   const c3 = c2 + ldc;
-  let s00 = d[c]!;
-  let s01 = d[c + 1]!;
-  let s02 = d[c + 2]!;
-  let s03 = d[c + 3]!;
-  let s10 = d[c1]!;
-  let s11 = d[c1 + 1]!;
-  let s12 = d[c1 + 2]!;
-  let s13 = d[c1 + 3]!;
-  let s20 = d[c2]!;
-  let s21 = d[c2 + 1]!;
-  let s22 = d[c2 + 2]!;
-  let s23 = d[c2 + 3]!;
-  let s30 = d[c3]!;
-  let s31 = d[c3 + 1]!;
-  let s32 = d[c3 + 2]!;
-  let s33 = d[c3 + 3]!;
-  for (let p = 0, q = b; p < k; p++, q += ldb) {
-    const x0 = d[a + p]!;
-    const x1 = d[a1 + p]!;
-    const x2 = d[a2 + p]!;
-    const x3 = d[a3 + p]!;
-    const y0 = d[q]!;
-    const y1 = d[q + 1]!;
-    const y2 = d[q + 2]!;
-    const y3 = d[q + 3]!;
+  let s00 = diagonal[targetStart]!;
+  let s01 = diagonal[targetStart + 1]!;
+  let s02 = diagonal[targetStart + 2]!;
+  let s03 = diagonal[targetStart + 3]!;
+  let s10 = diagonal[c1]!;
+  let s11 = diagonal[c1 + 1]!;
+  let s12 = diagonal[c1 + 2]!;
+  let s13 = diagonal[c1 + 3]!;
+  let s20 = diagonal[c2]!;
+  let s21 = diagonal[c2 + 1]!;
+  let s22 = diagonal[c2 + 2]!;
+  let s23 = diagonal[c2 + 3]!;
+  let s30 = diagonal[c3]!;
+  let s31 = diagonal[c3 + 1]!;
+  let s32 = diagonal[c3 + 2]!;
+  let s33 = diagonal[c3 + 3]!;
+  for (let term = 0, position = rightStart; term < inner; term++, position += ldb) {
+    const x0 = diagonal[leftStart + term]!;
+    const x1 = diagonal[a1 + term]!;
+    const x2 = diagonal[a2 + term]!;
+    const x3 = diagonal[a3 + term]!;
+    const y0 = diagonal[position]!;
+    const y1 = diagonal[position + 1]!;
+    const y2 = diagonal[position + 2]!;
+    const y3 = diagonal[position + 3]!;
     s00 -= x0 * y0;
     s01 -= x0 * y1;
     s02 -= x0 * y2;
@@ -453,22 +492,22 @@ const subtractBlock = (
     s32 -= x3 * y2;
     s33 -= x3 * y3;
   }
-  d[c] = s00;
-  d[c + 1] = s01;
-  d[c + 2] = s02;
-  d[c + 3] = s03;
-  d[c1] = s10;
-  d[c1 + 1] = s11;
-  d[c1 + 2] = s12;
-  d[c1 + 3] = s13;
-  d[c2] = s20;
-  d[c2 + 1] = s21;
-  d[c2 + 2] = s22;
-  d[c2 + 3] = s23;
-  d[c3] = s30;
-  d[c3 + 1] = s31;
-  d[c3 + 2] = s32;
-  d[c3 + 3] = s33;
+  diagonal[targetStart] = s00;
+  diagonal[targetStart + 1] = s01;
+  diagonal[targetStart + 2] = s02;
+  diagonal[targetStart + 3] = s03;
+  diagonal[c1] = s10;
+  diagonal[c1 + 1] = s11;
+  diagonal[c1 + 2] = s12;
+  diagonal[c1 + 3] = s13;
+  diagonal[c2] = s20;
+  diagonal[c2 + 1] = s21;
+  diagonal[c2 + 2] = s22;
+  diagonal[c2 + 3] = s23;
+  diagonal[c3] = s30;
+  diagonal[c3 + 1] = s31;
+  diagonal[c3 + 2] = s32;
+  diagonal[c3 + 3] = s33;
 };
 
 /**
@@ -476,39 +515,40 @@ const subtractBlock = (
  * the terms one at a time in order of `k`, four rows of `out` per pass.
  */
 const subtractRows = (
-  m: Float64Array,
-  n: number,
+  matrix: Float64Array,
+  columns: number,
   out: Float64Array,
   cols: number,
-  i: number,
+  row: number,
   from: number,
   to: number,
 ): void => {
-  const target = i * cols;
-  const lrow = i * n;
-  let k = from;
-  for (; k + 3 < to; k += 4) {
-    const l0 = m[lrow + k]!;
-    const l1 = m[lrow + k + 1]!;
-    const l2 = m[lrow + k + 2]!;
-    const l3 = m[lrow + k + 3]!;
-    const o0 = k * cols;
+  const target = row * cols;
+  const lrow = row * columns;
+  let currentFrom = from;
+  for (; currentFrom + 3 < to; currentFrom += 4) {
+    const l0 = matrix[lrow + currentFrom]!;
+    const l1 = matrix[lrow + currentFrom + 1]!;
+    const l2 = matrix[lrow + currentFrom + 2]!;
+    const l3 = matrix[lrow + currentFrom + 3]!;
+    const o0 = currentFrom * cols;
     const o1 = o0 + cols;
     const o2 = o1 + cols;
     const o3 = o2 + cols;
-    for (let c = 0; c < cols; c++) {
-      let x = out[target + c]!;
-      x -= l0 * out[o0 + c]!;
-      x -= l1 * out[o1 + c]!;
-      x -= l2 * out[o2 + c]!;
-      x -= l3 * out[o3 + c]!;
-      out[target + c] = x;
+    for (let column = 0; column < cols; column++) {
+      let outEntry = out[target + column]!;
+      outEntry -= l0 * out[o0 + column]!;
+      outEntry -= l1 * out[o1 + column]!;
+      outEntry -= l2 * out[o2 + column]!;
+      outEntry -= l3 * out[o3 + column]!;
+      out[target + column] = outEntry;
     }
   }
-  for (; k < to; k++) {
-    const l = m[lrow + k]!;
-    const o = k * cols;
-    for (let c = 0; c < cols; c++) out[target + c]! -= l * out[o + c]!;
+  for (; currentFrom < to; currentFrom++) {
+    const lowerStart = matrix[lrow + currentFrom]!;
+    const product = currentFrom * cols;
+    for (let column = 0; column < cols; column++)
+      out[target + column]! -= lowerStart * out[product + column]!;
   }
 };
 
@@ -517,15 +557,23 @@ const subtractRows = (
  * four: each row of `U·X = Y` subtracts the terms beyond its block before
  * those inside it, so a block's outer terms are one matrix update.
  */
-export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array): Float64Array => {
-  const { n, pivots } = f;
-  for (let i = 0; i < n; i++)
-    out.set(b.subarray(pivots[i]! * cols, (pivots[i]! + 1) * cols), i * cols);
+export const luSolve = (
+  field: Lu,
+  rightHandSide: Float64Array,
+  cols: number,
+  out: Float64Array,
+): Float64Array => {
+  const { n: columns, pivots } = field;
+  for (let row = 0; row < columns; row++)
+    out.set(rightHandSide.subarray(pivots[row]! * cols, (pivots[row]! + 1) * cols), row * cols);
   return Option.match(
-    cols < SOLVE_SIMD_MIN_COLUMNS || n < SOLVE_SIMD_MIN
+    cols < SOLVE_SIMD_MIN_COLUMNS || columns < SOLVE_SIMD_MIN
       ? Option.none()
-      : Simd.workspace(n * n + n * cols),
-    { onNone: () => luSolveJs(f, out, cols), onSome: (w) => luSolveSimd(f, out, cols, w, false) },
+      : Simd.workspace(columns * columns + columns * cols),
+    {
+      onNone: () => luSolveJs(field, out, cols),
+      onSome: (simdWorkspace) => luSolveSimd(field, out, cols, simdWorkspace, false),
+    },
   );
 };
 
@@ -536,38 +584,42 @@ export const luSolve = (f: Lu, b: Float64Array, cols: number, out: Float64Array)
  * `+0` in the full pass too), then permutes the columns. Each column's
  * arithmetic is the full solve's, so the bits are the same.
  */
-export const luInverse = (f: Lu): Float64Array => {
-  const { n, pivots } = f;
-  const out = new Float64Array(n * n);
-  return Option.match(n < SOLVE_SIMD_MIN ? Option.none() : Simd.workspace(2 * n * n), {
-    onNone: () => {
-      for (let i = 0; i < n; i++) out[i * n + pivots[i]!] = 1;
-      return luSolveJs(f, out, n);
+export const luInverse = (field: Lu): Float64Array => {
+  const { n: columns, pivots } = field;
+  const out = new Float64Array(columns * columns);
+  return Option.match(
+    columns < SOLVE_SIMD_MIN ? Option.none() : Simd.workspace(2 * columns * columns),
+    {
+      onNone: () => {
+        for (let row = 0; row < columns; row++) out[row * columns + pivots[row]!] = 1;
+        return luSolveJs(field, out, columns);
+      },
+      onSome: (simdWorkspace) => {
+        for (let row = 0; row < columns; row++) out[row * columns + row] = 1;
+        const luSolveSimdResult = luSolveSimd(field, out, columns, simdWorkspace, true);
+        const inverse = new Float64Array(columns * columns);
+        for (let row = 0; row < columns * columns; row += columns)
+          for (let index = 0; index < columns; index++)
+            inverse[row + pivots[index]!] = luSolveSimdResult[row + index]!;
+        return inverse;
+      },
     },
-    onSome: (w) => {
-      for (let i = 0; i < n; i++) out[i * n + i] = 1;
-      const x = luSolveSimd(f, out, n, w, true);
-      const inverse = new Float64Array(n * n);
-      for (let r = 0; r < n * n; r += n)
-        for (let i = 0; i < n; i++) inverse[r + pivots[i]!] = x[r + i]!;
-      return inverse;
-    },
-  });
+  );
 };
 
 const SOLVE_SIMD_MIN = 8;
 const SOLVE_SIMD_MIN_COLUMNS = 4;
 
-const luSolveJs = (f: Lu, out: Float64Array, cols: number): Float64Array => {
-  const { lu: m, n } = f;
+const luSolveJs = (field: Lu, out: Float64Array, cols: number): Float64Array => {
+  const { lu: matrix, n: columns } = field;
   // Forward: L·Y = P·B, with L's unit diagonal.
-  for (let i = 1; i < n; i++) subtractRows(m, n, out, cols, i, 0, i);
+  for (let row = 1; row < columns; row++) subtractRows(matrix, columns, out, cols, row, 0, row);
   // Back: U·X = Y.
-  for (let i = n - 1; i >= 0; i--) {
-    const end = Math.min(i - (i % 4) + 4, n);
-    subtractRows(m, n, out, cols, i, end, n);
-    subtractRows(m, n, out, cols, i, i + 1, end);
-    divideRow(out, cols, i, m[i * n + i]!);
+  for (let row = columns - 1; row >= 0; row--) {
+    const end = Math.min(row - (row % 4) + 4, columns);
+    subtractRows(matrix, columns, out, cols, row, end, columns);
+    subtractRows(matrix, columns, out, cols, row, row + 1, end);
+    divideRow(out, cols, row, matrix[row * columns + row]!);
   }
   return out;
 };
@@ -579,50 +631,74 @@ export interface LuFactors {
 }
 
 /** Unpacks `L` and `U` from an LU. */
-export const luFactors = (f: Lu): LuFactors => {
-  const { lu: m, n } = f;
-  const lower = new Float64Array(n * n);
-  const upper = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) {
-    const r = i * n;
-    lower.set(m.subarray(r, r + i), r);
-    lower[r + i] = 1;
-    upper.set(m.subarray(r + i, r + n), r + i);
+export const luFactors = (field: Lu): LuFactors => {
+  const { lu: matrix, n: columns } = field;
+  const lower = new Float64Array(columns * columns);
+  const upper = new Float64Array(columns * columns);
+  for (let row = 0; row < columns; row++) {
+    const product = row * columns;
+    lower.set(matrix.subarray(product, product + row), product);
+    lower[product + row] = 1;
+    upper.set(matrix.subarray(product + row, product + columns), product + row);
   }
   return { lower, upper };
 };
 
-const divideRow = (out: Float64Array, cols: number, i: number, d: number): void => {
-  for (let c = 0, r = i * cols; c < cols; c++) out[r + c]! /= d;
+const divideRow = (out: Float64Array, cols: number, row: number, dataStart: number): void => {
+  for (let column = 0, product = row * cols; column < cols; column++)
+    out[product + column]! /= dataStart;
 };
 
 /** `luSolveJs` with each block's outer terms on the workspace kernel. */
 /** The blocked solve; `lower` when `out` is the identity, so the forward pass needs only columns left of each block's end. */
 const luSolveSimd = (
-  f: Lu,
+  field: Lu,
   out: Float64Array,
   cols: number,
-  w: Simd.Workspace,
+  word: Simd.Workspace,
   lower: boolean,
 ): Float64Array => {
-  const { lu: m, n } = f;
-  const d = w.data;
-  const x = n * n;
-  d.set(m, 0);
-  d.set(out, x);
-  const rows = d.subarray(x, x + n * cols);
-  for (let i0 = 0; i0 < n; i0 += 4) {
-    const end = Math.min(i0 + 4, n);
+  const { lu: matrix, n: columns } = field;
+  const data = word.data;
+  const product = columns * columns;
+  data.set(matrix, 0);
+  data.set(out, product);
+  const rows = data.subarray(product, product + columns * cols);
+  for (let i0 = 0; i0 < columns; i0 += 4) {
+    const end = Math.min(i0 + 4, columns);
     const width = lower ? end : cols;
-    update(w, i0 * n, n, x, cols, x + i0 * cols, cols, end - i0, i0, width);
-    for (let i = i0 + 1; i < end; i++) subtractRows(m, n, rows, cols, i, i0, i);
+    update(
+      word,
+      i0 * columns,
+      columns,
+      product,
+      cols,
+      product + i0 * cols,
+      cols,
+      end - i0,
+      i0,
+      width,
+    );
+    for (let row = i0 + 1; row < end; row++)
+      subtractRows(matrix, columns, rows, cols, row, i0, row);
   }
-  for (let i0 = n - 1 - ((n - 1) % 4); i0 >= 0; i0 -= 4) {
-    const end = Math.min(i0 + 4, n);
-    update(w, i0 * n + end, n, x + end * cols, cols, x + i0 * cols, cols, end - i0, n - end, cols);
-    for (let i = end - 1; i >= i0; i--) {
-      subtractRows(m, n, rows, cols, i, i + 1, end);
-      divideRow(rows, cols, i, m[i * n + i]!);
+  for (let i0 = columns - 1 - ((columns - 1) % 4); i0 >= 0; i0 -= 4) {
+    const end = Math.min(i0 + 4, columns);
+    update(
+      word,
+      i0 * columns + end,
+      columns,
+      product + end * cols,
+      cols,
+      product + i0 * cols,
+      cols,
+      end - i0,
+      columns - end,
+      cols,
+    );
+    for (let row = end - 1; row >= i0; row--) {
+      subtractRows(matrix, columns, rows, cols, row, row + 1, end);
+      divideRow(rows, cols, row, matrix[row * columns + row]!);
     }
   }
   out.set(rows);
@@ -630,9 +706,9 @@ const luSolveSimd = (
 };
 
 /** `det(A)` from its LU. */
-export const luDeterminant = (f: Lu): number => {
-  let det = f.sign;
-  for (let i = 0; i < f.n; i++) det *= f.lu[i * f.n + i]!;
+export const luDeterminant = (field: Lu): number => {
+  let det = field.sign;
+  for (let row = 0; row < field.n; row++) det *= field.lu[row * field.n + row]!;
   return det;
 };
 
@@ -645,71 +721,87 @@ export const luDeterminant = (f: Lu): number => {
  * for larger matrices and in 4 × 4 JS register blocks otherwise. Each entry
  * still subtracts its terms in order of `k`, so both give the same bits.
  */
-export const cholesky = (a: Float64Array, n: number): Option.Option<Float64Array> =>
-  Option.match(n < CHOLESKY_SIMD_MIN ? Option.none() : Simd.workspace(n * n + 4 * n), {
-    onNone: () => choleskyJs(a, n),
-    onSome: (w) => choleskySimd(a, n, w),
-  });
+export const cholesky = (matrix: Float64Array, columns: number): Option.Option<Float64Array> =>
+  Option.match(
+    columns < CHOLESKY_SIMD_MIN ? Option.none() : Simd.workspace(columns * columns + 4 * columns),
+    {
+      onNone: () => choleskyJs(matrix, columns),
+      onSome: (simdWorkspace) => choleskySimd(matrix, columns, simdWorkspace),
+    },
+  );
 
 /** Below this order the JS factorisation wins: packing and copying cost more than SIMD saves. */
 const CHOLESKY_SIMD_MIN = 48;
 
 /** The JS factorisation: each 4 × 4 block of rows below the diagonal in registers. */
-const choleskyJs = (a: Float64Array, n: number): Option.Option<Float64Array> => {
-  const l = new Float64Array(n * n);
-  for (let j0 = 0; j0 < n; j0 += 4) {
-    const width = Math.min(4, n - j0);
-    if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
-    let i = j0 + width;
-    if (width === 4) for (; i + 3 < n; i += 4) choleskyBlock4(a, l, n, j0, i);
-    for (; i < n; i++) choleskyRow(a, l, n, j0, width, i);
+const choleskyJs = (matrix: Float64Array, columns: number): Option.Option<Float64Array> => {
+  const lower = new Float64Array(columns * columns);
+  for (let j0 = 0; j0 < columns; j0 += 4) {
+    const width = Math.min(4, columns - j0);
+    if (!choleskyDiagonalBlock(matrix, lower, columns, j0, width)) return Option.none();
+    let sum = j0 + width;
+    if (width === 4)
+      for (; sum + 3 < columns; sum += 4) choleskyBlock4(matrix, lower, columns, j0, sum);
+    for (; sum < columns; sum++) choleskyRow(matrix, lower, columns, j0, width, sum);
   }
-  return Option.some(l);
+  return Option.some(lower);
 };
 
 /** The factorisation in WebAssembly memory, the rows below each diagonal block in one SIMD update. */
 /**
  * Packs rows `j0..j0+3` of `L` transposed at `panel`, and starts the rows
- * below the block, columns `j0..j0+3`, from `a`.
+ * below the block, columns `j0..j0+3`, from `matrix`.
  */
 const choleskyPrepare = (
-  a: Float64Array,
-  l: Float64Array,
-  n: number,
+  matrix: Float64Array,
+  lower: Float64Array,
+  columns: number,
   j0: number,
   panel: number,
 ): void => {
-  for (let p = 0; p < j0; p++)
-    for (let c = 0; c < 4; c++) l[panel + 4 * p + c] = l[(j0 + c) * n + p]!;
-  for (let i = j0; i < n; i++) for (let c = 0; c < 4; c++) l[i * n + j0 + c] = a[i * n + j0 + c]!;
+  for (let term = 0; term < j0; term++)
+    for (let column = 0; column < 4; column++)
+      lower[panel + 4 * term + column] = lower[(j0 + column) * columns + term]!;
+  for (let row = j0; row < columns; row++)
+    for (let column = 0; column < 4; column++)
+      lower[row * columns + j0 + column] = matrix[row * columns + j0 + column]!;
 };
 
 const choleskySimd = (
-  a: Float64Array,
-  n: number,
-  w: Simd.Workspace,
+  matrix: Float64Array,
+  columns: number,
+  word: Simd.Workspace,
 ): Option.Option<Float64Array> => {
-  const l = w.data;
-  l.fill(0, 0, n * n);
-  const panel = n * n;
-  for (let j0 = 0; j0 < n; j0 += 4) {
-    const width = Math.min(4, n - j0);
+  const data = word.data;
+  data.fill(0, 0, columns * columns);
+  const panel = columns * columns;
+  for (let j0 = 0; j0 < columns; j0 += 4) {
+    const width = Math.min(4, columns - j0);
     if (width < 4) {
-      if (!choleskyDiagonalBlock(a, l, n, j0, width)) return Option.none();
+      if (!choleskyDiagonalBlock(matrix, data, columns, j0, width)) return Option.none();
       continue;
     }
     // Rows from the block down, columns j0..j0+3: start from `a`, subtract
     // the terms for k < j0 as one block update against the block's rows of L
     // (packed transposed, so `L·Lᵀ` reads as a plain product), then finish
     // the terms inside the block in order, the diagonal block first.
-    choleskyPrepare(a, l, n, j0, panel);
-    update(w, j0 * n, n, panel, 4, j0 * n + j0, n, n - j0, j0, 4);
-    if (!choleskyDiagonalFinish(l, n, j0)) return Option.none();
+    choleskyPrepare(matrix, data, columns, j0, panel);
+    update(word, j0 * columns, columns, panel, 4, j0 * columns + j0, columns, columns - j0, j0, 4);
+    if (!choleskyDiagonalFinish(data, columns, j0)) return Option.none();
     const below = j0 + width;
-    for (let r = below * n; r < n * n; r += n)
-      choleskyFinish(l, n, j0, r, l[r + j0]!, l[r + j0 + 1]!, l[r + j0 + 2]!, l[r + j0 + 3]!);
+    for (let row = below * columns; row < columns * columns; row += columns)
+      choleskyFinish(
+        data,
+        columns,
+        j0,
+        row,
+        data[row + j0]!,
+        data[row + j0 + 1]!,
+        data[row + j0 + 2]!,
+        data[row + j0 + 3]!,
+      );
   }
-  return Option.some(l.slice(0, n * n));
+  return Option.some(data.slice(0, columns * columns));
 };
 
 /**
@@ -718,20 +810,22 @@ const choleskySimd = (
  * subtract them, then the block's upper triangle cleared. False if a pivot
  * isn't positive.
  */
-const choleskyDiagonalFinish = (l: Float64Array, n: number, j0: number): boolean => {
-  for (let j = j0; j < j0 + 4; j++) {
-    const rj = j * n;
-    let d = l[rj + j]!;
-    for (let k = j0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
-    if (!(d > 0) || !Number.isFinite(d)) return false;
-    const ljj = Math.sqrt(d);
-    l[rj + j] = ljj;
-    for (let i = j + 1; i < j0 + 4; i++) {
-      const r = i * n;
-      let s = l[r + j]!;
-      for (let k = j0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
-      l[r + j] = s / ljj;
-      l[rj + i] = 0;
+const choleskyDiagonalFinish = (lower: Float64Array, columns: number, j0: number): boolean => {
+  for (let column = j0; column < j0 + 4; column++) {
+    const rj = column * columns;
+    let dataStart = lower[rj + column]!;
+    for (let inner = j0; inner < column; inner++)
+      dataStart -= lower[rj + inner]! * lower[rj + inner]!;
+    if (!(dataStart > 0) || !Number.isFinite(dataStart)) return false;
+    const ljj = Math.sqrt(dataStart);
+    lower[rj + column] = ljj;
+    for (let row = column + 1; row < j0 + 4; row++) {
+      const product = row * columns;
+      let accumulated = lower[product + column]!;
+      for (let inner = j0; inner < column; inner++)
+        accumulated -= lower[product + inner]! * lower[rj + inner]!;
+      lower[product + column] = accumulated / ljj;
+      lower[rj + row] = 0;
     }
   }
   return true;
@@ -739,83 +833,92 @@ const choleskyDiagonalFinish = (l: Float64Array, n: number, j0: number): boolean
 
 /** The `width × width` diagonal block at `j0`, entry by entry; false if a pivot isn't positive. */
 const choleskyDiagonalBlock = (
-  a: Float64Array,
-  l: Float64Array,
-  n: number,
+  matrix: Float64Array,
+  lower: Float64Array,
+  columns: number,
   j0: number,
   width: number,
 ): boolean => {
-  for (let j = j0; j < j0 + width; j++) {
-    const rj = j * n;
-    let d = a[rj + j]!;
-    for (let k = 0; k < j; k++) d -= l[rj + k]! * l[rj + k]!;
-    if (!(d > 0) || !Number.isFinite(d)) return false;
-    const ljj = Math.sqrt(d);
-    l[rj + j] = ljj;
-    for (let i = j + 1; i < j0 + width; i++) {
-      const r = i * n;
-      let s = a[r + j]!;
-      for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
-      l[r + j] = s / ljj;
+  for (let column = j0; column < j0 + width; column++) {
+    const rj = column * columns;
+    let dataStart = matrix[rj + column]!;
+    for (let inner = 0; inner < column; inner++)
+      dataStart -= lower[rj + inner]! * lower[rj + inner]!;
+    if (!(dataStart > 0) || !Number.isFinite(dataStart)) return false;
+    const ljj = Math.sqrt(dataStart);
+    lower[rj + column] = ljj;
+    for (let row = column + 1; row < j0 + width; row++) {
+      const product = row * columns;
+      let accumulated = matrix[product + column]!;
+      for (let inner = 0; inner < column; inner++)
+        accumulated -= lower[product + inner]! * lower[rj + inner]!;
+      lower[product + column] = accumulated / ljj;
     }
   }
   return true;
 };
 
-/** Row `i` of columns `j0..j0+width-1`, below the diagonal block. */
+/** Row `row` of columns `j0..j0+width-1`, below the diagonal block. */
 const choleskyRow = (
-  a: Float64Array,
-  l: Float64Array,
-  n: number,
+  matrix: Float64Array,
+  lower: Float64Array,
+  columns: number,
   j0: number,
   width: number,
-  i: number,
+  row: number,
 ): void => {
-  const r = i * n;
-  for (let j = j0; j < j0 + width; j++) {
-    const rj = j * n;
-    let s = a[r + j]!;
-    for (let k = 0; k < j; k++) s -= l[r + k]! * l[rj + k]!;
-    l[r + j] = s / l[rj + j]!;
+  const product = row * columns;
+  for (let column = j0; column < j0 + width; column++) {
+    const rj = column * columns;
+    let accumulated = matrix[product + column]!;
+    for (let inner = 0; inner < column; inner++)
+      accumulated -= lower[product + inner]! * lower[rj + inner]!;
+    lower[product + column] = accumulated / lower[rj + column]!;
   }
 };
 
 /** Rows `i..i+3` of columns `j0..j0+3`, below the diagonal block. */
 // fallow-ignore-next-line complexity -- an unrolled 4 × 4 register block
-const choleskyBlock4 = (a: Float64Array, l: Float64Array, n: number, j0: number, i: number) => {
-  const r0 = i * n;
-  const r1 = r0 + n;
-  const r2 = r1 + n;
-  const r3 = r2 + n;
-  const q0 = j0 * n;
-  const q1 = q0 + n;
-  const q2 = q1 + n;
-  const q3 = q2 + n;
-  let s00 = a[r0 + j0]!;
-  let s01 = a[r0 + j0 + 1]!;
-  let s02 = a[r0 + j0 + 2]!;
-  let s03 = a[r0 + j0 + 3]!;
-  let s10 = a[r1 + j0]!;
-  let s11 = a[r1 + j0 + 1]!;
-  let s12 = a[r1 + j0 + 2]!;
-  let s13 = a[r1 + j0 + 3]!;
-  let s20 = a[r2 + j0]!;
-  let s21 = a[r2 + j0 + 1]!;
-  let s22 = a[r2 + j0 + 2]!;
-  let s23 = a[r2 + j0 + 3]!;
-  let s30 = a[r3 + j0]!;
-  let s31 = a[r3 + j0 + 1]!;
-  let s32 = a[r3 + j0 + 2]!;
-  let s33 = a[r3 + j0 + 3]!;
-  for (let k = 0; k < j0; k++) {
-    const x0 = l[r0 + k]!;
-    const x1 = l[r1 + k]!;
-    const x2 = l[r2 + k]!;
-    const x3 = l[r3 + k]!;
-    const y0 = l[q0 + k]!;
-    const y1 = l[q1 + k]!;
-    const y2 = l[q2 + k]!;
-    const y3 = l[q3 + k]!;
+const choleskyBlock4 = (
+  matrix: Float64Array,
+  lower: Float64Array,
+  columns: number,
+  j0: number,
+  row: number,
+) => {
+  const r0 = row * columns;
+  const r1 = r0 + columns;
+  const r2 = r1 + columns;
+  const r3 = r2 + columns;
+  const q0 = j0 * columns;
+  const q1 = q0 + columns;
+  const q2 = q1 + columns;
+  const q3 = q2 + columns;
+  let s00 = matrix[r0 + j0]!;
+  let s01 = matrix[r0 + j0 + 1]!;
+  let s02 = matrix[r0 + j0 + 2]!;
+  let s03 = matrix[r0 + j0 + 3]!;
+  let s10 = matrix[r1 + j0]!;
+  let s11 = matrix[r1 + j0 + 1]!;
+  let s12 = matrix[r1 + j0 + 2]!;
+  let s13 = matrix[r1 + j0 + 3]!;
+  let s20 = matrix[r2 + j0]!;
+  let s21 = matrix[r2 + j0 + 1]!;
+  let s22 = matrix[r2 + j0 + 2]!;
+  let s23 = matrix[r2 + j0 + 3]!;
+  let s30 = matrix[r3 + j0]!;
+  let s31 = matrix[r3 + j0 + 1]!;
+  let s32 = matrix[r3 + j0 + 2]!;
+  let s33 = matrix[r3 + j0 + 3]!;
+  for (let inner = 0; inner < j0; inner++) {
+    const x0 = lower[r0 + inner]!;
+    const x1 = lower[r1 + inner]!;
+    const x2 = lower[r2 + inner]!;
+    const x3 = lower[r3 + inner]!;
+    const y0 = lower[q0 + inner]!;
+    const y1 = lower[q1 + inner]!;
+    const y2 = lower[q2 + inner]!;
+    const y3 = lower[q3 + inner]!;
     // fallow-ignore-next-line code-duplication -- the 4 × 4 outer product `subtractBlock` also takes, here of `L·Lᵀ`
     s00 -= x0 * y0;
     s01 -= x0 * y1;
@@ -834,80 +937,87 @@ const choleskyBlock4 = (a: Float64Array, l: Float64Array, n: number, j0: number,
     s32 -= x3 * y2;
     s33 -= x3 * y3;
   }
-  choleskyFinish(l, n, j0, r0, s00, s01, s02, s03);
-  choleskyFinish(l, n, j0, r1, s10, s11, s12, s13);
-  choleskyFinish(l, n, j0, r2, s20, s21, s22, s23);
-  choleskyFinish(l, n, j0, r3, s30, s31, s32, s33);
+  choleskyFinish(lower, columns, j0, r0, s00, s01, s02, s03);
+  choleskyFinish(lower, columns, j0, r1, s10, s11, s12, s13);
+  choleskyFinish(lower, columns, j0, r2, s20, s21, s22, s23);
+  choleskyFinish(lower, columns, j0, r3, s30, s31, s32, s33);
 };
 
 /**
- * Finishes row `r` of the four columns at `j0` from its partial sums over
+ * Finishes row `radius` of the four columns at `j0` from its partial sums over
  * `k < j0`, subtracting the terms inside the block in order.
  */
 const choleskyFinish = (
-  l: Float64Array,
-  n: number,
+  lower: Float64Array,
+  columns: number,
   j0: number,
-  r: number,
+  radius: number,
   s0: number,
   s1: number,
   s2: number,
   s3: number,
 ): void => {
-  const q0 = j0 * n;
-  const q1 = q0 + n;
-  const q2 = q1 + n;
-  const q3 = q2 + n;
-  const x0 = s0 / l[q0 + j0]!;
-  s1 -= x0 * l[q1 + j0]!;
-  const x1 = s1 / l[q1 + j0 + 1]!;
-  s2 -= x0 * l[q2 + j0]!;
-  s2 -= x1 * l[q2 + j0 + 1]!;
-  const x2 = s2 / l[q2 + j0 + 2]!;
-  s3 -= x0 * l[q3 + j0]!;
-  s3 -= x1 * l[q3 + j0 + 1]!;
-  s3 -= x2 * l[q3 + j0 + 2]!;
-  l[r + j0] = x0;
-  l[r + j0 + 1] = x1;
-  l[r + j0 + 2] = x2;
-  l[r + j0 + 3] = s3 / l[q3 + j0 + 3]!;
+  const q0 = j0 * columns;
+  const q1 = q0 + columns;
+  const q2 = q1 + columns;
+  const q3 = q2 + columns;
+  const x0 = s0 / lower[q0 + j0]!;
+  s1 -= x0 * lower[q1 + j0]!;
+  const x1 = s1 / lower[q1 + j0 + 1]!;
+  s2 -= x0 * lower[q2 + j0]!;
+  s2 -= x1 * lower[q2 + j0 + 1]!;
+  const x2 = s2 / lower[q2 + j0 + 2]!;
+  s3 -= x0 * lower[q3 + j0]!;
+  s3 -= x1 * lower[q3 + j0 + 1]!;
+  s3 -= x2 * lower[q3 + j0 + 2]!;
+  lower[radius + j0] = x0;
+  lower[radius + j0 + 1] = x1;
+  lower[radius + j0 + 2] = x2;
+  lower[radius + j0 + 3] = s3 / lower[q3 + j0 + 3]!;
 };
 
 /** Solves `L·y = b` in place, for lower-triangular `L`. */
-export const forwardSubstitute = (l: Float64Array, n: number, b: Float64Array): Float64Array => {
-  for (let i = 0; i < n; i++) {
-    let s = b[i]!;
-    for (let k = 0; k < i; k++) s -= l[i * n + k]! * b[k]!;
-    b[i] = s / l[i * n + i]!;
+export const forwardSubstitute = (
+  lower: Float64Array,
+  columns: number,
+  rightHandSide: Float64Array,
+): Float64Array => {
+  for (let row = 0; row < columns; row++) {
+    let accumulated = rightHandSide[row]!;
+    for (let inner = 0; inner < row; inner++)
+      accumulated -= lower[row * columns + inner]! * rightHandSide[inner]!;
+    rightHandSide[row] = accumulated / lower[row * columns + row]!;
   }
-  return b;
+  return rightHandSide;
 };
 
 /** Solves `Lᵀ·x = y` in place, for lower-triangular `L`. */
 export const backSubstituteTransposed = (
-  l: Float64Array,
-  n: number,
-  y: Float64Array,
+  lower: Float64Array,
+  columns: number,
+  responses: Float64Array,
 ): Float64Array => {
-  for (let i = n - 1; i >= 0; i--) {
-    let s = y[i]!;
-    for (let k = i + 1; k < n; k++) s -= l[k * n + i]! * y[k]!;
-    y[i] = s / l[i * n + i]!;
+  for (let row = columns - 1; row >= 0; row--) {
+    let accumulated = responses[row]!;
+    for (let inner = row + 1; inner < columns; inner++)
+      accumulated -= lower[inner * columns + row]! * responses[inner]!;
+    responses[row] = accumulated / lower[row * columns + row]!;
   }
-  return y;
+  return responses;
 };
 
 /** `out = L·z` for lower-triangular `L`. */
 export const lowerTimes = (
-  l: Float64Array,
-  n: number,
-  z: ArrayLike<number>,
+  lower: Float64Array,
+  columns: number,
+  rotation: ArrayLike<number>,
   out: { [i: number]: number },
 ): void => {
-  for (let i = n - 1; i >= 0; i--) {
-    let s = 0;
-    for (let k = 0; k <= i; k++) s += l[i * n + k]! * z[k]!;
-    out[i] = s;
+  for (let row = columns - 1; row >= 0; row--) {
+    let accumulated = 0;
+    for (let inner = 0; inner <= row; inner++)
+      accumulated += lower[row * columns + inner]! * rotation[inner]!;
+    out[row] = accumulated;
   }
 };
 
@@ -940,109 +1050,111 @@ interface HouseholderOptions {
 }
 
 /** The Euclidean norm of `x[from, to)`, rescaled only when squaring would overflow or underflow. */
-const norm2 = (x: Float64Array, from: number, to: number): number => norm2By(x, from, to - from, 1);
+const norm2 = (values: Float64Array, from: number, to: number): number =>
+  norm2By(values, from, to - from, 1);
 
 /** `norm2` of `count` entries `stride` apart from `from`. */
-const norm2By = (x: Float64Array, from: number, count: number, stride: number): number => {
+const norm2By = (values: Float64Array, from: number, count: number, stride: number): number => {
   const end = from + count * stride;
-  let s = 0;
-  for (let i = from; i < end; i += stride) s += x[i]! * x[i]!;
-  if (s > 1e-280 && s < 1e280) return Math.sqrt(s);
+  let accumulated = 0;
+  for (let row = from; row < end; row += stride) accumulated += values[row]! * values[row]!;
+  if (accumulated > 1e-280 && accumulated < 1e280) return Math.sqrt(accumulated);
   let scale = 0;
-  for (let i = from; i < end; i += stride) scale = Math.max(scale, Math.abs(x[i]!));
+  for (let row = from; row < end; row += stride) scale = Math.max(scale, Math.abs(values[row]!));
   if (scale === 0 || !Number.isFinite(scale)) return scale;
-  s = 0;
-  for (let i = from; i < end; i += stride) s += (x[i]! / scale) ** 2;
-  return scale * Math.sqrt(s);
+  accumulated = 0;
+  for (let row = from; row < end; row += stride) accumulated += (values[row]! / scale) ** 2;
+  return scale * Math.sqrt(accumulated);
 };
 
 /**
- * Builds the unit reflector for the `count` entries of `x` from `from`,
+ * Builds the unit reflector for the `count` entries of `values` from `from`,
  * `stride` apart, into `v[at, at + count)`. False when they're all zero.
  */
 const reflector = (
-  x: Float64Array,
+  values: Float64Array,
   from: number,
   count: number,
   stride: number,
-  v: Float64Array,
+  vectors: Float64Array,
   at: number,
 ): boolean => {
-  const norm = norm2By(x, from, count, stride);
+  const norm = norm2By(values, from, count, stride);
   if (norm === 0) return false;
-  const top = x[from]!;
+  const top = values[from]!;
   const head = top - (top > 0 ? -norm : norm);
-  v[at] = head;
+  vectors[at] = head;
   // The copy and `norm2`'s plain sum of squares in one pass.
   let squares = head * head;
-  for (let i = 1, from_ = from + stride; i < count; i++, from_ += stride) {
-    const xi = x[from_]!;
-    v[at + i] = xi;
+  for (let row = 1, from_ = from + stride; row < count; row++, from_ += stride) {
+    const xi = values[from_]!;
+    vectors[at + row] = xi;
     squares += xi * xi;
   }
-  const scale = squares > 1e-280 && squares < 1e280 ? Math.sqrt(squares) : norm2(v, at, at + count);
-  for (let i = 0; i < count; i++) v[at + i]! /= scale;
+  const scale =
+    squares > 1e-280 && squares < 1e280 ? Math.sqrt(squares) : norm2(vectors, at, at + count);
+  for (let row = 0; row < count; row++) vectors[at + row]! /= scale;
   return true;
 };
 
 /** Applies the reflector in `v[vk + k, vk + m)` to `x[xj + k, xj + m)`. */
 const reflect = (
-  v: Float64Array,
+  vectors: Float64Array,
   vk: number,
-  x: Float64Array,
+  values: Float64Array,
   xj: number,
-  k: number,
-  m: number,
+  inner: number,
+  rows: number,
 ): void => {
   let dot = 0;
-  for (let i = k; i < m; i++) dot += v[vk + i]! * x[xj + i]!;
-  const d = 2 * dot;
-  for (let i = k; i < m; i++) x[xj + i]! -= d * v[vk + i]!;
+  for (let row = inner; row < rows; row++) dot += vectors[vk + row]! * values[xj + row]!;
+  const product = 2 * dot;
+  for (let row = inner; row < rows; row++) values[xj + row]! -= product * vectors[vk + row]!;
 };
 
 /**
- * Applies the reflector in column `vk` of `v` to columns `j..to-1` of the
- * column-major `x` (`m` rows), four columns to a pass over `v`. Each column
+ * Applies the reflector in column `vk` of `vectors` to columns `j..to-1` of the
+ * column-major `values` (`rows` rows), four columns to a pass over `vectors`. Each column
  * gets exactly the arithmetic `reflect` would give it.
  */
 const reflectColumns = (
-  v: Float64Array,
+  vectors: Float64Array,
   vk: number,
-  x: Float64Array,
-  j: number,
+  values: Float64Array,
+  column: number,
   to: number,
-  k: number,
-  m: number,
+  inner: number,
+  rows: number,
 ): void => {
-  for (; j + 3 < to; j += 4) {
-    const x0 = j * m;
-    const x1 = x0 + m;
-    const x2 = x1 + m;
-    const x3 = x2 + m;
+  for (; column + 3 < to; column += 4) {
+    const x0 = column * rows;
+    const x1 = x0 + rows;
+    const x2 = x1 + rows;
+    const x3 = x2 + rows;
     let d0 = 0;
     let d1 = 0;
     let d2 = 0;
     let d3 = 0;
-    for (let i = k; i < m; i++) {
-      const vi = v[vk + i]!;
-      d0 += vi * x[x0 + i]!;
-      d1 += vi * x[x1 + i]!;
-      d2 += vi * x[x2 + i]!;
-      d3 += vi * x[x3 + i]!;
+    for (let row = inner; row < rows; row++) {
+      const vi = vectors[vk + row]!;
+      d0 += vi * values[x0 + row]!;
+      d1 += vi * values[x1 + row]!;
+      d2 += vi * values[x2 + row]!;
+      d3 += vi * values[x3 + row]!;
     }
     d0 *= 2;
     d1 *= 2;
     d2 *= 2;
     d3 *= 2;
-    for (let i = k; i < m; i++) {
-      const vi = v[vk + i]!;
-      x[x0 + i]! -= d0 * vi;
-      x[x1 + i]! -= d1 * vi;
-      x[x2 + i]! -= d2 * vi;
-      x[x3 + i]! -= d3 * vi;
+    for (let row = inner; row < rows; row++) {
+      const vi = vectors[vk + row]!;
+      values[x0 + row]! -= d0 * vi;
+      values[x1 + row]! -= d1 * vi;
+      values[x2 + row]! -= d2 * vi;
+      values[x3 + row]! -= d3 * vi;
     }
   }
-  for (; j < to; j++) reflect(v, vk, x, j * m, k, m);
+  for (; column < to; column++) reflect(vectors, vk, values, column * rows, inner, rows);
 };
 
 /**
@@ -1058,160 +1170,192 @@ const QR_SIMD_MIN_COLUMNS = 8;
  * in JS. Both give every column the same arithmetic, so the same bits.
  */
 const householder = (
-  a: Float64Array,
-  m: number,
-  n: number,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
   options: HouseholderOptions = {},
 ): Householder =>
-  m * n < QR_SIMD_MIN || n < QR_SIMD_MIN_COLUMNS
-    ? householderJs(a, m, n, options)
-    : Option.match(Simd.workspace(m * (n + 1) + 2 * m * n), {
-        onNone: () => householderJs(a, m, n, options),
-        onSome: (s) => householderSimd(a, m, n, options, s),
+  rows * columns < QR_SIMD_MIN || columns < QR_SIMD_MIN_COLUMNS
+    ? householderJs(matrix, rows, columns, options)
+    : Option.match(Simd.workspace(rows * (columns + 1) + 2 * rows * columns), {
+        onNone: () => householderJs(matrix, rows, columns, options),
+        onSome: (simdWorkspace) => householderSimd(matrix, rows, columns, options, simdWorkspace),
       });
 
 /** Column-major, four columns to a pass over each reflector. */
 const householderJs = (
-  a: Float64Array,
-  m: number,
-  n: number,
-  { b, q }: HouseholderOptions,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
+  { b: rightHandSide, q: flag }: HouseholderOptions,
 ): Householder => {
-  const w = columnMajor(a, m, n, b);
-  const width = w.length / m;
-  const v = new Float64Array(m * n);
-  for (let k = 0; k < n; k++) {
-    const col = k * m;
-    if (reflector(w, col + k, m - k, 1, v, col + k)) reflectColumns(v, col, w, k, width, k, m);
+  const columnMajorResult = columnMajor(matrix, rows, columns, rightHandSide);
+  const width = columnMajorResult.length / rows;
+  const vectors = new Float64Array(rows * columns);
+  for (let inner = 0; inner < columns; inner++) {
+    const col = inner * rows;
+    if (reflector(columnMajorResult, col + inner, rows - inner, 1, vectors, col + inner))
+      reflectColumns(vectors, col, columnMajorResult, inner, width, inner, rows);
   }
-  const r = new Float64Array(n * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i <= j; i++) r[i * n + j] = w[j * m + i]!;
+  const upper = new Float64Array(columns * columns);
+  for (let column = 0; column < columns; column++)
+    for (let row = 0; row <= column; row++)
+      upper[row * columns + column] = columnMajorResult[column * rows + row]!;
   return {
-    r,
-    v,
-    qtb: Option.map(Option.fromUndefinedOr(b), () => w.slice(n * m, (n + 1) * m)),
-    q: q === true ? Option.some(thinQ(v, m, n)) : Option.none(),
+    r: upper,
+    v: vectors,
+    qtb: Option.map(Option.fromUndefinedOr(rightHandSide), () =>
+      columnMajorResult.slice(columns * rows, (columns + 1) * rows),
+    ),
+    q: flag === true ? Option.some(thinQ(vectors, rows, columns)) : Option.none(),
   };
 };
 
 /** `a` column-major, with `b`, if given, as column `n`. */
 const columnMajor = (
-  a: Float64Array,
-  m: number,
-  n: number,
-  b?: ArrayLike<number>,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
+  rightHandSide?: ArrayLike<number>,
 ): Float64Array => {
-  const w = new Float64Array(m * (b === undefined ? n : n + 1));
-  for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) w[j * m + i] = a[i * n + j]!;
-  if (b !== undefined) for (let i = 0; i < m; i++) w[n * m + i] = b[i]!;
-  return w;
+  const work = new Float64Array(rows * (rightHandSide === undefined ? columns : columns + 1));
+  for (let row = 0; row < rows; row++)
+    for (let column = 0; column < columns; column++)
+      work[column * rows + row] = matrix[row * columns + column]!;
+  if (rightHandSide !== undefined)
+    for (let row = 0; row < rows; row++) work[columns * rows + row] = rightHandSide[row]!;
+  return work;
 };
 
 /**
  * Q = H₀·H₁·…·Hₙ₋₁ applied to the first n columns of the identity, row-major.
  * Column `j < k` is still `e_j` when `H_k` is applied, which leaves it alone.
  */
-const thinQ = (v: Float64Array, m: number, n: number): Float64Array => {
-  const qt = new Float64Array(m * n);
-  for (let j = 0; j < n; j++) qt[j * m + j] = 1;
-  for (let k = n - 1; k >= 0; k--) reflectColumns(v, k * m, qt, k, n, k, m);
-  const q = new Float64Array(m * n);
-  for (let j = 0; j < n; j++) for (let i = 0; i < m; i++) q[i * n + j] = qt[j * m + i]!;
-  return q;
+const thinQ = (vectors: Float64Array, rows: number, columns: number): Float64Array => {
+  const qt = new Float64Array(rows * columns);
+  for (let column = 0; column < columns; column++) qt[column * rows + column] = 1;
+  for (let inner = columns - 1; inner >= 0; inner--)
+    reflectColumns(vectors, inner * rows, qt, inner, columns, inner, rows);
+  const orthogonal = new Float64Array(rows * columns);
+  for (let column = 0; column < columns; column++)
+    for (let row = 0; row < rows; row++)
+      orthogonal[row * columns + column] = qt[column * rows + row]!;
+  return orthogonal;
 };
 
 /**
- * Applies `v`'s reflector to columns `k..ld-1` of the row-major block at
- * `w` (row stride `ld`), rows `k..m-1`, in pairs on the SIMD kernel. An odd
- * count borrows column `k − 1`, which must not be read again below row `k`;
+ * Applies `vectorStart`'s reflector to columns `k..ld-1` of the row-major block at
+ * `workStart` (row stride `ld`), rows `k..m-1`, in pairs on the SIMD kernel. An odd
+ * count borrows column `k − 1`, which must not be read again below row `inner`;
  * at `k = 0` the first column goes in JS.
  */
 const reflectBlock = (
-  s: Simd.SimdWorkspace,
-  v: number,
-  w: number,
+  simdWorkspace: Simd.SimdWorkspace,
+  vectorStart: number,
+  workStart: number,
   ld: number,
-  k: number,
-  m: number,
+  inner: number,
+  rows: number,
 ): void => {
-  const cols = ld - k;
-  const at = w + k * ld + k;
-  if (cols % 2 === 0) s.reflect(v, at, ld, m - k, cols);
-  else if (k > 0) s.reflect(v, at - 1, ld, m - k, cols + 1);
+  const cols = ld - inner;
+  const at = workStart + inner * ld + inner;
+  if (cols % 2 === 0) simdWorkspace.reflect(vectorStart, at, ld, rows - inner, cols);
+  else if (inner > 0) simdWorkspace.reflect(vectorStart, at - 1, ld, rows - inner, cols + 1);
   else {
-    if (cols > 1) s.reflect(v, at + 1, ld, m, cols - 1);
-    reflectStrided(s.data, v, at, ld, m);
+    if (cols > 1) simdWorkspace.reflect(vectorStart, at + 1, ld, rows, cols - 1);
+    reflectStrided(simdWorkspace.data, vectorStart, at, ld, rows);
   }
 };
 
 /** Row-major in WebAssembly memory, the reflections applied by the SIMD kernel. */
 const householderSimd = (
-  a: Float64Array,
-  m: number,
-  n: number,
-  { b, q }: HouseholderOptions,
-  s: Simd.SimdWorkspace,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
+  { b: rightHandSide, q: flag }: HouseholderOptions,
+  simdWorkspace: Simd.SimdWorkspace,
 ): Householder => {
-  const d = s.data;
-  const ld = rowMajor(d, a, m, n, b);
-  const v = m * ld;
-  d.fill(0, v, v + m * n);
-  for (let k = 0; k < n; k++) {
-    const vk = v + k * m + k;
-    if (reflector(d, k * ld + k, m - k, ld, d, vk)) reflectBlock(s, vk, 0, ld, k, m);
+  const data = simdWorkspace.data;
+  const ld = rowMajor(data, matrix, rows, columns, rightHandSide);
+  const product = rows * ld;
+  data.fill(0, product, product + rows * columns);
+  for (let inner = 0; inner < columns; inner++) {
+    const vk = product + inner * rows + inner;
+    if (reflector(data, inner * ld + inner, rows - inner, ld, data, vk))
+      reflectBlock(simdWorkspace, vk, 0, ld, inner, rows);
   }
-  const r = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) r.set(d.subarray(i * ld + i, i * ld + n), i * n + i);
+  const upper = new Float64Array(columns * columns);
+  for (let row = 0; row < columns; row++)
+    upper.set(data.subarray(row * ld + row, row * ld + columns), row * columns + row);
   return {
-    r,
-    v: d.slice(v, v + m * n),
-    qtb: Option.map(Option.fromUndefinedOr(b), () =>
-      Float64Array.from({ length: m }, (_, i) => d[i * ld + n]!),
+    r: upper,
+    v: data.slice(product, product + rows * columns),
+    qtb: Option.map(Option.fromUndefinedOr(rightHandSide), () =>
+      Float64Array.from({ length: rows }, (_, row) => data[row * ld + columns]!),
     ),
-    q: q === true ? Option.some(simdQ(s, v, m, n)) : Option.none(),
+    q: flag === true ? Option.some(simdQ(simdWorkspace, product, rows, columns)) : Option.none(),
   };
 };
 
 /** `a` row-major into `d` from 0, with `b`, if given, as column `n`; the row stride. */
 const rowMajor = (
-  d: Float64Array,
-  a: Float64Array,
-  m: number,
-  n: number,
-  b?: ArrayLike<number>,
+  diagonal: Float64Array,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
+  rightHandSide?: ArrayLike<number>,
 ): number => {
-  const ld = b === undefined ? n : n + 1;
-  for (let i = 0; i < m; i++) d.set(a.subarray(i * n, (i + 1) * n), i * ld);
-  if (b !== undefined) for (let i = 0; i < m; i++) d[i * ld + n] = b[i]!;
+  const ld = rightHandSide === undefined ? columns : columns + 1;
+  for (let row = 0; row < rows; row++)
+    diagonal.set(matrix.subarray(row * columns, (row + 1) * columns), row * ld);
+  if (rightHandSide !== undefined)
+    for (let row = 0; row < rows; row++) diagonal[row * ld + columns] = rightHandSide[row]!;
   return ld;
 };
 
 /**
- * The thin `Q` from the reflectors at `v`, formed after them in the
+ * The thin `Q` from the reflectors at `vectorStart`, formed after them in the
  * workspace. Q's columns `j ≥ k` take `H_k`: the borrowed column `k − 1` is
  * `e_{k−1}`, zero from row `k` on, which the reflection leaves alone.
  */
-const simdQ = (s: Simd.SimdWorkspace, v: number, m: number, n: number): Float64Array => {
-  const d = s.data;
-  const qm = v + m * n;
-  d.fill(0, qm, qm + m * n);
-  for (let j = 0; j < n; j++) d[qm + j * n + j] = 1;
-  for (let k = n - 1; k >= 0; k--) reflectBlock(s, v + k * m + k, qm, n, k, m);
-  return d.slice(qm, qm + m * n);
+const simdQ = (
+  simdWorkspace: Simd.SimdWorkspace,
+  vectorStart: number,
+  rows: number,
+  columns: number,
+): Float64Array => {
+  const data = simdWorkspace.data;
+  const qm = vectorStart + rows * columns;
+  data.fill(0, qm, qm + rows * columns);
+  for (let column = 0; column < columns; column++) data[qm + column * columns + column] = 1;
+  for (let inner = columns - 1; inner >= 0; inner--)
+    reflectBlock(simdWorkspace, vectorStart + inner * rows + inner, qm, columns, inner, rows);
+  return data.slice(qm, qm + rows * columns);
 };
 
-/** `reflect` on the `rows` entries of `d` from `x`, `ld` apart. */
-const reflectStrided = (d: Float64Array, v: number, x: number, ld: number, rows: number): void => {
+/** `reflect` on the `rows` entries of `diagonal` from `blockStart`, `ld` apart. */
+const reflectStrided = (
+  diagonal: Float64Array,
+  vectorStart: number,
+  blockStart: number,
+  ld: number,
+  rows: number,
+): void => {
   let dot = 0;
-  for (let i = 0; i < rows; i++) dot += d[v + i]! * d[x + i * ld]!;
+  for (let row = 0; row < rows; row++)
+    dot += diagonal[vectorStart + row]! * diagonal[blockStart + row * ld]!;
   const twice = 2 * dot;
-  for (let i = 0; i < rows; i++) d[x + i * ld]! -= twice * d[v + i]!;
+  for (let row = 0; row < rows; row++)
+    diagonal[blockStart + row * ld]! -= twice * diagonal[vectorStart + row]!;
 };
 
 /** Householder QR of `a` (`m × n`, `m ≥ n`). */
-export const qr = (a: Float64Array, m: number, n: number): Qr => {
-  const h = householder(a, m, n, { q: true });
-  return { q: Option.getOrElse(h.q, () => thinQ(h.v, m, n)), r: h.r };
+export const qr = (matrix: Float64Array, rows: number, columns: number): Qr => {
+  const householderResult = householder(matrix, rows, columns, { q: true });
+  return {
+    q: Option.getOrElse(householderResult.q, () => thinQ(householderResult.v, rows, columns)),
+    r: householderResult.r,
+  };
 };
 
 /** `R` of a QR factorisation and the least-squares solution it gives. */
@@ -1221,39 +1365,48 @@ export interface QrSolution {
 }
 
 /** `R` of `a`'s QR (`m × n`, `m ≥ n`), without forming `Q`. */
-export const qrUpper = (a: Float64Array, m: number, n: number): Float64Array =>
-  householder(a, m, n).r;
+export const qrUpper = (matrix: Float64Array, rows: number, columns: number): Float64Array =>
+  householder(matrix, rows, columns).r;
 
 /**
  * `R` of `a`'s QR and `x = R⁻¹·Qᵀ·b`, the least-squares solution of
  * `a·x ≈ b`, without forming `Q`. `x` is meaningless when `R` is singular.
  */
 export const qrSolve = (
-  a: Float64Array,
-  m: number,
-  n: number,
-  b: ArrayLike<number>,
+  matrix: Float64Array,
+  rows: number,
+  columns: number,
+  rightHandSide: ArrayLike<number>,
 ): QrSolution => {
-  const { r, qtb } = householder(a, m, n, { b });
-  const y = Option.getOrElse(qtb, () => Float64Array.from(b));
-  return { r, solution: upperSolve(r, n, y.slice(0, n)) };
+  const { r: upper, qtb } = householder(matrix, rows, columns, { b: rightHandSide });
+  const orElse = Option.getOrElse(qtb, () => Float64Array.from(rightHandSide));
+  return { r: upper, solution: upperSolve(upper, columns, orElse.slice(0, columns)) };
 };
 
-/** `Σ (b[i] − f[i])²` in order of `i`, over `f`'s length. */
-export const sumSquaredDifferences = (b: ArrayLike<number>, f: Float64Array): number => {
-  let s = 0;
-  for (let i = 0; i < f.length; i++) s += ((b[i] ?? 0) - f[i]!) ** 2;
-  return s;
+/** `Σ (b[i] − f[i])²` in order of `i`, over `values`'s length. */
+export const sumSquaredDifferences = (
+  rightHandSide: ArrayLike<number>,
+  values: Float64Array,
+): number => {
+  let accumulated = 0;
+  for (let row = 0; row < values.length; row++)
+    accumulated += ((rightHandSide[row] ?? 0) - values[row]!) ** 2;
+  return accumulated;
 };
 
 /** Solves `R·x = y` for upper-triangular `R` (`n × n`), in place. */
-export const upperSolve = (r: Float64Array, n: number, y: Float64Array): Float64Array => {
-  for (let i = n - 1; i >= 0; i--) {
-    let s = y[i]!;
-    for (let k = i + 1; k < n; k++) s -= r[i * n + k]! * y[k]!;
-    y[i] = s / r[i * n + i]!;
+export const upperSolve = (
+  upper: Float64Array,
+  columns: number,
+  responses: Float64Array,
+): Float64Array => {
+  for (let row = columns - 1; row >= 0; row--) {
+    let accumulated = responses[row]!;
+    for (let inner = row + 1; inner < columns; inner++)
+      accumulated -= upper[row * columns + inner]! * responses[inner]!;
+    responses[row] = accumulated / upper[row * columns + row]!;
   }
-  return y;
+  return responses;
 };
 
 /** Eigenvalues (ascending) and eigenvectors (as columns) of a symmetric matrix. */
@@ -1263,76 +1416,78 @@ export interface Eigen {
 }
 
 /** `√(a² + b²)` without overflow or underflow, faster than `Math.hypot`. */
-const hypot = (a: number, b: number): number => {
-  const x = Math.abs(a);
-  const y = Math.abs(b);
-  if (x > y) {
-    const r = y / x;
-    return x * Math.sqrt(1 + r * r);
+const hypot = (left: number, right: number): number => {
+  const magnitude = Math.abs(left);
+  const resultStart = Math.abs(right);
+  if (magnitude > resultStart) {
+    const radius = resultStart / magnitude;
+    return magnitude * Math.sqrt(1 + radius * radius);
   }
-  if (y === 0) return 0;
-  const r = x / y;
-  return y * Math.sqrt(1 + r * r);
+  if (resultStart === 0) return 0;
+  const quotient = magnitude / resultStart;
+  return resultStart * Math.sqrt(1 + quotient * quotient);
 };
 
 /**
  * Householder reduction to tridiagonal form (EISPACK's `tred2`, after JAMA),
- * accumulating the transformations. `w` holds `V` transposed, so row `j` of
- * `w` is column `j` of `V` and the inner loops run along contiguous memory.
- * Leaves the diagonal in `d` and the subdiagonal in `e[1..n)`.
+ * accumulating the transformations. `work` holds `V` transposed, so row `j` of
+ * `work` is column `j` of `V` and the inner loops run along contiguous memory.
+ * Leaves the diagonal in `diagonal` and the subdiagonal in `e[1..n)`.
  */
 // fallow-ignore-next-line complexity -- EISPACK's tred2, kept step for step
 const tridiagonalise = (
-  { d, e, w }: SymmetricBlock,
-  n: number,
+  { d: diagonal, e: values, w: work }: SymmetricBlock,
+  columns: number,
   reduction: Reduction,
   accumulate: Option.Option<(d: Float64Array) => void>,
 ): void => {
-  for (let j = 0; j < n; j++) d[j] = w[j * n + n - 1]!;
-  for (let i = n - 1; i > 0; i--) {
+  for (let column = 0; column < columns; column++)
+    diagonal[column] = work[column * columns + columns - 1]!;
+  for (let row = columns - 1; row > 0; row--) {
     let scale = 0;
-    let h = 0;
-    for (let k = 0; k < i; k++) scale += Math.abs(d[k]!);
+    let subdiagonal = 0;
+    for (let inner = 0; inner < row; inner++) scale += Math.abs(diagonal[inner]!);
     if (scale === 0) {
-      e[i] = d[i - 1]!;
-      for (let j = 0; j < i; j++) {
-        d[j] = w[j * n + i - 1]!;
-        w[j * n + i] = 0;
-        w[i * n + j] = 0;
+      values[row] = diagonal[row - 1]!;
+      for (let column = 0; column < row; column++) {
+        diagonal[column] = work[column * columns + row - 1]!;
+        work[column * columns + row] = 0;
+        work[row * columns + column] = 0;
       }
     } else {
-      for (let k = 0; k < i; k++) {
-        d[k]! /= scale;
-        h += d[k]! * d[k]!;
+      for (let inner = 0; inner < row; inner++) {
+        diagonal[inner]! /= scale;
+        subdiagonal += diagonal[inner]! * diagonal[inner]!;
       }
-      let f = d[i - 1]!;
-      let g = Math.sqrt(h);
-      if (f > 0) g = -g;
-      e[i] = scale * g;
-      h -= f * g;
-      d[i - 1] = f - g;
-      for (let j = 0; j < i; j++) {
-        e[j] = 0;
-        w[i * n + j] = d[j]!;
+      let projection = diagonal[row - 1]!;
+      let root = Math.sqrt(subdiagonal);
+      if (projection > 0) root = -root;
+      values[row] = scale * root;
+      subdiagonal -= projection * root;
+      diagonal[row - 1] = projection - root;
+      for (let column = 0; column < row; column++) {
+        values[column] = 0;
+        work[row * columns + column] = diagonal[column]!;
       }
-      reduction.product(i);
-      f = 0;
-      for (let j = 0; j < i; j++) {
-        e[j]! /= h;
-        f += e[j]! * d[j]!;
+      reduction.product(row);
+      projection = 0;
+      for (let column = 0; column < row; column++) {
+        values[column]! /= subdiagonal;
+        projection += values[column]! * diagonal[column]!;
       }
-      const hh = f / (h + h);
-      for (let j = 0; j < i; j++) e[j]! -= hh * d[j]!;
-      reduction.update(i);
+      const hh = projection / (subdiagonal + subdiagonal);
+      for (let column = 0; column < row; column++) values[column]! -= hh * diagonal[column]!;
+      reduction.update(row);
     }
-    d[i] = h;
+    diagonal[row] = subdiagonal;
   }
   if (Option.isNone(accumulate)) {
     // `d[j]` holds `h` for the reflection at row `j`; the diagonal is where
     // the accumulation below would have read it from.
-    for (let j = 0; j < n; j++) d[j] = w[j * n + j]!;
-  } else accumulate.value(d);
-  e[0] = 0;
+    for (let column = 0; column < columns; column++)
+      diagonal[column] = work[column * columns + column]!;
+  } else accumulate.value(diagonal);
+  values[0] = 0;
 };
 
 /**
@@ -1345,16 +1500,20 @@ interface Reduction {
 }
 
 /** The JS steps, over `A`'s upper triangle. */
-const jsReduction = ({ d, e, w }: SymmetricBlock, n: number): Reduction => ({
-  product: (i) => symmetricProduct(w, n, i, d, e),
-  update: (i) => {
-    for (let j = 0; j < i; j++) {
-      const wj = j * n;
-      const f = d[j]!;
-      const g = e[j]!;
-      for (let k = j; k < i; k++) w[wj + k]! -= f * e[k]! + g * d[k]!;
-      d[j] = w[wj + i - 1]!;
-      w[wj + i] = 0;
+const jsReduction = (
+  { d: diagonal, e: values, w: work }: SymmetricBlock,
+  columns: number,
+): Reduction => ({
+  product: (row) => symmetricProduct(work, columns, row, diagonal, values),
+  update: (row) => {
+    for (let column = 0; column < row; column++) {
+      const wj = column * columns;
+      const projection = diagonal[column]!;
+      const rotated = values[column]!;
+      for (let inner = column; inner < row; inner++)
+        work[wj + inner]! -= projection * values[inner]! + rotated * diagonal[inner]!;
+      diagonal[column] = work[wj + row - 1]!;
+      work[wj + row] = 0;
     }
   },
 });
@@ -1365,122 +1524,138 @@ const jsReduction = ({ d, e, w }: SymmetricBlock, n: number): Reduction => ({
  * the product is one row's dot product in order, the sum the JS steps form
  * from the upper triangle.
  */
-const simdReduction = (ws: Simd.SimdWorkspace, n: number, at: number): Reduction => ({
-  product: (i) => ws.symv(0, n, i, at, at + n),
-  update: (i) => {
-    ws.rank2(0, n, i, at, at + n);
-    const w = ws.data;
-    for (let j = 0; j < i; j++) {
-      w[at + j] = w[j * n + i - 1]!;
-      w[j * n + i] = 0;
+const simdReduction = (ws: Simd.SimdWorkspace, columns: number, at: number): Reduction => ({
+  product: (row) => ws.symv(0, columns, row, at, at + columns),
+  update: (row) => {
+    ws.rank2(0, columns, row, at, at + columns);
+    const data = ws.data;
+    for (let column = 0; column < row; column++) {
+      data[at + column] = data[column * columns + row - 1]!;
+      data[column * columns + row] = 0;
     }
   },
 });
 
 /**
- * `e[0..i) = A·d[0..i)` for the symmetric `A` whose upper triangle is in `w`,
+ * `e[0..i) = A·d[0..i)` for the symmetric `A` whose upper triangle is in `work`,
  * as `tred2` sums it: row `j`'s dot product starts from what earlier rows
  * added to `e[j]`. Four rows run together so their dot products overlap; each
  * sum keeps its order.
  */
 const symmetricProduct = (
-  w: Float64Array,
-  n: number,
-  i: number,
-  d: Float64Array,
-  e: Float64Array,
+  work: Float64Array,
+  columns: number,
+  row: number,
+  diagonal: Float64Array,
+  values: Float64Array,
 ): void => {
-  let j = 0;
-  for (; j + 4 <= i; j += 4) {
-    const r0 = j * n;
-    const r1 = r0 + n;
-    const r2 = r1 + n;
-    const r3 = r2 + n;
-    const f0 = d[j]!;
-    const f1 = d[j + 1]!;
-    const f2 = d[j + 2]!;
-    const f3 = d[j + 3]!;
-    let g0 = e[j]! + w[r0 + j]! * f0;
-    g0 += w[r0 + j + 1]! * f1;
-    e[j + 1]! += w[r0 + j + 1]! * f0;
-    g0 += w[r0 + j + 2]! * f2;
-    e[j + 2]! += w[r0 + j + 2]! * f0;
-    g0 += w[r0 + j + 3]! * f3;
-    e[j + 3]! += w[r0 + j + 3]! * f0;
-    let g1 = e[j + 1]! + w[r1 + j + 1]! * f1;
-    g1 += w[r1 + j + 2]! * f2;
-    e[j + 2]! += w[r1 + j + 2]! * f1;
-    g1 += w[r1 + j + 3]! * f3;
-    e[j + 3]! += w[r1 + j + 3]! * f1;
-    let g2 = e[j + 2]! + w[r2 + j + 2]! * f2;
-    g2 += w[r2 + j + 3]! * f3;
-    e[j + 3]! += w[r2 + j + 3]! * f2;
-    let g3 = e[j + 3]! + w[r3 + j + 3]! * f3;
-    for (let k = j + 4; k < i; k++) {
-      const dk = d[k]!;
-      const a0 = w[r0 + k]!;
-      const a1 = w[r1 + k]!;
-      const a2 = w[r2 + k]!;
-      const a3 = w[r3 + k]!;
+  let column = 0;
+  for (; column + 4 <= row; column += 4) {
+    const r0 = column * columns;
+    const r1 = r0 + columns;
+    const r2 = r1 + columns;
+    const r3 = r2 + columns;
+    const f0 = diagonal[column]!;
+    const f1 = diagonal[column + 1]!;
+    const f2 = diagonal[column + 2]!;
+    const f3 = diagonal[column + 3]!;
+    let g0 = values[column]! + work[r0 + column]! * f0;
+    g0 += work[r0 + column + 1]! * f1;
+    values[column + 1]! += work[r0 + column + 1]! * f0;
+    g0 += work[r0 + column + 2]! * f2;
+    values[column + 2]! += work[r0 + column + 2]! * f0;
+    g0 += work[r0 + column + 3]! * f3;
+    values[column + 3]! += work[r0 + column + 3]! * f0;
+    let g1 = values[column + 1]! + work[r1 + column + 1]! * f1;
+    g1 += work[r1 + column + 2]! * f2;
+    values[column + 2]! += work[r1 + column + 2]! * f1;
+    g1 += work[r1 + column + 3]! * f3;
+    values[column + 3]! += work[r1 + column + 3]! * f1;
+    let g2 = values[column + 2]! + work[r2 + column + 2]! * f2;
+    g2 += work[r2 + column + 3]! * f3;
+    values[column + 3]! += work[r2 + column + 3]! * f2;
+    let g3 = values[column + 3]! + work[r3 + column + 3]! * f3;
+    for (let inner = column + 4; inner < row; inner++) {
+      const dk = diagonal[inner]!;
+      const a0 = work[r0 + inner]!;
+      const a1 = work[r1 + inner]!;
+      const a2 = work[r2 + inner]!;
+      const a3 = work[r3 + inner]!;
       g0 += a0 * dk;
       g1 += a1 * dk;
       g2 += a2 * dk;
       g3 += a3 * dk;
-      e[k] = e[k]! + a0 * f0 + a1 * f1 + a2 * f2 + a3 * f3;
+      values[inner] = values[inner]! + a0 * f0 + a1 * f1 + a2 * f2 + a3 * f3;
     }
-    e[j] = g0;
-    e[j + 1] = g1;
-    e[j + 2] = g2;
-    e[j + 3] = g3;
+    values[column] = g0;
+    values[column + 1] = g1;
+    values[column + 2] = g2;
+    values[column + 3] = g3;
   }
-  for (; j < i; j++) {
-    const wj = j * n;
-    const f = d[j]!;
-    let g = e[j]! + w[wj + j]! * f;
-    for (let k = j + 1; k < i; k++) {
-      g += w[wj + k]! * d[k]!;
-      e[k]! += w[wj + k]! * f;
+  for (; column < row; column++) {
+    const wj = column * columns;
+    const projection = diagonal[column]!;
+    let sum = values[column]! + work[wj + column]! * projection;
+    for (let inner = column + 1; inner < row; inner++) {
+      sum += work[wj + inner]! * diagonal[inner]!;
+      values[inner]! += work[wj + inner]! * projection;
     }
-    e[j] = g;
+    values[column] = sum;
   }
 };
 
-/** Accumulates the reflections in `w` into the orthogonal `Q` (`tred2`'s second half). */
-const accumulate = (w: Float64Array, n: number, d: Float64Array): void => {
-  for (let i = 0; i < n - 1; i++) {
-    const wi = i * n;
-    const next = (i + 1) * n;
-    w[wi + n - 1] = w[wi + i]!;
-    w[wi + i] = 1;
-    const h = d[i + 1]!;
-    if (h !== 0) {
-      for (let k = 0; k <= i; k++) d[k] = w[next + k]! / h;
-      for (let j = 0; j <= i; j++) projectRow(w, j * n, next, d, i + 1);
+/** Accumulates the reflections in `work` into the orthogonal `Q` (`tred2`'s second half). */
+const accumulate = (work: Float64Array, columns: number, diagonal: Float64Array): void => {
+  for (let row = 0; row < columns - 1; row++) {
+    const wi = row * columns;
+    const next = (row + 1) * columns;
+    work[wi + columns - 1] = work[wi + row]!;
+    work[wi + row] = 1;
+    const subdiagonal = diagonal[row + 1]!;
+    if (subdiagonal !== 0) {
+      for (let inner = 0; inner <= row; inner++)
+        diagonal[inner] = work[next + inner]! / subdiagonal;
+      for (let column = 0; column <= row; column++)
+        projectRow(work, column * columns, next, diagonal, row + 1);
     }
-    for (let k = 0; k <= i; k++) w[next + k] = 0;
+    for (let inner = 0; inner <= row; inner++) work[next + inner] = 0;
   }
-  finishAccumulate(w, 0, n, d);
+  finishAccumulate(work, 0, columns, diagonal);
 };
 
 /** `w[r..r+len) −= (w[r..r+len) · w[v..v+len)) · u[0..len)`, the dot product in order. */
-const projectRow = (w: Float64Array, r: number, v: number, u: Float64Array, len: number): void => {
-  let g = 0;
-  for (let k = 0; k < len; k++) g += w[v + k]! * w[r + k]!;
-  for (let k = 0; k < len; k++) w[r + k]! -= g * u[k]!;
+const projectRow = (
+  work: Float64Array,
+  radius: number,
+  vectorStart: number,
+  upper: Float64Array,
+  len: number,
+): void => {
+  let rotated = 0;
+  for (let inner = 0; inner < len; inner++)
+    rotated += work[vectorStart + inner]! * work[radius + inner]!;
+  for (let inner = 0; inner < len; inner++) work[radius + inner]! -= rotated * upper[inner]!;
 };
 
-/** Moves the last column of the `n × n` matrix at `w + q` into `d` and leaves `eₙ` there. */
-const finishAccumulate = (w: Float64Array, q: number, n: number, d: Float64Array): void => {
-  for (let j = 0; j < n; j++) {
-    d[j] = w[q + j * n + n - 1]!;
-    w[q + j * n + n - 1] = 0;
+/** Moves the last column of the `n × n` matrix at `w + q` into `diagonal` and leaves `eₙ` there. */
+const finishAccumulate = (
+  work: Float64Array,
+  basisStart: number,
+  columns: number,
+  diagonal: Float64Array,
+): void => {
+  for (let column = 0; column < columns; column++) {
+    diagonal[column] = work[basisStart + column * columns + columns - 1]!;
+    work[basisStart + column * columns + columns - 1] = 0;
   }
-  w[q + n * n - 1] = 1;
+  work[basisStart + columns * columns - 1] = 1;
 };
 
 /** Copies the transpose of the `n × n` matrix at `from` to `to`. */
-const transposeInto = (x: Float64Array, from: number, to: number, n: number): void => {
-  for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) x[to + k * n + j] = x[from + j * n + k]!;
+const transposeInto = (values: Float64Array, from: number, to: number, columns: number): void => {
+  for (let column = 0; column < columns; column++)
+    for (let inner = 0; inner < columns; inner++)
+      values[to + inner * columns + column] = values[from + column * columns + inner]!;
 };
 
 /**
@@ -1488,80 +1663,82 @@ const transposeInto = (x: Float64Array, from: number, to: number, n: number): vo
  * takes the dot products of many columns at once. Every entry sees the same
  * operations in the same order.
  */
-const accumulateSimd = (ws: Simd.SimdWorkspace, n: number, d: Float64Array): void => {
-  const x = ws.data;
-  const t = n * n + 2 * n;
-  const v = t + n * n;
-  const u = v + n;
-  transposeInto(x, 0, t, n);
-  for (let i = 0; i < n - 1; i++) {
-    x[t + (n - 1) * n + i] = x[t + i * n + i]!;
-    x[t + i * n + i] = 1;
-    const h = d[i + 1]!;
-    if (h !== 0) {
-      for (let k = 0; k <= i; k++) x[v + k] = x[t + k * n + i + 1]!;
-      for (let k = 0; k <= i; k++) x[u + k] = x[v + k]! / h;
-      ws.project(v, u, t, n, i + 1, i + 1);
+const accumulateSimd = (ws: Simd.SimdWorkspace, columns: number, diagonal: Float64Array): void => {
+  const data = ws.data;
+  const firstSum = columns * columns + 2 * columns;
+  const secondSum = firstSum + columns * columns;
+  const thirdSum = secondSum + columns;
+  transposeInto(data, 0, firstSum, columns);
+  for (let row = 0; row < columns - 1; row++) {
+    data[firstSum + (columns - 1) * columns + row] = data[firstSum + row * columns + row]!;
+    data[firstSum + row * columns + row] = 1;
+    const subdiagonal = diagonal[row + 1]!;
+    if (subdiagonal !== 0) {
+      for (let inner = 0; inner <= row; inner++)
+        data[secondSum + inner] = data[firstSum + inner * columns + row + 1]!;
+      for (let inner = 0; inner <= row; inner++)
+        data[thirdSum + inner] = data[secondSum + inner]! / subdiagonal;
+      ws.project(secondSum, thirdSum, firstSum, columns, row + 1, row + 1);
     }
-    for (let k = 0; k <= i; k++) x[t + k * n + i + 1] = 0;
+    for (let inner = 0; inner <= row; inner++) data[firstSum + inner * columns + row + 1] = 0;
   }
-  transposeInto(x, t, 0, n);
-  finishAccumulate(x, 0, n, d);
+  transposeInto(data, firstSum, 0, columns);
+  finishAccumulate(data, 0, columns, diagonal);
 };
 
 /**
- * Applies one QL sweep's rotations to the rows of `w`: rotation `i` (from
- * `m − 1` down to `l`) mixes rows `i` and `i + 1` by `rc[i]`, `rs[i]`. Each
+ * Applies one QL sweep's rotations to the rows of `work`: rotation `i` (from
+ * `m − 1` down to `lowerStart`) mixes rows `i` and `i + 1` by `rc[i]`, `rs[i]`. Each
  * column runs the whole chain, carrying row `i + 1` in a register, so every
  * entry sees the same operations, in the same order, as one row pass per
  * rotation.
  */
 const sweepRows = (
-  w: Float64Array,
-  n: number,
-  l: number,
-  m: number,
+  work: Float64Array,
+  columns: number,
+  lowerStart: number,
+  rows: number,
   rc: Float64Array,
   rs: Float64Array,
 ): void => {
-  let k = 0;
-  for (; k + 3 < n; k += 4) {
-    let b0 = w[m * n + k]!;
-    let b1 = w[m * n + k + 1]!;
-    let b2 = w[m * n + k + 2]!;
-    let b3 = w[m * n + k + 3]!;
-    for (let i = m - 1; i >= l; i--) {
-      const r = i * n + k;
-      const a0 = w[r]!;
-      const a1 = w[r + 1]!;
-      const a2 = w[r + 2]!;
-      const a3 = w[r + 3]!;
-      const c = rc[i]!;
-      const s = rs[i]!;
-      w[r + n] = s * a0 + c * b0;
-      w[r + n + 1] = s * a1 + c * b1;
-      w[r + n + 2] = s * a2 + c * b2;
-      w[r + n + 3] = s * a3 + c * b3;
-      b0 = c * a0 - s * b0;
-      b1 = c * a1 - s * b1;
-      b2 = c * a2 - s * b2;
-      b3 = c * a3 - s * b3;
+  let inner = 0;
+  for (; inner + 3 < columns; inner += 4) {
+    let b0 = work[rows * columns + inner]!;
+    let b1 = work[rows * columns + inner + 1]!;
+    let b2 = work[rows * columns + inner + 2]!;
+    let b3 = work[rows * columns + inner + 3]!;
+    for (let row = rows - 1; row >= lowerStart; row--) {
+      const sum = row * columns + inner;
+      const a0 = work[sum]!;
+      const a1 = work[sum + 1]!;
+      const a2 = work[sum + 2]!;
+      const a3 = work[sum + 3]!;
+      const targetStart = rc[row]!;
+      const accumulated = rs[row]!;
+      work[sum + columns] = accumulated * a0 + targetStart * b0;
+      work[sum + columns + 1] = accumulated * a1 + targetStart * b1;
+      work[sum + columns + 2] = accumulated * a2 + targetStart * b2;
+      work[sum + columns + 3] = accumulated * a3 + targetStart * b3;
+      b0 = targetStart * a0 - accumulated * b0;
+      b1 = targetStart * a1 - accumulated * b1;
+      b2 = targetStart * a2 - accumulated * b2;
+      b3 = targetStart * a3 - accumulated * b3;
     }
-    w[l * n + k] = b0;
-    w[l * n + k + 1] = b1;
-    w[l * n + k + 2] = b2;
-    w[l * n + k + 3] = b3;
+    work[lowerStart * columns + inner] = b0;
+    work[lowerStart * columns + inner + 1] = b1;
+    work[lowerStart * columns + inner + 2] = b2;
+    work[lowerStart * columns + inner + 3] = b3;
   }
-  for (; k < n; k++) {
-    let b = w[m * n + k]!;
-    for (let i = m - 1; i >= l; i--) {
-      const a = w[i * n + k]!;
-      const c = rc[i]!;
-      const s = rs[i]!;
-      w[(i + 1) * n + k] = s * a + c * b;
-      b = c * a - s * b;
+  for (; inner < columns; inner++) {
+    let rightStart = work[rows * columns + inner]!;
+    for (let row = rows - 1; row >= lowerStart; row--) {
+      const leftStart = work[row * columns + inner]!;
+      const targetStart = rc[row]!;
+      const accumulated = rs[row]!;
+      work[(row + 1) * columns + inner] = accumulated * leftStart + targetStart * rightStart;
+      rightStart = targetStart * leftStart - accumulated * rightStart;
     }
-    w[l * n + k] = b;
+    work[lowerStart * columns + inner] = rightStart;
   }
 };
 
@@ -1575,25 +1752,37 @@ interface Rotations {
 /** Below this order copying into WebAssembly memory costs more than SIMD saves. */
 const EIGEN_SIMD_MIN = 16;
 
-const noRotations = (n: number): Rotations => ({
-  rc: new Float64Array(n),
-  rs: new Float64Array(n),
+const noRotations = (columns: number): Rotations => ({
+  rc: new Float64Array(columns),
+  rs: new Float64Array(columns),
   apply: () => {},
 });
 
-const jsRotations = (w: Float64Array, n: number): Rotations => {
-  const rc = new Float64Array(n);
-  const rs = new Float64Array(n);
-  return { rc, rs, apply: (l, m) => sweepRows(w, n, l, m, rc, rs) };
+const jsRotations = (work: Float64Array, columns: number): Rotations => {
+  const rc = new Float64Array(columns);
+  const rs = new Float64Array(columns);
+  return {
+    rc,
+    rs,
+    apply: (lowerStart, rows) => sweepRows(work, columns, lowerStart, rows, rc, rs),
+  };
 };
 
 /** Rotations kept in the workspace after `w`, for the SIMD sweep. */
-const simdRotations = (ws: Simd.SimdWorkspace, n: number): Rotations => {
-  const c = n * n;
+const simdRotations = (ws: Simd.SimdWorkspace, columns: number): Rotations => {
+  const product = columns * columns;
   return {
-    rc: ws.data.subarray(c, c + n),
-    rs: ws.data.subarray(c + n, c + 2 * n),
-    apply: (l, m) => ws.sweep(l * n, n, n, m - l + 1, c + l, c + n + l),
+    rc: ws.data.subarray(product, product + columns),
+    rs: ws.data.subarray(product + columns, product + 2 * columns),
+    apply: (lowerStart, rows) =>
+      ws.sweep(
+        lowerStart * columns,
+        columns,
+        columns,
+        rows - lowerStart + 1,
+        product + lowerStart,
+        product + columns + lowerStart,
+      ),
   };
 };
 
@@ -1604,64 +1793,65 @@ const simdRotations = (ws: Simd.SimdWorkspace, n: number): Rotations => {
  */
 // fallow-ignore-next-line complexity -- EISPACK's tql2, kept step for step
 const tridiagonalQl = (
-  n: number,
-  d: Float64Array,
-  e: Float64Array,
+  columns: number,
+  diagonal: Float64Array,
+  values: Float64Array,
   rotations: Rotations,
 ): boolean => {
-  for (let i = 1; i < n; i++) e[i - 1] = e[i]!;
-  e[n - 1] = 0;
+  for (let row = 1; row < columns; row++) values[row - 1] = values[row]!;
+  values[columns - 1] = 0;
   const { rc, rs } = rotations;
-  let f = 0;
+  let projection = 0;
   let tst1 = 0;
-  for (let l = 0; l < n; l++) {
-    tst1 = Math.max(tst1, Math.abs(d[l]!) + Math.abs(e[l]!));
-    let m = l;
-    while (m < n - 1 && !(Math.abs(e[m]!) <= EPS * tst1)) m++;
-    if (m > l) {
+  for (let level = 0; level < columns; level++) {
+    tst1 = Math.max(tst1, Math.abs(diagonal[level]!) + Math.abs(values[level]!));
+    let rows = level;
+    while (rows < columns - 1 && !(Math.abs(values[rows]!) <= EPS * tst1)) rows++;
+    if (rows > level) {
       let iterations = 0;
       do {
         if (++iterations > 60) return false;
-        let g = d[l]!;
-        let p = (d[l + 1]! - g) / (2 * e[l]!);
-        let r = hypot(p, 1);
-        if (p < 0) r = -r;
-        d[l] = e[l]! / (p + r);
-        d[l + 1] = e[l]! * (p + r);
-        const dl1 = d[l + 1]!;
-        let h = g - d[l]!;
-        for (let i = l + 2; i < n; i++) d[i]! -= h;
-        f += h;
-        p = d[m]!;
-        let c = 1;
-        let c2 = c;
-        let c3 = c;
-        const el1 = e[l + 1]!;
-        let s = 0;
+        let rotated = diagonal[level]!;
+        let quotient = (diagonal[level + 1]! - rotated) / (2 * values[level]!);
+        let hypotValue = hypot(quotient, 1);
+        if (quotient < 0) hypotValue = -hypotValue;
+        diagonal[level] = values[level]! / (quotient + hypotValue);
+        diagonal[level + 1] = values[level]! * (quotient + hypotValue);
+        const dl1 = diagonal[level + 1]!;
+        let difference = rotated - diagonal[level]!;
+        for (let row = level + 2; row < columns; row++) diagonal[row]! -= difference;
+        projection += difference;
+        quotient = diagonal[rows]!;
+        let targetStart = 1;
+        let c2 = targetStart;
+        let c3 = targetStart;
+        const el1 = values[level + 1]!;
+        let accumulated = 0;
         let s2 = 0;
-        for (let i = m - 1; i >= l; i--) {
+        for (let row = rows - 1; row >= level; row--) {
           c3 = c2;
-          c2 = c;
-          s2 = s;
-          g = c * e[i]!;
-          h = c * p;
-          r = hypot(p, e[i]!);
-          e[i + 1] = s * r;
-          s = e[i]! / r;
-          c = p / r;
-          p = c * d[i]! - s * g;
-          d[i + 1] = h + s * (c * g + s * d[i]!);
-          rc[i] = c;
-          rs[i] = s;
+          c2 = targetStart;
+          s2 = accumulated;
+          rotated = targetStart * values[row]!;
+          difference = targetStart * quotient;
+          hypotValue = hypot(quotient, values[row]!);
+          values[row + 1] = accumulated * hypotValue;
+          accumulated = values[row]! / hypotValue;
+          targetStart = quotient / hypotValue;
+          quotient = targetStart * diagonal[row]! - accumulated * rotated;
+          diagonal[row + 1] =
+            difference + accumulated * (targetStart * rotated + accumulated * diagonal[row]!);
+          rc[row] = targetStart;
+          rs[row] = accumulated;
         }
-        rotations.apply(l, m);
-        p = (-s * s2 * c3 * el1 * e[l]!) / dl1;
-        e[l] = s * p;
-        d[l] = c * p;
-      } while (Math.abs(e[l]!) > EPS * tst1);
+        rotations.apply(level, rows);
+        quotient = (-accumulated * s2 * c3 * el1 * values[level]!) / dl1;
+        values[level] = accumulated * quotient;
+        diagonal[level] = targetStart * quotient;
+      } while (Math.abs(values[level]!) > EPS * tst1);
     }
-    d[l] = d[l]! + f;
-    e[l] = 0;
+    diagonal[level] = diagonal[level]! + projection;
+    values[level] = 0;
   }
   return true;
 };
@@ -1671,31 +1861,36 @@ const tridiagonalQl = (
  * implicit QL. Reads `a`'s upper triangle. Falls back to Jacobi rotations in
  * the rare case QL fails to converge.
  */
-export const symmetricEigen = (a: Float64Array, n: number): Eigen =>
-  Option.match(eigenWorkspace(n, 2 * n * n + 6 * n), {
+export const symmetricEigen = (matrix: Float64Array, columns: number): Eigen =>
+  Option.match(eigenWorkspace(columns, 2 * columns * columns + 6 * columns), {
     onNone: () => {
-      const block = jsBlock(a, n);
-      const accumulateJs = (d: Float64Array) => accumulate(block.w, n, d);
-      tridiagonalise(block, n, jsReduction(block, n), Option.some(accumulateJs));
-      return finishEigen(a, block, n, jsRotations(block.w, n));
+      const block = jsBlock(matrix, columns);
+      const accumulateJs = (diagonal: Float64Array) => accumulate(block.w, columns, diagonal);
+      tridiagonalise(block, columns, jsReduction(block, columns), Option.some(accumulateJs));
+      return finishEigen(matrix, block, columns, jsRotations(block.w, columns));
     },
     onSome: (ws) => {
       // `w`, then the rotations, `Qᵀ` and its scratch (`accumulateSimd`), then `d` and `e`.
-      const at = 2 * n * n + 4 * n;
-      const block = symmetricBlock(a, n, ws.data, at);
-      const accumulateWasm = (d: Float64Array) => accumulateSimd(ws, n, d);
-      tridiagonalise(block, n, simdReduction(ws, n, at), Option.some(accumulateWasm));
-      return finishEigen(a, block, n, simdRotations(ws, n));
+      const at = 2 * columns * columns + 4 * columns;
+      const block = symmetricBlock(matrix, columns, ws.data, at);
+      const accumulateWasm = (diagonal: Float64Array) => accumulateSimd(ws, columns, diagonal);
+      tridiagonalise(block, columns, simdReduction(ws, columns, at), Option.some(accumulateWasm));
+      return finishEigen(matrix, block, columns, simdRotations(ws, columns));
     },
   });
 
 /** A fresh block for the JS kernels. */
-const jsBlock = (a: Float64Array, n: number): SymmetricBlock =>
-  symmetricBlock(a, n, new Float64Array(n * n + 2 * n), n * n);
+const jsBlock = (matrix: Float64Array, columns: number): SymmetricBlock =>
+  symmetricBlock(
+    matrix,
+    columns,
+    new Float64Array(columns * columns + 2 * columns),
+    columns * columns,
+  );
 
 /** SIMD scratch of `doubles` for an `n × n` eigenproblem, if it's large enough to gain. */
-const eigenWorkspace = (n: number, doubles: number): Option.Option<Simd.SimdWorkspace> =>
-  n < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(doubles);
+const eigenWorkspace = (columns: number, doubles: number): Option.Option<Simd.SimdWorkspace> =>
+  columns < EIGEN_SIMD_MIN ? Option.none() : Simd.workspace(doubles);
 
 /** A symmetric matrix and the diagonal and subdiagonal it reduces to. */
 interface SymmetricBlock {
@@ -1704,112 +1899,153 @@ interface SymmetricBlock {
   readonly e: Float64Array;
 }
 
-/** `a`'s upper triangle reflected into the start of `data`, with `d` and `e` at `at` and `at + n`. */
+/** `matrix`'s upper triangle reflected into the start of `data`, with `d` and `e` at `at` and `at + n`. */
 const symmetricBlock = (
-  a: Float64Array,
-  n: number,
+  matrix: Float64Array,
+  columns: number,
   data: Float64Array,
   at: number,
 ): SymmetricBlock => {
-  const w = data.subarray(0, n * n);
-  w.set(symmetricCopy(a, n));
-  return { d: data.subarray(at, at + n), e: data.subarray(at + n, at + 2 * n), w };
+  const subarrayResult = data.subarray(0, columns * columns);
+  subarrayResult.set(symmetricCopy(matrix, columns));
+  return {
+    d: data.subarray(at, at + columns),
+    e: data.subarray(at + columns, at + 2 * columns),
+    w: subarrayResult,
+  };
 };
 
 /** QL on the tridiagonal form, then the eigenpairs sorted; Jacobi if QL doesn't converge. */
 const finishEigen = (
-  a: Float64Array,
-  { d, e, w }: SymmetricBlock,
-  n: number,
+  matrix: Float64Array,
+  { d: diagonal, e: values, w: work }: SymmetricBlock,
+  columns: number,
   rotations: Rotations,
 ): Eigen => {
-  if (!tridiagonalQl(n, d, e, rotations)) return jacobiEigen(a, n);
+  if (!tridiagonalQl(columns, diagonal, values, rotations)) return jacobiEigen(matrix, columns);
   // Row `j` of `w` is the eigenvector for `d[j]`.
-  return sortEigen(d, (j, r) => w[j * n + r]!, n);
+  return sortEigen(diagonal, (column, radius) => work[column * columns + radius]!, columns);
 };
 
-/** The eigenvalues of a symmetric matrix, ascending, without its eigenvectors. Reads `a`'s upper triangle. */
-export const symmetricEigenvalues = (a: Float64Array, n: number): Float64Array =>
-  Option.match(eigenWorkspace(n, n * n + 2 * n), {
+/** The eigenvalues of a symmetric matrix, ascending, without its eigenvectors. Reads `matrix`'s upper triangle. */
+export const symmetricEigenvalues = (matrix: Float64Array, columns: number): Float64Array =>
+  Option.match(eigenWorkspace(columns, columns * columns + 2 * columns), {
     onNone: () => {
-      const block = jsBlock(a, n);
-      tridiagonalise(block, n, jsReduction(block, n), Option.none());
-      return finishEigenvalues(a, n, block);
+      const block = jsBlock(matrix, columns);
+      tridiagonalise(block, columns, jsReduction(block, columns), Option.none());
+      return finishEigenvalues(matrix, columns, block);
     },
     onSome: (ws) => {
-      const block = symmetricBlock(a, n, ws.data, n * n);
-      tridiagonalise(block, n, simdReduction(ws, n, n * n), Option.none());
-      return finishEigenvalues(a, n, block);
+      const block = symmetricBlock(matrix, columns, ws.data, columns * columns);
+      tridiagonalise(block, columns, simdReduction(ws, columns, columns * columns), Option.none());
+      return finishEigenvalues(matrix, columns, block);
     },
   });
 
 /** QL on the tridiagonal form, copied out and sorted; Jacobi if QL doesn't converge. */
-const finishEigenvalues = (a: Float64Array, n: number, { d, e }: SymmetricBlock): Float64Array =>
-  n > 0 && !tridiagonalQl(n, d, e, noRotations(n)) ? jacobiEigen(a, n).values : d.slice().sort();
+const finishEigenvalues = (
+  matrix: Float64Array,
+  columns: number,
+  { d: diagonal, e: values }: SymmetricBlock,
+): Float64Array =>
+  columns > 0 && !tridiagonalQl(columns, diagonal, values, noRotations(columns))
+    ? jacobiEigen(matrix, columns).values
+    : diagonal.slice().sort();
 
 /** `a`'s upper triangle reflected into a full symmetric matrix. */
-const symmetricCopy = (a: Float64Array, n: number): Float64Array => {
-  const w = new Float64Array(n * n);
-  for (let i = 0; i < n; i++)
-    for (let j = i; j < n; j++) {
-      w[i * n + j] = a[i * n + j]!;
-      w[j * n + i] = a[i * n + j]!;
+const symmetricCopy = (matrix: Float64Array, columns: number): Float64Array => {
+  const work = new Float64Array(columns * columns);
+  for (let row = 0; row < columns; row++)
+    for (let column = row; column < columns; column++) {
+      work[row * columns + column] = matrix[row * columns + column]!;
+      work[column * columns + row] = matrix[row * columns + column]!;
     }
-  return w;
+  return work;
 };
 
 /** The sum of squares above the diagonal. */
-const offDiagonal = (w: Float64Array, n: number): number => {
+const offDiagonal = (work: Float64Array, columns: number): number => {
   let off = 0;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) off += w[i * n + j]! ** 2;
+  for (let row = 0; row < columns; row++)
+    for (let column = row + 1; column < columns; column++)
+      off += work[row * columns + column]! ** 2;
   return off;
 };
 
-/** Rotates columns `p` and `q` of an `n × n` matrix by `(c, s)`. */
-const rotateColumns = (x: Float64Array, n: number, p: number, q: number, c: number, s: number) => {
-  for (let k = 0; k < n; k++) {
-    const xp = x[k * n + p]!;
-    const xq = x[k * n + q]!;
-    x[k * n + p] = c * xp - s * xq;
-    x[k * n + q] = s * xp + c * xq;
+/** Rotates columns `secondColumns` and `basisStart` of an `n × n` matrix by `(c, s)`. */
+const rotateColumns = (
+  values: Float64Array,
+  firstColumns: number,
+  secondColumns: number,
+  basisStart: number,
+  targetStart: number,
+  accumulated: number,
+) => {
+  for (let inner = 0; inner < firstColumns; inner++) {
+    const xp = values[inner * firstColumns + secondColumns]!;
+    const xq = values[inner * firstColumns + basisStart]!;
+    values[inner * firstColumns + secondColumns] = targetStart * xp - accumulated * xq;
+    values[inner * firstColumns + basisStart] = accumulated * xp + targetStart * xq;
   }
 };
 
-/** Rotates rows `p` and `q` of an `n × n` matrix by `(c, s)`. */
-const rotateRows = (x: Float64Array, n: number, p: number, q: number, c: number, s: number) => {
-  for (let k = 0; k < n; k++) {
-    const xp = x[p * n + k]!;
-    const xq = x[q * n + k]!;
-    x[p * n + k] = c * xp - s * xq;
-    x[q * n + k] = s * xp + c * xq;
+/** Rotates rows `secondColumns` and `basisStart` of an `n × n` matrix by `(c, s)`. */
+const rotateRows = (
+  values: Float64Array,
+  firstColumns: number,
+  secondColumns: number,
+  basisStart: number,
+  targetStart: number,
+  accumulated: number,
+) => {
+  for (let inner = 0; inner < firstColumns; inner++) {
+    const xp = values[secondColumns * firstColumns + inner]!;
+    const xq = values[basisStart * firstColumns + inner]!;
+    values[secondColumns * firstColumns + inner] = targetStart * xp - accumulated * xq;
+    values[basisStart * firstColumns + inner] = accumulated * xp + targetStart * xq;
   }
 };
 
-/** The Jacobi rotation zeroing `w[p, q]`, applied to `w` and accumulated into `vectors`. */
-const jacobiRotate = (w: Float64Array, vectors: Float64Array, n: number, p: number, q: number) => {
-  const apq = w[p * n + q]!;
+/** The Jacobi rotation zeroing `w[p, q]`, applied to `work` and accumulated into `vectors`. */
+const jacobiRotate = (
+  work: Float64Array,
+  vectors: Float64Array,
+  firstColumns: number,
+  secondColumns: number,
+  basisStart: number,
+) => {
+  const apq = work[secondColumns * firstColumns + basisStart]!;
   if (apq === 0) return;
-  const theta = (w[q * n + q]! - w[p * n + p]!) / (2 * apq);
-  const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
-  const c = 1 / Math.sqrt(t * t + 1);
-  const s = t * c;
-  rotateColumns(w, n, p, q, c, s);
-  rotateRows(w, n, p, q, c, s);
-  rotateColumns(vectors, n, p, q, c, s);
+  const theta =
+    (work[basisStart * firstColumns + basisStart]! -
+      work[secondColumns * firstColumns + secondColumns]!) /
+    (2 * apq);
+  const firstQuotient = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+  const secondQuotient = 1 / Math.sqrt(firstQuotient * firstQuotient + 1);
+  const product = firstQuotient * secondQuotient;
+  rotateColumns(work, firstColumns, secondColumns, basisStart, secondQuotient, product);
+  rotateRows(work, firstColumns, secondColumns, basisStart, secondQuotient, product);
+  rotateColumns(vectors, firstColumns, secondColumns, basisStart, secondQuotient, product);
 };
 
-/** Cyclic Jacobi rotations until the off-diagonal is negligible. Reads `a`'s upper triangle. */
-const jacobiEigen = (a: Float64Array, n: number, maxSweeps = 100): Eigen => {
-  const w = symmetricCopy(a, n);
-  const vectors = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) vectors[i * n + i] = 1;
-  const threshold = (EPS * maxAbs(w)) ** 2;
-  for (let sweeps = 0; sweeps < maxSweeps && offDiagonal(w, n) > threshold; sweeps++)
-    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) jacobiRotate(w, vectors, n, p, q);
+/** Cyclic Jacobi rotations until the off-diagonal is negligible. Reads `matrix`'s upper triangle. */
+const jacobiEigen = (matrix: Float64Array, columns: number, maxSweeps = 100): Eigen => {
+  const symmetricCopyResult = symmetricCopy(matrix, columns);
+  const vectors = new Float64Array(columns * columns);
+  for (let row = 0; row < columns; row++) vectors[row * columns + row] = 1;
+  const threshold = (EPS * maxAbs(symmetricCopyResult)) ** 2;
+  for (
+    let sweeps = 0;
+    sweeps < maxSweeps && offDiagonal(symmetricCopyResult, columns) > threshold;
+    sweeps++
+  )
+    for (let term = 0; term < columns; term++)
+      for (let position = term + 1; position < columns; position++)
+        jacobiRotate(symmetricCopyResult, vectors, columns, term, position);
   return sortEigen(
-    Float64Array.from({ length: n }, (_, i) => w[i * n + i]!),
-    (j, r) => vectors[r * n + j]!,
-    n,
+    Float64Array.from({ length: columns }, (_, row) => symmetricCopyResult[row * columns + row]!),
+    (column, radius) => vectors[radius * columns + column]!,
+    columns,
   );
 };
 
@@ -1821,16 +2057,16 @@ const jacobiEigen = (a: Float64Array, n: number, maxSweeps = 100): Eigen => {
 const sortEigen = (
   values: Float64Array,
   vector: (j: number, r: number) => number,
-  n: number,
+  columns: number,
 ): Eigen => {
   const order = Array.sort(
-    Array.makeBy(n, (i) => i),
-    Order.mapInput(Order.Number, (i: number) => values[i]!),
+    Array.makeBy(columns, (row) => row),
+    Order.mapInput(Order.Number, (row: number) => values[row]!),
   );
-  const vectors = new Float64Array(n * n);
-  for (let c = 0; c < n; c++) {
-    const from = order[c]!;
-    for (let r = 0; r < n; r++) vectors[r * n + c] = vector(from, r);
+  const vectors = new Float64Array(columns * columns);
+  for (let column = 0; column < columns; column++) {
+    const from = order[column]!;
+    for (let row = 0; row < columns; row++) vectors[row * columns + column] = vector(from, row);
   }
-  return { values: Float64Array.from(order, (i) => values[i]!), vectors };
+  return { values: Float64Array.from(order, (row) => values[row]!), vectors };
 };

@@ -30,7 +30,7 @@ import * as Linalg from "./Linalg.ts";
  * @since 0.3.0
  */
 export const difference = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: { readonly lag?: number; readonly times?: number } = {},
 ): Float64Array => {
   const lag = options.lag ?? 1;
@@ -40,12 +40,12 @@ export const difference = (
       "TimeSeries.difference: lag must be a positive integer and times non-negative",
     );
   return Array.from({ length: times }).reduce<Float64Array>(
-    (x) =>
+    (accumulated) =>
       Float64Array.from(
-        { length: Math.max(0, x.length - lag) },
-        (_, t) => (x[t + lag] ?? 0) - (x[t] ?? 0),
+        { length: Math.max(0, accumulated.length - lag) },
+        (_, index) => (accumulated[index + lag] ?? 0) - (accumulated[index] ?? 0),
       ),
-    Float64Array.from(y),
+    Float64Array.from(responses),
   );
 };
 
@@ -63,15 +63,20 @@ export const difference = (
  * @category analysis
  * @since 0.3.0
  */
-export const acf = (y: ArrayLike<number>, maxLag: number): Float64Array => {
-  const n = y.length;
-  const x = Float64Array.from(y);
-  const mean = x.reduce((s, v) => s + v, 0) / n;
-  const centred = x.map((v) => v - mean);
+export const acf = (responses: ArrayLike<number>, maxLag: number): Float64Array => {
+  const count = responses.length;
+  const design = Float64Array.from(responses);
+  const mean = design.reduce((total, value) => total + value, 0) / count;
+  const centred = design.map((value) => value - mean);
   const gamma = (lag: number) =>
-    centred.subarray(lag).reduce((s, v, t) => s + v * (centred[t] ?? 0), 0) / n;
+    centred
+      .subarray(lag)
+      .reduce((total, value, index) => total + value * (centred[index] ?? 0), 0) / count;
   const g0 = gamma(0);
-  return Float64Array.from({ length: Math.min(maxLag, n - 1) + 1 }, (_, lag) => gamma(lag) / g0);
+  return Float64Array.from(
+    { length: Math.min(maxLag, count - 1) + 1 },
+    (_, lag) => gamma(lag) / g0,
+  );
 };
 
 /**
@@ -88,21 +93,27 @@ export const acf = (y: ArrayLike<number>, maxLag: number): Float64Array => {
  * @category analysis
  * @since 0.3.0
  */
-export const pacf = (y: ArrayLike<number>, maxLag: number): Float64Array => {
-  const rho = acf(y, maxLag);
+export const pacf = (responses: ArrayLike<number>, maxLag: number): Float64Array => {
+  const rho = acf(responses, maxLag);
   const lags = rho.length - 1;
   const out = new Float64Array(lags);
-  Array.from({ length: lags }).reduce<Float64Array>((phi, _, i) => {
-    const k = i + 1;
-    const num = (rho[k] ?? 0) - phi.reduce((s, p, j) => s + p * (rho[k - j - 1] ?? 0), 0);
-    const den = 1 - phi.reduce((s, p, j) => s + p * (rho[j + 1] ?? 0), 0);
-    const a = num / den;
-    out[i] = a;
-    const next = new Float64Array(k);
-    phi.forEach((p, j) => {
-      next[j] = p - a * (phi[k - j - 2] ?? 0);
+  Array.from({ length: lags }).reduce<Float64Array>((phi, _, index) => {
+    const sum = index + 1;
+    const num =
+      (rho[sum] ?? 0) -
+      phi.reduce(
+        (total, parameters, column) => total + parameters * (rho[sum - column - 1] ?? 0),
+        0,
+      );
+    const den =
+      1 - phi.reduce((total, parameters, column) => total + parameters * (rho[column + 1] ?? 0), 0);
+    const quotient = num / den;
+    out[index] = quotient;
+    const next = new Float64Array(sum);
+    phi.forEach((parameters, column) => {
+      next[column] = parameters - quotient * (phi[sum - column - 2] ?? 0);
     });
-    next[k - 1] = a;
+    next[sum - 1] = quotient;
     return next;
   }, new Float64Array(0));
   return out;
@@ -142,21 +153,22 @@ export const shocks = (
   },
   source: Distribution.Source,
 ): Linalg.Matrix => {
-  const k = options.covariance.rows;
+  const rows = options.covariance.rows;
   if (
-    options.persistence.length !== k ||
-    (options.initial !== undefined && options.initial.length !== k)
+    options.persistence.length !== rows ||
+    (options.initial !== undefined && options.initial.length !== rows)
   )
     throw new RangeError("TimeSeries.shocks: persistence and initial need one entry per series");
-  const noise = Distribution.multivariateNormal(new Float64Array(k), options.covariance);
-  const out = new Float64Array(options.steps * k);
-  const draw = new Float64Array(k);
-  Array.from({ length: options.steps }).forEach((_, t) => {
+  const noise = Distribution.multivariateNormal(new Float64Array(rows), options.covariance);
+  const out = new Float64Array(options.steps * rows);
+  const draw = new Float64Array(rows);
+  Array.from({ length: options.steps }).forEach((_, index) => {
     noise.sampleInto(source, draw);
-    draw.forEach((e, i) => {
-      const previous = t === 0 ? (options.initial?.[i] ?? 0) : (out[(t - 1) * k + i] ?? 0);
-      out[t * k + i] = (options.persistence[i] ?? 0) * previous + e;
+    draw.forEach((exponent, row) => {
+      const previous =
+        index === 0 ? (options.initial?.[row] ?? 0) : (out[(index - 1) * rows + row] ?? 0);
+      out[index * rows + row] = (options.persistence[row] ?? 0) * previous + exponent;
     });
   });
-  return Linalg.make(options.steps, k, out);
+  return Linalg.make(options.steps, rows, out);
 };
