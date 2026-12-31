@@ -14,11 +14,11 @@ import fixtures from "../fixtures/posteriordb.json" with { type: "json" };
 export type Recorded = (t: Autodiff.Tape, x: ReadonlyArray<Autodiff.Var>) => Autodiff.Var;
 
 /** The `i`-th coordinate. */
-export const at = (t: Autodiff.Tape, x: ReadonlyArray<Autodiff.Var>, i: number) =>
-  x[i] ?? t.constant(Number.NaN);
+export const at = (tape: Autodiff.Tape, vars: ReadonlyArray<Autodiff.Var>, row: number) =>
+  vars[row] ?? tape.constant(Number.NaN);
 
-export const halfCauchy = (t: Autodiff.Tape, logScale: Autodiff.Var, scale: number) =>
-  t.add(t.neg(t.log1p(t.square(t.scale(t.exp(logScale), 1 / scale)))), logScale);
+export const halfCauchy = (tape: Autodiff.Tape, logScale: Autodiff.Var, scale: number) =>
+  tape.add(tape.neg(tape.log1p(tape.square(tape.scale(tape.exp(logScale), 1 / scale)))), logScale);
 
 interface Moments {
   readonly mean: number;
@@ -36,33 +36,36 @@ export interface Posterior {
 
 const LN_SQRT_2PI = 0.5 * Math.log(2 * Math.PI);
 
-const col = (j: number) => (row: Float64Array) => row[j] ?? Number.NaN;
-const exp = (j: number) => (row: Float64Array) => Math.exp(row[j] ?? Number.NaN);
+const col = (column: number) => (row: Float64Array) => row[column] ?? Number.NaN;
+const exp = (column: number) => (row: Float64Array) => Math.exp(row[column] ?? Number.NaN);
 
 const { arK, dogs, gaussMix, kidiq } = fixtures;
 
 export const { eightSchools } = fixtures;
 
-export const eightSchoolsLogDensity: Recorded = (t, x) => {
-  const mu = at(t, x, 8);
-  const logTau = at(t, x, 9);
-  const tau = t.exp(logTau);
-  const terms = Array.map(eightSchools.data.y, (y, j) => {
-    const tt = at(t, x, j);
-    const theta = t.add(mu, t.mul(tau, tt));
-    return t.add(
-      t.scale(t.square(tt), -0.5),
+export const eightSchoolsLogDensity: Recorded = (tape, vars) => {
+  const mu = at(tape, vars, 8);
+  const logTau = at(tape, vars, 9);
+  const tau = tape.exp(logTau);
+  const terms = Array.map(eightSchools.data.y, (yEntry, index) => {
+    const tt = at(tape, vars, index);
+    const theta = tape.add(mu, tape.mul(tau, tt));
+    return tape.add(
+      tape.scale(tape.square(tt), -0.5),
       Autodiff.normalLogDensity(
-        t,
-        t.constant(y),
+        tape,
+        tape.constant(yEntry),
         theta,
-        t.constant(eightSchools.data.sigma[j] ?? 1),
+        tape.constant(eightSchools.data.sigma[index] ?? 1),
       ),
     );
   });
-  return t.add(
-    t.sum(terms),
-    t.add(Autodiff.normalLogDensity(t, mu, t.constant(0), t.constant(5)), halfCauchy(t, logTau, 5)),
+  return tape.add(
+    tape.sum(terms),
+    tape.add(
+      Autodiff.normalLogDensity(tape, mu, tape.constant(0), tape.constant(5)),
+      halfCauchy(tape, logTau, 5),
+    ),
   );
 };
 
@@ -70,38 +73,44 @@ type Column = (row: Float64Array) => number;
 
 const eightSchoolsConstrained: Posterior["constrained"] = {
   ...Record.fromEntries(
-    Array.makeBy(8, (j): readonly [string, Column] => [
-      `theta[${j + 1}]`,
-      (row) => (row[8] ?? 0) + Math.exp(row[9] ?? 0) * (row[j] ?? 0),
+    Array.makeBy(8, (innerIndex): readonly [string, Column] => [
+      `theta[${innerIndex + 1}]`,
+      (row) => (row[8] ?? 0) + Math.exp(row[9] ?? 0) * (row[innerIndex] ?? 0),
     ]),
   ),
   mu: col(8),
   tau: exp(9),
 };
 
-export const eightSchoolsParameters = [...Array.makeBy(8, (j) => `tt[${j}]`), "mu", "logTau"];
+export const eightSchoolsParameters = [
+  ...Array.makeBy(8, (innerIndex) => `tt[${innerIndex}]`),
+  "mu",
+  "logTau",
+];
 
 const ark: Posterior = {
   name: "arK",
   metric: "dense",
   parameters: ["alpha", "beta[1]", "beta[2]", "beta[3]", "beta[4]", "beta[5]", "logSigma"],
-  logDensity: (t, x) => {
-    const { K, y } = arK.data;
-    const alpha = at(t, x, 0);
-    const logSigma = at(t, x, K + 1);
-    const sigma = t.exp(logSigma);
-    const betas = Array.makeBy(K, (k) => at(t, x, k + 1));
-    const ten = t.constant(10);
-    const zero = t.constant(0);
-    const priors = t.sum(
-      Array.map([alpha, ...betas], (b) => Autodiff.normalLogDensity(t, b, zero, ten)),
+  logDensity: (tape, vars) => {
+    const { K: order, y: response } = arK.data;
+    const alpha = at(tape, vars, 0);
+    const logSigma = at(tape, vars, order + 1);
+    const sigma = tape.exp(logSigma);
+    const betas = Array.makeBy(order, (index) => at(tape, vars, index + 1));
+    const ten = tape.constant(10);
+    const zero = tape.constant(0);
+    const priors = tape.sum(
+      Array.map([alpha, ...betas], (other) => Autodiff.normalLogDensity(tape, other, zero, ten)),
     );
-    const likelihood = Array.map(y.slice(K), (yt, i) => {
-      const lags = Array.map(betas, (_, k) => t.constant(y[i + K - k - 1] ?? 0));
-      const mu = t.add(alpha, t.dot(betas, lags));
-      return Autodiff.normalLogDensity(t, t.constant(yt), mu, sigma);
+    const likelihood = Array.map(response.slice(order), (yt, index) => {
+      const lags = Array.map(betas, (_, count) =>
+        tape.constant(response[index + order - count - 1] ?? 0),
+      );
+      const mu = tape.add(alpha, tape.dot(betas, lags));
+      return Autodiff.normalLogDensity(tape, tape.constant(yt), mu, sigma);
     });
-    return t.add(t.add(priors, halfCauchy(t, logSigma, 2.5)), t.sum(likelihood));
+    return tape.add(tape.add(priors, halfCauchy(tape, logSigma, 2.5)), tape.sum(likelihood));
   },
   constrained: {
     alpha: col(0),
@@ -118,20 +127,20 @@ export const kidScore: Posterior = {
   name: "kidiq",
   metric: "dense",
   parameters: ["beta[1]", "beta[2]", "logSigma"],
-  logDensity: (t, x) => {
-    const b0 = at(t, x, 0);
-    const b1 = at(t, x, 1);
-    const logSigma = at(t, x, 2);
-    const sigma = t.exp(logSigma);
-    const likelihood = Array.map(kidiq.data.kid_score, (score, i) =>
+  logDensity: (tape, vars) => {
+    const b0 = at(tape, vars, 0);
+    const b1 = at(tape, vars, 1);
+    const logSigma = at(tape, vars, 2);
+    const sigma = tape.exp(logSigma);
+    const likelihood = Array.map(kidiq.data.kid_score, (score, index) =>
       Autodiff.normalLogDensity(
-        t,
-        t.constant(score),
-        t.add(b0, t.scale(b1, kidiq.data.mom_iq[i] ?? 0)),
+        tape,
+        tape.constant(score),
+        tape.add(b0, tape.scale(b1, kidiq.data.mom_iq[index] ?? 0)),
         sigma,
       ),
     );
-    return t.add(halfCauchy(t, logSigma, 2.5), t.sum(likelihood));
+    return tape.add(halfCauchy(tape, logSigma, 2.5), tape.sum(likelihood));
   },
   constrained: { "beta[1]": col(0), "beta[2]": col(1), sigma: exp(2) },
 };
@@ -140,7 +149,7 @@ export const kidScore: Posterior = {
 const dogHistory = Array.map(dogs.data.y, (outcomes) =>
   Array.map(outcomes, (_, trial) => {
     const before = outcomes.slice(0, trial);
-    const shocks = Array.reduce(before, 0, (s, y) => s + y);
+    const shocks = Array.reduce(before, 0, (total, response) => total + response);
     return { avoid: before.length - shocks, shock: shocks };
   }),
 );
@@ -148,21 +157,26 @@ const dogHistory = Array.map(dogs.data.y, (outcomes) =>
 export const dogsPosterior: Posterior = {
   name: "dogs",
   parameters: ["beta[1]", "beta[2]", "beta[3]"],
-  logDensity: (t, x) => {
-    const b0 = at(t, x, 0);
-    const b1 = at(t, x, 1);
-    const b2 = at(t, x, 2);
-    const prior = t.sum(
-      Array.map(x, (b) => Autodiff.normalLogDensity(t, b, t.constant(0), t.constant(100))),
+  logDensity: (tape, vars) => {
+    const b0 = at(tape, vars, 0);
+    const b1 = at(tape, vars, 1);
+    const b2 = at(tape, vars, 2);
+    const prior = tape.sum(
+      Array.map(vars, (other) =>
+        Autodiff.normalLogDensity(tape, other, tape.constant(0), tape.constant(100)),
+      ),
     );
     const likelihood = dogs.data.y.flatMap((outcomes, dog) =>
-      Array.map(outcomes, (y, trial) => {
-        const h = dogHistory[dog]?.[trial] ?? { avoid: 0, shock: 0 };
-        const eta = t.add(t.add(b0, t.scale(b1, h.avoid)), t.scale(b2, h.shock));
-        return Autodiff.bernoulliLogitLogDensity(t, y === 1 ? 1 : 0, eta);
+      Array.map(outcomes, (outcome, trial) => {
+        const handle = dogHistory[dog]?.[trial] ?? { avoid: 0, shock: 0 };
+        const eta = tape.add(
+          tape.add(b0, tape.scale(b1, handle.avoid)),
+          tape.scale(b2, handle.shock),
+        );
+        return Autodiff.bernoulliLogitLogDensity(tape, outcome === 1 ? 1 : 0, eta);
       }),
     );
-    return t.add(prior, t.sum(likelihood));
+    return tape.add(prior, tape.sum(likelihood));
   },
   constrained: { "beta[1]": col(0), "beta[2]": col(1), "beta[3]": col(2) },
 };
@@ -170,25 +184,25 @@ export const dogsPosterior: Posterior = {
 const mixture: Posterior = {
   name: "gaussMix",
   parameters: ["mu[1]", "logGap", "logSigma[1]", "logSigma[2]", "logitTheta"],
-  logDensity: (t, x) => {
-    const mu1 = at(t, x, 0);
-    const logGap = at(t, x, 1);
-    const mu2 = t.add(mu1, t.exp(logGap));
-    const logS1 = at(t, x, 2);
-    const logS2 = at(t, x, 3);
-    const z = at(t, x, 4);
-    const s1 = t.exp(logS1);
-    const s2 = t.exp(logS2);
-    const logTheta = t.neg(t.log1pExp(t.neg(z)));
-    const log1mTheta = t.neg(t.log1pExp(z));
-    const zero = t.constant(0);
-    const two = t.constant(2);
-    const priors = t.sum([
-      Autodiff.normalLogDensity(t, s1, zero, two),
-      Autodiff.normalLogDensity(t, s2, zero, two),
-      Autodiff.normalLogDensity(t, mu1, zero, two),
-      Autodiff.normalLogDensity(t, mu2, zero, two),
-      t.scale(t.add(logTheta, log1mTheta), 4),
+  logDensity: (tape, vars) => {
+    const mu1 = at(tape, vars, 0);
+    const logGap = at(tape, vars, 1);
+    const mu2 = tape.add(mu1, tape.exp(logGap));
+    const logS1 = at(tape, vars, 2);
+    const logS2 = at(tape, vars, 3);
+    const last = at(tape, vars, 4);
+    const s1 = tape.exp(logS1);
+    const s2 = tape.exp(logS2);
+    const logTheta = tape.neg(tape.log1pExp(tape.neg(last)));
+    const log1mTheta = tape.neg(tape.log1pExp(last));
+    const zero = tape.constant(0);
+    const two = tape.constant(2);
+    const priors = tape.sum([
+      Autodiff.normalLogDensity(tape, s1, zero, two),
+      Autodiff.normalLogDensity(tape, s2, zero, two),
+      Autodiff.normalLogDensity(tape, mu1, zero, two),
+      Autodiff.normalLogDensity(tape, mu2, zero, two),
+      tape.scale(tape.add(logTheta, log1mTheta), 4),
       // Jacobians: the gap, both scales and the logit.
       logGap,
       logS1,
@@ -197,31 +211,31 @@ const mixture: Posterior = {
       log1mTheta,
     ]);
     // Each component's log weight less its log scale, and inverse scale, are shared by every point.
-    const offset1 = t.sub(logTheta, logS1);
-    const offset2 = t.sub(log1mTheta, logS2);
-    const inverse1 = t.exp(t.neg(logS1));
-    const inverse2 = t.exp(t.neg(logS2));
+    const offset1 = tape.sub(logTheta, logS1);
+    const offset2 = tape.sub(log1mTheta, logS2);
+    const inverse1 = tape.exp(tape.neg(logS1));
+    const inverse2 = tape.exp(tape.neg(logS2));
     const component = (
-      c: Autodiff.Var,
+      current: Autodiff.Var,
       mu: Autodiff.Var,
       inverse: Autodiff.Var,
       offset: Autodiff.Var,
-    ) => t.add(offset, t.scale(t.square(t.mul(t.sub(c, mu), inverse)), -0.5));
-    const likelihood = Array.map(gaussMix.data.y, (y) => {
-      const c = t.constant(y);
-      return t.logSumExp([
-        component(c, mu1, inverse1, offset1),
-        component(c, mu2, inverse2, offset2),
+    ) => tape.add(offset, tape.scale(tape.square(tape.mul(tape.sub(current, mu), inverse)), -0.5));
+    const likelihood = Array.map(gaussMix.data.y, (yEntry) => {
+      const constantResult = tape.constant(yEntry);
+      return tape.logSumExp([
+        component(constantResult, mu1, inverse1, offset1),
+        component(constantResult, mu2, inverse2, offset2),
       ]);
     });
-    return t.add(priors, t.addConstant(t.sum(likelihood), -gaussMix.data.N * LN_SQRT_2PI));
+    return tape.add(priors, tape.addConstant(tape.sum(likelihood), -gaussMix.data.N * LN_SQRT_2PI));
   },
   constrained: {
     "mu[1]": col(0),
-    "mu[2]": (r) => (r[0] ?? 0) + Math.exp(r[1] ?? 0),
+    "mu[2]": (residuals) => (residuals[0] ?? 0) + Math.exp(residuals[1] ?? 0),
     "sigma[1]": exp(2),
     "sigma[2]": exp(3),
-    theta: (r) => 1 / (1 + Math.exp(-(r[4] ?? 0))),
+    theta: (residuals) => 1 / (1 + Math.exp(-(residuals[4] ?? 0))),
   },
 };
 
@@ -253,12 +267,12 @@ export const assertMatchesReference = (
   const referenceDraws = fixtures[name].draws;
   const reference: Readonly<Record<string, Moments>> = fixtures[name].reference;
   Array.forEach(Record.toEntries(reference), ([parameter, expected]) => {
-    const f = posterior.constrained[parameter];
-    assert.isDefined(f, parameter);
-    if (f !== undefined)
+    const constrainedEntry = posterior.constrained[parameter];
+    assert.isDefined(constrainedEntry, parameter);
+    if (constrainedEntry !== undefined)
       assertSummary(
         `${name} ${parameter}`,
-        Draws.derive(run, parameter, f),
+        Draws.derive(run, parameter, constrainedEntry),
         expected,
         referenceDraws,
       );
@@ -271,12 +285,12 @@ const assertSummary = (
   expected: Moments,
   referenceDraws: number,
 ) => {
-  const [s] = Draws.summarise(draws);
-  assert.isDefined(s, label);
-  if (s === undefined) return;
-  const error = Math.hypot(s.mcseMean, expected.sd / Math.sqrt(referenceDraws));
-  const detail = `${label}: ${s.mean} ± ${error} vs ${expected.mean}`;
-  assert.isAtMost(Math.abs(s.mean - expected.mean), 4 * error, detail);
-  assert.closeTo(s.standardDeviation, expected.sd, 0.1 * expected.sd, `${detail} sd`);
-  assert.isBelow(s.rhat, 1.01, `${detail} R-hat`);
+  const [source] = Draws.summarise(draws);
+  assert.isDefined(source, label);
+  if (source === undefined) return;
+  const error = Math.hypot(source.mcseMean, expected.sd / Math.sqrt(referenceDraws));
+  const detail = `${label}: ${source.mean} ± ${error} vs ${expected.mean}`;
+  assert.isAtMost(Math.abs(source.mean - expected.mean), 4 * error, detail);
+  assert.closeTo(source.standardDeviation, expected.sd, 0.1 * expected.sd, `${detail} sd`);
+  assert.isBelow(source.rhat, 1.01, `${detail} R-hat`);
 };

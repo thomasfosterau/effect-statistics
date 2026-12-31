@@ -207,13 +207,13 @@ const require = (condition: boolean, message: string): void => {
 };
 
 const column = (
-  n: number,
+  count: number,
   fallback: number,
   name: string,
   values?: ArrayLike<number>,
 ): Float64Array => {
-  if (values === undefined) return new Float64Array(n).fill(fallback);
-  require(values.length === n, `${name} needs ${n} entries, got ${values.length}`);
+  if (values === undefined) return new Float64Array(count).fill(fallback);
+  require(values.length === count, `${name} needs ${count} entries, got ${values.length}`);
   return Float64Array.from(values);
 };
 
@@ -231,34 +231,41 @@ const familyFunctions = (family: Family, options: Options): Kernel.FamilyFunctio
 
 const problemOf = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options,
 ): Kernel.Problem => {
-  const n = design.rows;
-  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
+  const designRows = design.rows;
+  require(responses.length ===
+    designRows, `y needs ${designRows} entries, got ${responses.length}`);
   const family = options.family ?? "gaussian";
-  const weights = column(n, 1, "weights", options.weights);
-  const trials = column(n, 1, "trials", options.trials);
+  const weights = column(designRows, 1, "weights", options.weights);
+  const trials = column(designRows, 1, "trials", options.trials);
   require(options.trials === undefined || family === "binomial", "trials are for the binomial");
   return {
     x: design.data,
-    n,
+    n: designRows,
     p: design.cols,
     // Without trials there is nothing to scale by.
     y:
       options.trials === undefined
-        ? Float64Array.from(y)
-        : Float64Array.from(y, (v, i) => v / (trials[i] ?? 1)),
-    weights: options.trials === undefined ? weights : weights.map((w, i) => w * (trials[i] ?? 1)),
-    offset: column(n, 0, "offset", options.offset),
+        ? Float64Array.from(responses)
+        : Float64Array.from(responses, (index, row) => index / (trials[row] ?? 1)),
+    weights:
+      options.trials === undefined
+        ? weights
+        : weights.map((weight, index) => weight * (trials[index] ?? 1)),
+    offset: column(designRows, 0, "offset", options.offset),
     family: familyFunctions(family, options),
     link: Kernel.links[options.link ?? canonical[family]],
   };
 };
 
 const hasIntercept = (design: Linalg.Matrix): boolean =>
-  Array.some(Array.range(0, design.cols - 1), (j) =>
-    Array.every(Array.range(0, design.rows - 1), (i) => design.data[i * design.cols + j] === 1),
+  Array.some(Array.range(0, design.cols - 1), (innerIndex) =>
+    Array.every(
+      Array.range(0, design.rows - 1),
+      (row) => design.data[row * design.cols + innerIndex] === 1,
+    ),
   );
 
 const nullDeviance = (
@@ -269,7 +276,7 @@ const nullDeviance = (
 ): number => {
   const means = !intercept
     ? Float64Array.from(problem.offset, problem.link.inverse)
-    : problem.offset.every((o) => o === 0)
+    : problem.offset.every((offsetEntry) => offsetEntry === 0)
       ? // With no offset the intercept-only fit is the weighted mean, as R's `glm.fit` takes it.
         new Float64Array(problem.n).fill(Kernel.weightedMean(problem.y, problem.weights))
       : Kernel.irls(
@@ -280,8 +287,9 @@ const nullDeviance = (
   return Array.reduce(
     Array.range(0, problem.n - 1),
     0,
-    (d, i) =>
-      d + problem.family.deviance(problem.y[i] ?? 0, means[i] ?? 0, problem.weights[i] ?? 0),
+    (total, row) =>
+      total +
+      problem.family.deviance(problem.y[row] ?? 0, means[row] ?? 0, problem.weights[row] ?? 0),
   );
 };
 
@@ -290,12 +298,12 @@ const boundaryObservations = (
   problem: Kernel.Problem,
   eta: Float64Array,
 ): Array<number> =>
-  Array.filter(Array.range(0, problem.n - 1), (i) => {
-    const e = eta[i] ?? 0;
-    const yi = problem.y[i] ?? 0;
+  Array.filter(Array.range(0, problem.n - 1), (row) => {
+    const etaEntry = eta[row] ?? 0;
+    const yi = problem.y[row] ?? 0;
     return family === "binomial"
-      ? (e > 15 && yi === 1) || (e < -15 && yi === 0)
-      : family === "poisson" && e < -15 && yi === 0;
+      ? (etaEntry > 15 && yi === 1) || (etaEntry < -15 && yi === 0)
+      : family === "poisson" && etaEntry < -15 && yi === 0;
   });
 
 const logLikelihood = (
@@ -320,27 +328,29 @@ const logLikelihood = (
       dispersion,
       options.variancePower ?? Number.NaN,
     );
-  const n = problem.y.length;
+  const count = problem.y.length;
   return Kernel.logLikelihood(
     family,
     problem,
     state.mu,
     state.deviance,
-    column(n, 1, "weights", options.weights),
-    column(n, 1, "trials", options.trials),
+    column(count, 1, "weights", options.weights),
+    column(count, 1, "trials", options.trials),
   );
 };
 
-const rows = (data: Float64Array, p: number): Array<Array<number>> =>
-  Array.makeBy(p, (i) => globalThis.Array.from(data.subarray(i * p, (i + 1) * p)));
+const rows = (data: Float64Array, parameters: number): Array<Array<number>> =>
+  Array.makeBy(parameters, (row) =>
+    globalThis.Array.from(data.subarray(row * parameters, (row + 1) * parameters)),
+  );
 
 /**
- * Fits a generalised linear model to `y` by iteratively reweighted least
+ * Fits a generalised linear model to `responses` by iteratively reweighted least
  * squares, as R's `glm` does.
  *
  * - `"gaussian"` with the identity link is ordinary (or, with `weights`,
  *   weighted) least squares.
- * - `"binomial"` takes `y` as 0/1 outcomes, or as counts of successes out of
+ * - `"binomial"` takes `responses` as 0/1 outcomes, or as counts of successes out of
  *   `trials`; links logit (default), probit or cloglog.
  * - `"poisson"` takes counts, with a log link and an `offset` for exposure.
  * - `"tweedie"` takes non-negative amounts with exact zeros, such as
@@ -367,12 +377,12 @@ const rows = (data: Float64Array, p: number): Array<Array<number>> =>
  */
 export const fit = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options = {},
 ): Result.Result<Fit, SeparationError | Linalg.SingularMatrixError | NotConvergedError> => {
   const family = options.family ?? "gaussian";
   const link = options.link ?? canonical[family];
-  const problem = problemOf(design, y, options);
+  const problem = problemOf(design, responses, options);
   const tolerance = options.tolerance ?? 1e-10;
   const maxIterations = options.maxIterations ?? 100;
   const state = Kernel.irls(problem, tolerance, maxIterations);
@@ -398,36 +408,39 @@ export const fit = (
       }),
     );
   }
-  const { n, p } = problem;
+  const { n: count, p: value } = problem;
   const { sqrtW, sx } = Kernel.whitened(problem, state.eta, state.mu);
-  const r = LinalgKernel.qrUpper(sx, n, p);
-  if (Kernel.rankDeficient(r, n, p)) {
+  const qrUpperResult = LinalgKernel.qrUpper(sx, count, value);
+  if (Kernel.rankDeficient(qrUpperResult, count, value)) {
     return Result.fail(new Linalg.SingularMatrixError({ operation: "Glm.fit" }));
   }
-  const unscaled = Kernel.unscaledCovariance(r, p);
-  const workingWeights = Float64Array.from(sqrtW, (s) => s * s);
+  const unscaled = Kernel.unscaledCovariance(qrUpperResult, value);
+  const workingWeights = Float64Array.from(sqrtW, (index) => index * index);
   const workingResiduals = Float64Array.from(
     state.mu,
-    (m, i) => ((problem.y[i] ?? 0) - m) / problem.link.derivative(state.eta[i] ?? 0),
+    (index, row) => ((problem.y[row] ?? 0) - index) / problem.link.derivative(state.eta[row] ?? 0),
   );
-  const observed = Array.filter(Array.range(0, n - 1), (i) => (problem.weights[i] ?? 0) > 0).length;
-  const residualDf = observed - p;
+  const observed = Array.filter(
+    Array.range(0, count - 1),
+    (row) => (problem.weights[row] ?? 0) > 0,
+  ).length;
+  const residualDf = observed - value;
   const pearson = Array.reduce(
-    Array.range(0, n - 1),
+    Array.range(0, count - 1),
     0,
-    (s, i) => s + (workingWeights[i] ?? 0) * (workingResiduals[i] ?? 0) ** 2,
+    (total, row) => total + (workingWeights[row] ?? 0) * (workingResiduals[row] ?? 0) ** 2,
   );
   const dispersion = problem.family.estimatesDispersion ? pearson / residualDf : 1;
-  const covariance = unscaled.map((v) => v * dispersion);
+  const covariance = unscaled.map((amount) => amount * dispersion);
   const ll = logLikelihood(family, options, problem, state, dispersion);
-  const parameters = p + (problem.family.estimatesDispersion ? 1 : 0);
+  const parameters = value + (problem.family.estimatesDispersion ? 1 : 0);
   const intercept = hasIntercept(design);
   return Result.succeed({
     family,
     link,
     coefficients: globalThis.Array.from(state.coefficients),
-    standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i * p + i] ?? 0)),
-    covariance: rows(covariance, p),
+    standardErrors: Array.makeBy(value, (row) => Math.sqrt(covariance[row * value + row] ?? 0)),
+    covariance: rows(covariance, value),
     deviance: state.deviance,
     nullDeviance: nullDeviance(problem, intercept, tolerance, maxIterations),
     dispersion,
@@ -478,31 +491,35 @@ export const robustCovariance = (
   design: Linalg.Matrix,
   type: RobustType = "HC0",
 ): Linalg.Matrix => {
-  const { cols: p, rows: n } = design;
-  require(model.fitted.length === n, "the design must be the one the model was fitted with");
+  const { cols, rows: count } = design;
+  require(model.fitted.length === count, "the design must be the one the model was fitted with");
   const sx = Float64Array.from(
     design.data,
-    (v, k) => v * Math.sqrt(model.workingWeights[Math.floor(k / p)] ?? 0),
+    (index, position) => index * Math.sqrt(model.workingWeights[Math.floor(position / cols)] ?? 0),
   );
-  const u = new Float64Array(p * p);
-  Array.forEach(model.covariance, (row, i) =>
-    Array.forEach(row, (v, j) => {
-      u[i * p + j] = v / model.dispersion;
+  const upper = new Float64Array(cols * cols);
+  Array.forEach(model.covariance, (row, index) =>
+    Array.forEach(row, (value, innerIndex) => {
+      upper[index * cols + innerIndex] = value / model.dispersion;
     }),
   );
   const scores = Float64Array.from(
     model.workingResiduals,
-    (r, i) => (r * (model.workingWeights[i] ?? 0)) ** 2,
+    (index, row) => (index * (model.workingWeights[row] ?? 0)) ** 2,
   );
-  const observed = Array.filter(globalThis.Array.from(model.workingWeights), (w) => w > 0).length;
-  const leverage = type === "HC3" ? Kernel.leverages(sx, n, p, u) : new Float64Array(n);
+  const observed = Array.filter(
+    globalThis.Array.from(model.workingWeights),
+    (weight) => weight > 0,
+  ).length;
+  const leverage =
+    type === "HC3" ? Kernel.leverages(sx, count, cols, upper) : new Float64Array(count);
   const omega =
     type === "HC3"
-      ? Float64Array.from(scores, (s, i) => s / (1 - (leverage[i] ?? 0)) ** 2)
+      ? Float64Array.from(scores, (index, row) => index / (1 - (leverage[row] ?? 0)) ** 2)
       : type === "HC1"
-        ? Float64Array.from(scores, (s) => (s * observed) / (observed - p))
+        ? Float64Array.from(scores, (index) => (index * observed) / (observed - cols))
         : scores;
-  return Linalg.make(p, p, Kernel.sandwich(design.data, n, p, u, omega));
+  return Linalg.make(cols, cols, Kernel.sandwich(design.data, count, cols, upper, omega));
 };
 
 /**
@@ -527,8 +544,8 @@ export const robustStandardErrors = (
   design: Linalg.Matrix,
   type: RobustType = "HC0",
 ): Array<number> => {
-  const v = robustCovariance(model, design, type);
-  return Array.makeBy(v.cols, (i) => Math.sqrt(Linalg.get(v, i, i)));
+  const matrix = robustCovariance(model, design, type);
+  return Array.makeBy(matrix.cols, (row) => Math.sqrt(Linalg.get(matrix, row, row)));
 };
 
 /**
@@ -556,7 +573,7 @@ export const predict = (
   require(design.cols === model.coefficients.length, "the design has the wrong number of columns");
   const eta = Linalg.multiplyVector(design, model.coefficients);
   const link = Kernel.links[model.link];
-  return Float64Array.from(eta, (e, i) => link.inverse(e + (offset?.[i] ?? 0)));
+  return Float64Array.from(eta, (index, row) => link.inverse(index + (offset?.[row] ?? 0)));
 };
 
 /**
@@ -607,58 +624,64 @@ export interface MultinomialOptions {
 /** The negative log-likelihood of the multinomial logit, its gradient and Hessian. */
 const multinomialObjective =
   (
-    x: Float64Array,
-    n: number,
-    p: number,
-    k: number,
-    y: Int32Array,
+    design: Float64Array,
+    firstCount: number,
+    parameters: number,
+    secondCount: number,
+    responses: Int32Array,
     weights: Float64Array,
   ): Optimise.SecondOrder =>
-  (beta, g, h) => {
-    const m = k - 1;
-    const probabilities = new Float64Array(k);
-    g.fill(0);
+  (beta, gradient, h) => {
+    const difference = secondCount - 1;
+    const probabilities = new Float64Array(secondCount);
+    gradient.fill(0);
     h.fill(0);
-    return Array.reduce(Array.range(0, n - 1), 0, (nll, i) => {
-      const row = x.subarray(i * p, (i + 1) * p);
-      const etas = Array.makeBy(k, (c) =>
-        c === 0
+    return Array.reduce(Array.range(0, firstCount - 1), 0, (nll, index) => {
+      const row = design.subarray(index * parameters, (index + 1) * parameters);
+      const etas = Array.makeBy(secondCount, (code) =>
+        code === 0
           ? 0
           : Array.reduce(
-              Array.range(0, p - 1),
+              Array.range(0, parameters - 1),
               0,
-              (s, j) => s + (row[j] ?? 0) * (beta[(c - 1) * p + j] ?? 0),
+              (result, innerIndex) =>
+                result + (row[innerIndex] ?? 0) * (beta[(code - 1) * parameters + innerIndex] ?? 0),
             ),
       );
       const total = Special.logSumExp(etas);
-      Array.forEach(etas, (e, c) => {
-        probabilities[c] = Math.exp(e - total);
+      Array.forEach(etas, (exponent, code) => {
+        probabilities[code] = Math.exp(exponent - total);
       });
-      const w = weights[i] ?? 0;
-      const yi = y[i] ?? 0;
-      Array.forEach(Array.range(0, m - 1), (a) => {
-        const pa = probabilities[a + 1] ?? 0;
-        const residual = pa - (yi === a + 1 ? 1 : 0);
-        Array.forEach(Array.range(0, p - 1), (j) => {
-          g[a * p + j] = (g[a * p + j] ?? 0) + w * residual * (row[j] ?? 0);
+      const weight = weights[index] ?? 0;
+      const yi = responses[index] ?? 0;
+      Array.forEach(Array.range(0, difference - 1), (amount) => {
+        const pa = probabilities[amount + 1] ?? 0;
+        const residual = pa - (yi === amount + 1 ? 1 : 0);
+        Array.forEach(Array.range(0, parameters - 1), (innerIndex) => {
+          gradient[amount * parameters + innerIndex] =
+            (gradient[amount * parameters + innerIndex] ?? 0) +
+            weight * residual * (row[innerIndex] ?? 0);
         });
-        Array.forEach(Array.range(0, m - 1), (b) => {
-          const pb = probabilities[b + 1] ?? 0;
-          const curvature = w * pa * ((a === b ? 1 : 0) - pb);
-          Array.forEach(Array.range(0, p - 1), (j) =>
-            Array.forEach(Array.range(0, p - 1), (l) => {
-              const at = (a * p + j) * (m * p) + b * p + l;
-              h[at] = (h[at] ?? 0) + curvature * (row[j] ?? 0) * (row[l] ?? 0);
+        Array.forEach(Array.range(0, difference - 1), (bound) => {
+          const pb = probabilities[bound + 1] ?? 0;
+          const curvature = weight * pa * ((amount === bound ? 1 : 0) - pb);
+          Array.forEach(Array.range(0, parameters - 1), (innerIndex) =>
+            Array.forEach(Array.range(0, parameters - 1), (level) => {
+              const at =
+                (amount * parameters + innerIndex) * (difference * parameters) +
+                bound * parameters +
+                level;
+              h[at] = (h[at] ?? 0) + curvature * (row[innerIndex] ?? 0) * (row[level] ?? 0);
             }),
           );
         });
       });
-      return nll - w * (etas[yi] ?? 0) + w * total;
+      return nll - weight * (etas[yi] ?? 0) + weight * total;
     });
   };
 
 /**
- * Fits a multinomial logit model to categorical outcomes `y` (integers from
+ * Fits a multinomial logit model to categorical outcomes `responses` (integers from
  * 0) by Newton's method, with category 0 as the reference. Fails with a
  * `NotConvergedError` when the likelihood has no maximum, as under
  * separation.
@@ -679,22 +702,22 @@ const multinomialObjective =
  */
 export const multinomialLogit = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: MultinomialOptions = {},
 ): Result.Result<MultinomialSummary, NotConvergedError> => {
-  const { cols: p, rows: n } = design;
-  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
-  const outcomes = Int32Array.from(y);
-  const k = options.categories ?? Math.max(...outcomes) + 1;
+  const { cols, rows: count } = design;
+  require(responses.length === count, `y needs ${count} entries, got ${responses.length}`);
+  const outcomes = Int32Array.from(responses);
+  const categories = options.categories ?? Math.max(...outcomes) + 1;
   require(Array.every(
     globalThis.Array.from(outcomes),
-    (c) => Number.isInteger(c) && c >= 0 && c < k,
-  ), `outcomes must be integers in [0, ${k})`);
-  const weights = column(n, 1, "weights", options.weights);
-  const m = (k - 1) * p;
+    (code) => Number.isInteger(code) && code >= 0 && code < categories,
+  ), `outcomes must be integers in [0, ${categories})`);
+  const weights = column(count, 1, "weights", options.weights);
+  const product = (categories - 1) * cols;
   const outcome = Optimise.newton(
-    multinomialObjective(design.data, n, p, k, outcomes, weights),
-    new Float64Array(m),
+    multinomialObjective(design.data, count, cols, categories, outcomes, weights),
+    new Float64Array(product),
     { gradientTolerance: 1e-9, valueTolerance: 1e-15, maxIterations: options.maxIterations ?? 200 },
   );
   if (outcome.stop !== "converged") {
@@ -707,21 +730,25 @@ export const multinomialLogit = (
       }),
     );
   }
-  const inverse = Linalg.inverse(Linalg.make(m, m, outcome.hessian));
+  const inverse = Linalg.inverse(Linalg.make(product, product, outcome.hessian));
   const covariance = Result.isSuccess(inverse)
     ? inverse.success.data
-    : new Float64Array(m * m).fill(Number.NaN);
+    : new Float64Array(product * product).fill(Number.NaN);
   const shape = (values: Float64Array) =>
-    Array.makeBy(k - 1, (c) => globalThis.Array.from(values.subarray(c * p, (c + 1) * p)));
+    Array.makeBy(categories - 1, (index) =>
+      globalThis.Array.from(values.subarray(index * cols, (index + 1) * cols)),
+    );
   return Result.succeed({
     coefficients: shape(outcome.x),
     standardErrors: shape(
-      Float64Array.from({ length: m }, (_, i) => Math.sqrt(covariance[i * m + i] ?? 0)),
+      Float64Array.from({ length: product }, (_, row) =>
+        Math.sqrt(covariance[row * product + row] ?? 0),
+      ),
     ),
-    covariance: rows(covariance, m),
+    covariance: rows(covariance, product),
     logLikelihood: -outcome.value,
     deviance: 2 * outcome.value,
-    aic: 2 * outcome.value + 2 * m,
+    aic: 2 * outcome.value + 2 * product,
     iterations: outcome.iterations,
   });
 };
@@ -758,7 +785,7 @@ export interface NegativeBinomialFit extends Fit {
  */
 export const fitNegativeBinomial = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Omit<Options, "family" | "theta" | "trials"> = {},
 ): Result.Result<
   NegativeBinomialFit,
@@ -774,10 +801,15 @@ export const fitNegativeBinomial = (
     NegativeBinomialFit,
     SeparationError | Linalg.SingularMatrixError | NotConvergedError
   > => {
-    const estimate = Kernel.thetaMaximumLikelihood(y, model.fitted, weights, maxIterations);
+    const estimate = Kernel.thetaMaximumLikelihood(responses, model.fitted, weights, maxIterations);
     const done = Math.abs(estimate.theta - theta) <= 1e-10 * Math.max(1, estimate.theta);
     if (done || iteration >= maxIterations) {
-      const ll = Kernel.negativeBinomialLogLikelihood(estimate.theta, y, model.fitted, weights);
+      const ll = Kernel.negativeBinomialLogLikelihood(
+        estimate.theta,
+        responses,
+        model.fitted,
+        weights,
+      );
       return done
         ? Result.succeed({
             ...model,
@@ -796,11 +828,11 @@ export const fitNegativeBinomial = (
           );
     }
     return Result.flatMap(
-      fit(design, y, { ...options, family: "negativeBinomial", theta: estimate.theta }),
+      fit(design, responses, { ...options, family: "negativeBinomial", theta: estimate.theta }),
       (next) => step(next, estimate.theta, iteration + 1),
     );
   };
-  return Result.flatMap(fit(design, y, { ...options, family: "poisson" }), (start) =>
+  return Result.flatMap(fit(design, responses, { ...options, family: "poisson" }), (start) =>
     step(start, Number.NaN, 0),
   );
 };
@@ -850,8 +882,8 @@ export const predictInterval = (
     readonly offset?: ArrayLike<number>;
   } = {},
 ): Prediction => {
-  const p = model.coefficients.length;
-  require(design.cols === p, "the design has the wrong number of columns");
+  const length = model.coefficients.length;
+  require(design.cols === length, "the design has the wrong number of columns");
   const prediction = options.interval === "prediction";
   require(!prediction || model.family === "gaussian", "prediction intervals are for the Gaussian");
   const level = options.level ?? 0.95;
@@ -862,26 +894,32 @@ export const predictInterval = (
   const link = Kernel.links[model.link];
   const eta = Float64Array.from(
     Linalg.multiplyVector(design, model.coefficients),
-    (e, i) => e + (options.offset?.[i] ?? 0),
+    (index, row) => index + (options.offset?.[row] ?? 0),
   );
-  const standardError = Float64Array.from({ length: design.rows }, (_, i) => {
-    const row = design.data.subarray(i * p, (i + 1) * p);
+  const standardError = Float64Array.from({ length: design.rows }, (_, index) => {
+    const row = design.data.subarray(index * length, (index + 1) * length);
     return Math.sqrt(
-      Array.reduce(model.covariance, 0, (s, cov, j) =>
-        Array.reduce(cov, s, (t, c, k) => t + (row[j] ?? 0) * c * (row[k] ?? 0)),
+      Array.reduce(model.covariance, 0, (total, cov, innerIndex) =>
+        Array.reduce(
+          cov,
+          total,
+          (result, code, count) => result + (row[innerIndex] ?? 0) * code * (row[count] ?? 0),
+        ),
       ),
     );
   });
   const half = Float64Array.from(standardError, (se) =>
     prediction ? critical * Math.sqrt(se * se + model.dispersion) : critical * se,
   );
-  const a = Float64Array.from(eta, (e, i) => link.inverse(e - (half[i] ?? 0)));
-  const b = Float64Array.from(eta, (e, i) => link.inverse(e + (half[i] ?? 0)));
+  const matrix = Float64Array.from(eta, (index, row) => link.inverse(index - (half[row] ?? 0)));
+  const rightHandSide = Float64Array.from(eta, (index, row) =>
+    link.inverse(index + (half[row] ?? 0)),
+  );
   return {
     fit: Float64Array.from(eta, link.inverse),
     standardError,
-    lower: Float64Array.from(a, (v, i) => Math.min(v, b[i] ?? v)),
-    upper: Float64Array.from(a, (v, i) => Math.max(v, b[i] ?? v)),
+    lower: Float64Array.from(matrix, (index, row) => Math.min(index, rightHandSide[row] ?? index)),
+    upper: Float64Array.from(matrix, (index, row) => Math.max(index, rightHandSide[row] ?? index)),
   };
 };
 
@@ -925,47 +963,67 @@ export interface Influence {
 export const influence = (
   model: Fit,
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options = {},
 ): Influence => {
-  const problem = problemOf(design, y, { ...options, family: model.family, link: model.link });
-  const { n, p } = problem;
-  require(model.fitted.length === n, "the design must be the one the model was fitted with");
-  const { sx } = Kernel.whitened(problem, model.linearPredictor, model.fitted);
-  const unscaled = Float64Array.from(Array.flatten(model.covariance), (v) => v / model.dispersion);
-  const hat = Kernel.leverages(sx, n, p, unscaled);
-  const indices = Array.makeBy(n, (i) => i);
-  const deviance = Float64Array.from(indices, (i) => {
-    const yi = problem.y[i] ?? 0;
-    const mi = model.fitted[i] ?? 0;
-    const d = problem.family.deviance(yi, mi, problem.weights[i] ?? 0);
-    return Math.sign(yi - mi) * Math.sqrt(Math.max(d, 0));
+  const problem = problemOf(design, responses, {
+    ...options,
+    family: model.family,
+    link: model.link,
   });
-  const pearson = Float64Array.from(indices, (i) => {
-    const mi = model.fitted[i] ?? 0;
+  const { n: count, p: parameters } = problem;
+  require(model.fitted.length === count, "the design must be the one the model was fitted with");
+  const { sx } = Kernel.whitened(problem, model.linearPredictor, model.fitted);
+  const unscaled = Float64Array.from(
+    Array.flatten(model.covariance),
+    (index) => index / model.dispersion,
+  );
+  const hat = Kernel.leverages(sx, count, parameters, unscaled);
+  const indices = Array.makeBy(count, (row) => row);
+  const deviance = Float64Array.from(indices, (row) => {
+    const yi = problem.y[row] ?? 0;
+    const mi = model.fitted[row] ?? 0;
+    const devianceValue = problem.family.deviance(yi, mi, problem.weights[row] ?? 0);
+    return Math.sign(yi - mi) * Math.sqrt(Math.max(devianceValue, 0));
+  });
+  const pearson = Float64Array.from(indices, (row) => {
+    const mi = model.fitted[row] ?? 0;
     return (
-      (((problem.y[i] ?? 0) - mi) * Math.sqrt(problem.weights[i] ?? 0)) /
+      (((problem.y[row] ?? 0) - mi) * Math.sqrt(problem.weights[row] ?? 0)) /
       Math.sqrt(problem.family.variance(mi))
     );
   });
   const phi = model.dispersion;
-  const h = (i: number) => hat[i] ?? 0;
-  const totalSquares = Array.reduce(globalThis.Array.from(deviance), 0, (s, r) => s + r * r);
-  const sigma = (i: number) =>
+  const callback = (row: number) => hat[row] ?? 0;
+  const totalSquares = Array.reduce(
+    globalThis.Array.from(deviance),
+    0,
+    (total, ratio) => total + ratio * ratio,
+  );
+  const sigma = (row: number) =>
     problem.family.estimatesDispersion
-      ? Math.sqrt((totalSquares - (deviance[i] ?? 0) ** 2 / (1 - h(i))) / (model.residualDf - 1))
+      ? Math.sqrt(
+          (totalSquares - (deviance[row] ?? 0) ** 2 / (1 - callback(row))) / (model.residualDf - 1),
+        )
       : 1;
   return {
     hat,
     deviance,
     pearson,
-    standardized: Float64Array.from(deviance, (r, i) => r / Math.sqrt(phi * (1 - h(i)))),
-    studentized: Float64Array.from(deviance, (r, i) => {
+    standardized: Float64Array.from(
+      deviance,
+      (index, row) => index / Math.sqrt(phi * (1 - callback(row))),
+    ),
+    studentized: Float64Array.from(deviance, (index, row) => {
       const adjusted =
-        Math.sign(r) * Math.sqrt(r * r + (h(i) * (pearson[i] ?? 0) ** 2) / (1 - h(i)));
-      return adjusted / sigma(i);
+        Math.sign(index) *
+        Math.sqrt(index * index + (callback(row) * (pearson[row] ?? 0) ** 2) / (1 - callback(row)));
+      return adjusted / sigma(row);
     }),
-    cooksDistance: Float64Array.from(pearson, (r, i) => ((r / (1 - h(i))) ** 2 * h(i)) / (phi * p)),
+    cooksDistance: Float64Array.from(
+      pearson,
+      (index, row) => ((index / (1 - callback(row))) ** 2 * callback(row)) / (phi * parameters),
+    ),
   };
 };
 
@@ -1005,40 +1063,44 @@ export interface Gls {
  */
 export const generalisedLeastSquares = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   correlation: Linalg.Matrix,
 ): Result.Result<Gls, Linalg.SingularMatrixError | Linalg.NotPositiveDefiniteError> => {
-  const { cols: p, rows: n } = design;
-  require(y.length === n && correlation.rows === n, `y and the correlation need ${n} rows`);
+  const { cols, rows: count } = design;
+  require(responses.length === count &&
+    correlation.rows === count, `y and the correlation need ${count} rows`);
   return Result.flatMap(Linalg.cholesky(correlation), (factor) => {
-    const l = factor.lower.data;
-    const whitenedY = LinalgKernel.forwardSubstitute(l, n, Float64Array.from(y));
-    const whitenedColumns = Array.makeBy(p, (j) =>
+    const data = factor.lower.data;
+    const whitenedY = LinalgKernel.forwardSubstitute(data, count, Float64Array.from(responses));
+    const whitenedColumns = Array.makeBy(cols, (innerIndex) =>
       LinalgKernel.forwardSubstitute(
-        l,
-        n,
-        Float64Array.from({ length: n }, (_, i) => design.data[i * p + j] ?? 0),
+        data,
+        count,
+        Float64Array.from({ length: count }, (_, row) => design.data[row * cols + innerIndex] ?? 0),
       ),
     );
     const whitenedX = Float64Array.from(
-      { length: n * p },
-      (_, k) => whitenedColumns[k % p]?.[Math.floor(k / p)] ?? 0,
+      { length: count * cols },
+      (_, index) => whitenedColumns[index % cols]?.[Math.floor(index / cols)] ?? 0,
     );
-    return Result.map(Linalg.leastSquares(Linalg.make(n, p, whitenedX), whitenedY), (fit): Gls => {
-      const residualDf = n - p;
-      const sigma = Math.sqrt(fit.residualSumOfSquares / residualDf);
-      const unscaled = Kernel.unscaledCovariance(fit.r.data, p);
-      const covariance = rows(
-        unscaled.map((v) => v * sigma * sigma),
-        p,
-      );
-      return {
-        coefficients: globalThis.Array.from(fit.solution),
-        standardErrors: Array.makeBy(p, (i) => Math.sqrt(covariance[i]?.[i] ?? 0)),
-        covariance,
-        sigma,
-        residualDf,
-      };
-    });
+    return Result.map(
+      Linalg.leastSquares(Linalg.make(count, cols, whitenedX), whitenedY),
+      (fit): Gls => {
+        const residualDf = count - cols;
+        const sigma = Math.sqrt(fit.residualSumOfSquares / residualDf);
+        const unscaled = Kernel.unscaledCovariance(fit.r.data, cols);
+        const covariance = rows(
+          unscaled.map((value) => value * sigma * sigma),
+          cols,
+        );
+        return {
+          coefficients: globalThis.Array.from(fit.solution),
+          standardErrors: Array.makeBy(cols, (row) => Math.sqrt(covariance[row]?.[row] ?? 0)),
+          covariance,
+          sigma,
+          residualDf,
+        };
+      },
+    );
   });
 };

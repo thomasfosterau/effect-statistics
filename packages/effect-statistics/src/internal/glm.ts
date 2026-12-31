@@ -31,13 +31,13 @@ export const links = {
   logit: {
     link: Special.logit,
     inverse: (eta) => {
-      const t = eta < -30 ? EPS : eta > 30 ? 1 / EPS : Math.exp(eta);
-      return t / (1 + t);
+      const quotient = eta < -30 ? EPS : eta > 30 ? 1 / EPS : Math.exp(eta);
+      return quotient / (1 + quotient);
     },
     derivative: (eta) => {
       if (eta < -30 || eta > 30) return EPS;
-      const t = Math.exp(eta);
-      return t / ((1 + t) * (1 + t));
+      const exponential = Math.exp(eta);
+      return exponential / ((1 + exponential) * (1 + exponential));
     },
   },
   probit: {
@@ -65,8 +65,8 @@ export const links = {
     link: (mu) => Math.log(-Math.log1p(-mu)),
     inverse: (eta) => Math.max(Math.min(-Math.expm1(-Math.exp(eta)), 1 - EPS), EPS),
     derivative: (eta) => {
-      const e = Math.min(eta, 700);
-      return Math.max(Math.exp(e) * Math.exp(-Math.exp(e)), EPS);
+      const smallest = Math.min(eta, 700);
+      return Math.max(Math.exp(smallest) * Math.exp(-Math.exp(smallest)), EPS);
     },
   },
 } satisfies Record<string, LinkFunctions>;
@@ -82,37 +82,44 @@ export interface FamilyFunctions {
 }
 
 /** `y·log(y/μ)`, which is 0 at `y = 0`. */
-const yLogYOverMu = (y: number, mu: number) => (y === 0 ? 0 : y * Math.log(y / mu));
+const yLogYOverMu = (resultStart: number, mu: number) =>
+  resultStart === 0 ? 0 : resultStart * Math.log(resultStart / mu);
 
 export const families = {
   gaussian: {
     variance: () => 1,
-    deviance: (y, mu, w) => w * (y - mu) * (y - mu),
-    start: (y) => y,
+    deviance: (resultStart, mu, workStart) => workStart * (resultStart - mu) * (resultStart - mu),
+    start: (resultStart) => resultStart,
     estimatesDispersion: true,
   },
   binomial: {
     variance: (mu) => mu * (1 - mu),
-    deviance: (y, mu, w) => 2 * w * (yLogYOverMu(y, mu) + yLogYOverMu(1 - y, 1 - mu)),
-    start: (y, w) => (w * y + 0.5) / (w + 1),
+    deviance: (resultStart, mu, workStart) =>
+      2 * workStart * (yLogYOverMu(resultStart, mu) + yLogYOverMu(1 - resultStart, 1 - mu)),
+    start: (resultStart, workStart) => (workStart * resultStart + 0.5) / (workStart + 1),
     estimatesDispersion: false,
   },
   poisson: {
     variance: (mu) => mu,
-    deviance: (y, mu, w) => 2 * w * (yLogYOverMu(y, mu) - (y - mu)),
-    start: (y) => y + 0.1,
+    deviance: (resultStart, mu, workStart) =>
+      2 * workStart * (yLogYOverMu(resultStart, mu) - (resultStart - mu)),
+    start: (resultStart) => resultStart + 0.1,
     estimatesDispersion: false,
   },
   gamma: {
     variance: (mu) => mu * mu,
-    deviance: (y, mu, w) => -2 * w * (Math.log(y === 0 ? 1 : y / mu) - (y - mu) / mu),
-    start: (y) => y,
+    deviance: (resultStart, mu, workStart) =>
+      -2 *
+      workStart *
+      (Math.log(resultStart === 0 ? 1 : resultStart / mu) - (resultStart - mu) / mu),
+    start: (resultStart) => resultStart,
     estimatesDispersion: true,
   },
   inverseGaussian: {
     variance: (mu) => mu * mu * mu,
-    deviance: (y, mu, w) => (w * (y - mu) * (y - mu)) / (y * mu * mu),
-    start: (y) => y,
+    deviance: (resultStart, mu, workStart) =>
+      (workStart * (resultStart - mu) * (resultStart - mu)) / (resultStart * mu * mu),
+    start: (resultStart) => resultStart,
     estimatesDispersion: true,
   },
 } satisfies Record<string, FamilyFunctions>;
@@ -120,24 +127,25 @@ export const families = {
 /** The negative binomial with known `theta` (MASS's `negative.binomial(theta)`). */
 export const negativeBinomial = (theta: number): FamilyFunctions => ({
   variance: (mu) => mu + (mu * mu) / theta,
-  deviance: (y, mu, w) =>
+  deviance: (resultStart, mu, workStart) =>
     2 *
-    w *
-    (y * Math.log(Math.max(1, y) / mu) - (y + theta) * Math.log((y + theta) / (mu + theta))),
-  start: (y) => y + (y === 0 ? 1 / 6 : 0),
+    workStart *
+    (resultStart * Math.log(Math.max(1, resultStart) / mu) -
+      (resultStart + theta) * Math.log((resultStart + theta) / (mu + theta))),
+  start: (resultStart) => resultStart + (resultStart === 0 ? 1 / 6 : 0),
   estimatesDispersion: false,
 });
 
 /** The Tweedie family with variance `μ^power`, `1 < power < 2` (statmod's `tweedie(var.power)`). */
 export const tweedie = (power: number): FamilyFunctions => ({
   variance: (mu) => mu ** power,
-  deviance: (y, mu, w) =>
+  deviance: (resultStart, mu, workStart) =>
     2 *
-    w *
-    ((y === 0 ? 0 : y ** (2 - power) / ((1 - power) * (2 - power))) -
-      (y * mu ** (1 - power)) / (1 - power) +
+    workStart *
+    ((resultStart === 0 ? 0 : resultStart ** (2 - power) / ((1 - power) * (2 - power))) -
+      (resultStart * mu ** (1 - power)) / (1 - power) +
       mu ** (2 - power) / (2 - power)),
-  start: (y) => y + (y === 0 ? 0.1 : 0),
+  start: (resultStart) => resultStart + (resultStart === 0 ? 0.1 : 0),
   estimatesDispersion: true,
 });
 
@@ -146,67 +154,73 @@ export const tweedie = (power: number): FamilyFunctions => ({
  * Dunn and Smyth's series for the compound Poisson–gamma density elsewhere,
  * summed outward from its largest term.
  */
-export const tweedieLogDensity = (y: number, mu: number, phi: number, power: number): number => {
+export const tweedieLogDensity = (
+  resultStart: number,
+  mu: number,
+  phi: number,
+  power: number,
+): number => {
   const kappa = mu ** (2 - power) / (2 - power);
-  if (y === 0) return -kappa / phi;
+  if (resultStart === 0) return -kappa / phi;
   const alpha = (2 - power) / (1 - power);
   const base =
-    -alpha * Math.log(y) +
+    -alpha * Math.log(resultStart) +
     alpha * Math.log(power - 1) -
     (1 - alpha) * Math.log(phi) -
     Math.log(2 - power);
-  const term = (j: number) => j * base - Special.logGamma(j + 1) - Special.logGamma(-j * alpha);
-  const peak = Math.max(1, Math.round(y ** (2 - power) / (phi * (2 - power))));
+  const term = (column: number) =>
+    column * base - Special.logGamma(column + 1) - Special.logGamma(-column * alpha);
+  const peak = Math.max(1, Math.round(resultStart ** (2 - power) / (phi * (2 - power))));
   const top = term(peak);
   let sum = 1;
-  for (let j = peak + 1; ; j++) {
-    const t = term(j) - top;
-    sum += Math.exp(t);
-    if (t < -37) break;
+  for (let column = peak + 1; ; column++) {
+    const difference = term(column) - top;
+    sum += Math.exp(difference);
+    if (difference < -37) break;
   }
-  for (let j = peak - 1; j >= 1; j--) {
-    const t = term(j) - top;
-    sum += Math.exp(t);
-    if (t < -37) break;
+  for (let column = peak - 1; column >= 1; column--) {
+    const difference = term(column) - top;
+    sum += Math.exp(difference);
+    if (difference < -37) break;
   }
   const theta = mu ** (1 - power) / (1 - power);
-  return -Math.log(y) + top + Math.log(sum) + (y * theta - kappa) / phi;
+  return -Math.log(resultStart) + top + Math.log(sum) + (resultStart * theta - kappa) / phi;
 };
 
 /** The negative binomial log-likelihood at `mu`, as MASS's `glm.nb` computes it. */
 export const negativeBinomialLogLikelihood = (
   theta: number,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   mu: ArrayLike<number>,
   weights: ArrayLike<number>,
 ): number => {
   let ll = 0;
-  for (let i = 0; i < y.length; i++) {
-    const yi = y[i]!;
+  for (let row = 0; row < responses.length; row++) {
+    const yi = responses[row]!;
     ll +=
-      weights[i]! *
+      weights[row]! *
       (Special.logGamma(theta + yi) -
         Special.logGamma(theta) -
         Special.logGamma(yi + 1) +
         theta * Math.log(theta) +
-        yi * Math.log(mu[i]! + (yi === 0 ? 1 : 0)) -
-        (theta + yi) * Math.log(theta + mu[i]!));
+        yi * Math.log(mu[row]! + (yi === 0 ? 1 : 0)) -
+        (theta + yi) * Math.log(theta + mu[row]!));
   }
   return ll;
 };
 
 /** MASS's `theta.ml`: Newton's method for the negative binomial's θ at fixed means. */
 export const thetaMaximumLikelihood = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   mu: ArrayLike<number>,
   weights: ArrayLike<number>,
   limit: number,
 ) => {
   let total = 0;
   let spread = 0;
-  for (let i = 0; i < y.length; i++) {
-    total += weights[i]!;
-    spread += weights[i]! * (y[i]! / mu[i]! - 1) ** 2;
+  for (let row = 0; row < responses.length; row++) {
+    total += weights[row]!;
+    spread += weights[row]! * (responses[row]! / mu[row]! - 1) ** 2;
   }
   let theta = total / spread;
   let information = 0;
@@ -214,25 +228,25 @@ export const thetaMaximumLikelihood = (
     theta = Math.abs(theta);
     let score = 0;
     information = 0;
-    for (let i = 0; i < y.length; i++) {
-      const yi = y[i]!;
-      const m = mu[i]!;
-      const w = weights[i]!;
+    for (let row = 0; row < responses.length; row++) {
+      const yi = responses[row]!;
+      const rows = mu[row]!;
+      const weight = weights[row]!;
       score +=
-        w *
+        weight *
         (Special.digamma(theta + yi) -
           Special.digamma(theta) +
           Math.log(theta) +
           1 -
-          Math.log(theta + m) -
-          (yi + theta) / (m + theta));
+          Math.log(theta + rows) -
+          (yi + theta) / (rows + theta));
       information +=
-        w *
+        weight *
         (-Special.trigamma(theta + yi) +
           Special.trigamma(theta) -
           1 / theta +
-          2 / (m + theta) -
-          (yi + theta) / (m + theta) ** 2);
+          2 / (rows + theta) -
+          (yi + theta) / (rows + theta) ** 2);
     }
     const delta = score / information;
     theta += delta;
@@ -268,21 +282,22 @@ export interface State {
 }
 
 const totalDeviance = (problem: Problem, mu: Float64Array): number => {
-  let d = 0;
-  for (let i = 0; i < problem.n; i++) {
-    d += problem.family.deviance(problem.y[i]!, mu[i]!, problem.weights[i]!);
+  let dataStart = 0;
+  for (let row = 0; row < problem.n; row++) {
+    dataStart += problem.family.deviance(problem.y[row]!, mu[row]!, problem.weights[row]!);
   }
-  return d;
+  return dataStart;
 };
 
 /** `η = X·β + offset` and `μ = g⁻¹(η)`. */
 const predict = (problem: Problem, beta: Float64Array, eta: Float64Array, mu: Float64Array) => {
-  const { n, p, x } = problem;
-  for (let i = 0; i < n; i++) {
-    let s = problem.offset[i]!;
-    for (let j = 0; j < p; j++) s += x[i * p + j]! * beta[j]!;
-    eta[i] = s;
-    mu[i] = problem.link.inverse(s);
+  const { n: count, p: columns, x: values } = problem;
+  for (let row = 0; row < count; row++) {
+    let offsetEntry = problem.offset[row]!;
+    for (let column = 0; column < columns; column++)
+      offsetEntry += values[row * columns + column]! * beta[column]!;
+    eta[row] = offsetEntry;
+    mu[row] = problem.link.inverse(offsetEntry);
   }
 };
 
@@ -294,53 +309,63 @@ export interface Whitened {
 
 /** `√W·X` for the working weights at `η`, `μ`. */
 export const whitened = (problem: Problem, eta: Float64Array, mu: Float64Array): Whitened => {
-  const { n, p, x } = problem;
-  const sx = new Float64Array(n * p);
-  const sqrtW = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const d = problem.link.derivative(eta[i]!);
-    const w = Math.sqrt((problem.weights[i]! * d * d) / problem.family.variance(mu[i]!));
-    sqrtW[i] = Number.isFinite(w) ? w : 0;
-    for (let j = 0; j < p; j++) sx[i * p + j] = x[i * p + j]! * sqrtW[i]!;
+  const { n: count, p: columns, x: values } = problem;
+  const sx = new Float64Array(count * columns);
+  const sqrtW = new Float64Array(count);
+  for (let row = 0; row < count; row++) {
+    const derivativeValue = problem.link.derivative(eta[row]!);
+    const root = Math.sqrt(
+      (problem.weights[row]! * derivativeValue * derivativeValue) /
+        problem.family.variance(mu[row]!),
+    );
+    sqrtW[row] = Number.isFinite(root) ? root : 0;
+    for (let column = 0; column < columns; column++)
+      sx[row * columns + column] = values[row * columns + column]! * sqrtW[row]!;
   }
   return { sx, sqrtW };
 };
 
 /** Whether `R` (from QR) has a diagonal entry too small for full column rank. */
-export const rankDeficient = (r: Float64Array, n: number, p: number): boolean => {
-  const scale = Linalg.maxAbs(r);
-  for (let i = 0; i < p; i++) {
-    if (!(Math.abs(r[i * p + i]!) > Math.max(n, p) * EPS * scale)) return true;
+export const rankDeficient = (upper: Float64Array, count: number, columns: number): boolean => {
+  const scale = Linalg.maxAbs(upper);
+  for (let row = 0; row < columns; row++) {
+    if (!(Math.abs(upper[row * columns + row]!) > Math.max(count, columns) * EPS * scale))
+      return true;
   }
   return false;
 };
 
 /** `Σ wᵢ yᵢ / Σ wᵢ`. */
-export const weightedMean = (y: Float64Array, weights: Float64Array): number => {
+export const weightedMean = (responses: Float64Array, weights: Float64Array): number => {
   let sum = 0;
   let total = 0;
-  for (let i = 0; i < y.length; i++) {
-    sum += weights[i]! * y[i]!;
-    total += weights[i]!;
+  for (let row = 0; row < responses.length; row++) {
+    sum += weights[row]! * responses[row]!;
+    total += weights[row]!;
   }
   return sum / total;
 };
 
 /** One weighted least-squares step: the coefficients for the working response at `η`, `μ`. */
 const step = (problem: Problem, eta: Float64Array, mu: Float64Array) => {
-  const { n, p, x } = problem;
+  const { n: count, p: columns, x: values } = problem;
   // `√W·X` and the whitened working response `√W·z` in one pass, with one `dμ/dη` per row.
-  const sx = new Float64Array(n * p);
-  const z = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const d = problem.link.derivative(eta[i]!);
-    const w = Math.sqrt((problem.weights[i]! * d * d) / problem.family.variance(mu[i]!));
-    const sqrtW = Number.isFinite(w) ? w : 0;
-    for (let j = 0; j < p; j++) sx[i * p + j] = x[i * p + j]! * sqrtW;
-    z[i] = (eta[i]! - problem.offset[i]! + (problem.y[i]! - mu[i]!) / d) * sqrtW;
+  const sx = new Float64Array(count * columns);
+  const rotation = new Float64Array(count);
+  for (let row = 0; row < count; row++) {
+    const derivativeValue = problem.link.derivative(eta[row]!);
+    const root = Math.sqrt(
+      (problem.weights[row]! * derivativeValue * derivativeValue) /
+        problem.family.variance(mu[row]!),
+    );
+    const sqrtW = Number.isFinite(root) ? root : 0;
+    for (let column = 0; column < columns; column++)
+      sx[row * columns + column] = values[row * columns + column]! * sqrtW;
+    rotation[row] =
+      (eta[row]! - problem.offset[row]! + (problem.y[row]! - mu[row]!) / derivativeValue) * sqrtW;
   }
-  const { r, solution } = Linalg.qrSolve(sx, n, p, z);
-  return rankDeficient(r, n, p) ? undefined : solution;
+  const { r: upper, solution } = Linalg.qrSolve(sx, count, columns, rotation);
+  return rankDeficient(upper, count, columns) ? undefined : solution;
 };
 
 /**
@@ -355,14 +380,14 @@ export const irls = (
   maxIterations: number,
   from?: State,
 ): State => {
-  const { n, p } = problem;
-  const eta = new Float64Array(n);
-  const mu = new Float64Array(n);
-  let beta: Float64Array = new Float64Array(p);
+  const { n: count, p: columns } = problem;
+  const eta = new Float64Array(count);
+  const mu = new Float64Array(count);
+  let beta: Float64Array = new Float64Array(columns);
   if (from === undefined) {
-    for (let i = 0; i < n; i++) {
-      eta[i] = problem.link.link(problem.family.start(problem.y[i]!, problem.weights[i]!));
-      mu[i] = problem.link.inverse(eta[i]!);
+    for (let row = 0; row < count; row++) {
+      eta[row] = problem.link.link(problem.family.start(problem.y[row]!, problem.weights[row]!));
+      mu[row] = problem.link.inverse(eta[row]!);
     }
   } else {
     eta.set(from.eta);
@@ -387,7 +412,8 @@ export const irls = (
     predict(problem, next, eta, mu);
     let dev = totalDeviance(problem, mu);
     for (let halvings = 0; !Number.isFinite(dev) && it > 1 && halvings < 30; halvings++) {
-      for (let j = 0; j < p; j++) next[j] = (next[j]! + beta[j]!) / 2;
+      for (let column = 0; column < columns; column++)
+        next[column] = (next[column]! + beta[column]!) / 2;
       predict(problem, next, eta, mu);
       dev = totalDeviance(problem, mu);
     }
@@ -420,20 +446,21 @@ export const irls = (
 export const maxAbsEta = (eta: Float64Array): number => Linalg.maxAbs(eta);
 
 /** `(XᵀWX)⁻¹ = R⁻¹R⁻ᵀ` from `R` of the QR of `√W·X`. */
-export const unscaledCovariance = (r: Float64Array, p: number): Float64Array => {
-  const rInv = new Float64Array(p * p);
-  for (let j = 0; j < p; j++) {
-    const e = new Float64Array(p);
-    e[j] = 1;
-    const col = Linalg.upperSolve(r, p, e);
-    for (let i = 0; i < p; i++) rInv[i * p + j] = col[i]!;
+export const unscaledCovariance = (upper: Float64Array, columns: number): Float64Array => {
+  const rInv = new Float64Array(columns * columns);
+  for (let column = 0; column < columns; column++) {
+    const offDiagonal = new Float64Array(columns);
+    offDiagonal[column] = 1;
+    const col = Linalg.upperSolve(upper, columns, offDiagonal);
+    for (let row = 0; row < columns; row++) rInv[row * columns + column] = col[row]!;
   }
-  const out = new Float64Array(p * p);
-  for (let i = 0; i < p; i++) {
-    for (let j = 0; j < p; j++) {
-      let s = 0;
-      for (let k = Math.max(i, j); k < p; k++) s += rInv[i * p + k]! * rInv[j * p + k]!;
-      out[i * p + j] = s;
+  const out = new Float64Array(columns * columns);
+  for (let row = 0; row < columns; row++) {
+    for (let column = 0; column < columns; column++) {
+      let accumulated = 0;
+      for (let inner = Math.max(row, column); inner < columns; inner++)
+        accumulated += rInv[row * columns + inner]! * rInv[column * columns + inner]!;
+      out[row * columns + column] = accumulated;
     }
   }
   return out;
@@ -444,73 +471,86 @@ export const unscaledCovariance = (r: Float64Array, p: number): Float64Array => 
  * `ωᵢ` are the squared estimating-function residuals, adjusted by `scale`.
  */
 export const sandwich = (
-  x: Float64Array,
-  n: number,
-  p: number,
-  u: Float64Array,
+  values: Float64Array,
+  count: number,
+  columns: number,
+  upper: Float64Array,
   omega: Float64Array,
 ): Float64Array => {
-  const meat = new Float64Array(p * p);
-  for (let i = 0; i < n; i++) {
-    const w = omega[i]!;
-    if (w === 0) continue;
-    for (let j = 0; j < p; j++) {
-      const xj = x[i * p + j]! * w;
-      for (let k = 0; k < p; k++) meat[j * p + k]! += xj * x[i * p + k]!;
+  const meat = new Float64Array(columns * columns);
+  for (let row = 0; row < count; row++) {
+    const omegaEntry = omega[row]!;
+    if (omegaEntry === 0) continue;
+    for (let column = 0; column < columns; column++) {
+      const xj = values[row * columns + column]! * omegaEntry;
+      for (let inner = 0; inner < columns; inner++)
+        meat[column * columns + inner]! += xj * values[row * columns + inner]!;
     }
   }
-  const um = Linalg.matmul(u, meat, p, p, p, new Float64Array(p * p));
-  return Linalg.matmul(um, u, p, p, p, new Float64Array(p * p));
+  const um = Linalg.matmul(
+    upper,
+    meat,
+    columns,
+    columns,
+    columns,
+    new Float64Array(columns * columns),
+  );
+  return Linalg.matmul(um, upper, columns, columns, columns, new Float64Array(columns * columns));
 };
 
 /** The leverages `hᵢ = (√W·X·U·Xᵀ·√W)ᵢᵢ`. */
 export const leverages = (
   sx: Float64Array,
-  n: number,
-  p: number,
-  u: Float64Array,
+  count: number,
+  columns: number,
+  upper: Float64Array,
 ): Float64Array => {
-  const h = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let j = 0; j < p; j++) {
-      let t = 0;
-      for (let k = 0; k < p; k++) t += u[j * p + k]! * sx[i * p + k]!;
-      s += sx[i * p + j]! * t;
+  const hessian = new Float64Array(count);
+  for (let row = 0; row < count; row++) {
+    let accumulated = 0;
+    for (let column = 0; column < columns; column++) {
+      let scaled = 0;
+      for (let inner = 0; inner < columns; inner++)
+        scaled += upper[column * columns + inner]! * sx[row * columns + inner]!;
+      accumulated += sx[row * columns + column]! * scaled;
     }
-    h[i] = s;
+    hessian[row] = accumulated;
   }
-  return h;
+  return hessian;
 };
 
-/** `ln P(k successes of n)` at probability `p`, exact at `p` of 0 or 1. */
-const binomialLogMass = (k: number, n: number, p: number): number =>
-  (n === 1 ? 0 : Special.logChoose(n, k)) +
-  (k === 0 ? 0 : k * Math.log(p)) +
-  (n - k === 0 ? 0 : (n - k) * Math.log1p(-p));
+/** `ln P(k successes of n)` at probability `columns`, exact at `columns` of 0 or 1. */
+const binomialLogMass = (inner: number, count: number, columns: number): number =>
+  (count === 1 ? 0 : Special.logChoose(count, inner)) +
+  (inner === 0 ? 0 : inner * Math.log(columns)) +
+  (count - inner === 0 ? 0 : (count - inner) * Math.log1p(-columns));
 
 /** Whether binomial trials are all 1, when R counts prior weights as trials instead. */
-export const isBinary = (family: keyof typeof families, n: number, trials: Float64Array): boolean =>
-  family === "binomial" && Array.every(Array.range(0, n - 1), (i) => trials[i] === 1);
+export const isBinary = (
+  family: keyof typeof families,
+  count: number,
+  trials: Float64Array,
+): boolean =>
+  family === "binomial" && Array.every(Array.range(0, count - 1), (row) => trials[row] === 1);
 
 /** Observation `i`'s log-likelihood at mean `mu`, for the binomial and Poisson families. */
 export const observationLogLikelihood = (
   family: keyof typeof families,
   problem: Problem,
   mu: number,
-  i: number,
+  row: number,
   binary: boolean,
   priorWeights: Float64Array,
   trials: Float64Array,
 ): number => {
-  const yi = problem.y[i] ?? 0;
+  const yi = problem.y[row] ?? 0;
   if (family === "poisson")
-    return (problem.weights[i] ?? 0) * (yi * Math.log(mu) - mu - Special.logGamma(yi + 1));
+    return (problem.weights[row] ?? 0) * (yi * Math.log(mu) - mu - Special.logGamma(yi + 1));
   // As R does, binary responses with prior weights count the weights as trials.
-  const m = binary ? (priorWeights[i] ?? 0) : (trials[i] ?? 0);
-  if (!(m > 0)) return 0;
-  const scale = binary ? 1 : (priorWeights[i] ?? 0);
-  return scale * binomialLogMass(Math.round(m * yi), Math.round(m), mu);
+  const priorWeight = binary ? (priorWeights[row] ?? 0) : (trials[row] ?? 0);
+  if (!(priorWeight > 0)) return 0;
+  const scale = binary ? 1 : (priorWeights[row] ?? 0);
+  return scale * binomialLogMass(Math.round(priorWeight * yi), Math.round(priorWeight), mu);
 };
 
 /** R's log-likelihood for each family, at the fitted means. */
@@ -522,27 +562,35 @@ export const logLikelihood = (
   priorWeights: Float64Array,
   trials: Float64Array,
 ): number => {
-  const { n, weights, y } = problem;
-  const indices = Array.range(0, n - 1);
+  const { n: count, weights, y: responses } = problem;
+  const indices = Array.range(0, count - 1);
   if (family === "gaussian") {
-    const logWeights = Array.reduce(indices, 0, (s, i) => s + Math.log(weights[i] ?? 1));
-    return -0.5 * (n * (Math.log((2 * Math.PI * deviance) / n) + 1) - logWeights);
+    const logWeights = Array.reduce(
+      indices,
+      0,
+      (total, index) => total + Math.log(weights[index] ?? 1),
+    );
+    return -0.5 * (count * (Math.log((2 * Math.PI * deviance) / count) + 1) - logWeights);
   }
   if (family === "gamma" || family === "inverseGaussian") {
     // R's aic: the dispersion is the deviance over the total weight.
-    const totalWeight = Array.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0));
+    const totalWeight = Array.reduce(indices, 0, (total, index) => total + (weights[index] ?? 0));
     const dispersion = deviance / totalWeight;
     if (family === "inverseGaussian") {
-      const logY = Array.reduce(indices, 0, (s, i) => s + (weights[i] ?? 0) * Math.log(y[i] ?? 1));
+      const logY = Array.reduce(
+        indices,
+        0,
+        (total, index) => total + (weights[index] ?? 0) * Math.log(responses[index] ?? 1),
+      );
       return -0.5 * (totalWeight * (Math.log(dispersion * 2 * Math.PI) + 1) + 3 * logY);
     }
     const shape = 1 / dispersion;
-    return Array.reduce(indices, 0, (s, i) => {
-      const yi = y[i] ?? 0;
-      const scale = (mu[i] ?? 0) * dispersion;
+    return Array.reduce(indices, 0, (total, index) => {
+      const yi = responses[index] ?? 0;
+      const scale = (mu[index] ?? 0) * dispersion;
       return (
-        s +
-        (weights[i] ?? 0) *
+        total +
+        (weights[index] ?? 0) *
           (-Special.logGamma(shape) -
             shape * Math.log(scale) +
             (shape - 1) * Math.log(yi) -
@@ -550,27 +598,36 @@ export const logLikelihood = (
       );
     });
   }
-  const binary = isBinary(family, n, trials);
+  const binary = isBinary(family, count, trials);
   return Array.reduce(
     indices,
     0,
-    (s, i) =>
-      s + observationLogLikelihood(family, problem, mu[i] ?? 0, i, binary, priorWeights, trials),
+    (total, index) =>
+      total +
+      observationLogLikelihood(
+        family,
+        problem,
+        mu[index] ?? 0,
+        index,
+        binary,
+        priorWeights,
+        trials,
+      ),
   );
 };
 
 /** The Tweedie log-likelihood with prior weights `w` (dispersion `φ / w`); zero weights drop out. */
 export const tweedieLogLikelihood = (
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   mu: ArrayLike<number>,
   weights: ArrayLike<number>,
   dispersion: number,
   power: number,
 ): number => {
   let sum = 0;
-  for (let i = 0; i < y.length; i++) {
-    const w = weights[i]!;
-    if (w > 0) sum += tweedieLogDensity(y[i]!, mu[i]!, dispersion / w, power);
+  for (let row = 0; row < responses.length; row++) {
+    const weight = weights[row]!;
+    if (weight > 0) sum += tweedieLogDensity(responses[row]!, mu[row]!, dispersion / weight, power);
   }
   return sum;
 };

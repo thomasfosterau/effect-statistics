@@ -17,16 +17,22 @@ describe("Smc", { timeout: 60_000 }, () => {
   it("tempered SMC gets a conjugate normal's posterior and evidence", () => {
     // Two independent means with N(0, 10²) priors, ten unit-variance observations of each.
     const source = seeded(1);
-    const ys = Array.makeBy(2, (j) =>
-      Array.makeBy(10, () => 3 * j - 1 + Distribution.normal(0, 1).sample(source)),
+    const ys = Array.makeBy(2, (innerIndex) =>
+      Array.makeBy(10, () => 3 * innerIndex - 1 + Distribution.normal(0, 1).sample(source)),
     );
     const prior = Distribution.normal(0, 10);
     const run = Smc.tempered(
       {
-        logPrior: (x) => prior.logDensity(x[0] ?? 0) + prior.logDensity(x[1] ?? 0),
-        logLikelihood: (x) =>
-          Array.reduce(ys, 0, (s, yj, j) =>
-            Array.reduce(yj, s, (t, y) => t + Distribution.normal(x[j] ?? 0, 1).logDensity(y)),
+        logPrior: (position) =>
+          prior.logDensity(position[0] ?? 0) + prior.logDensity(position[1] ?? 0),
+        logLikelihood: (position) =>
+          Array.reduce(ys, 0, (total, yj, index) =>
+            Array.reduce(
+              yj,
+              total,
+              (result, response) =>
+                result + Distribution.normal(position[index] ?? 0, 1).logDensity(response),
+            ),
           ),
         samplePrior: (source, out) => {
           out[0] = prior.sample(source);
@@ -36,22 +42,27 @@ describe("Smc", { timeout: 60_000 }, () => {
       { parameters: ["a", "b"], source: seeded(2) },
     );
     // y ~ N(0, I + 100·11ᵀ) for each mean: |Σ| = 1 + 100n, Σ⁻¹ = I − 100/(1 + 100n)·11ᵀ.
-    const n = 10;
-    const logEvidence = Array.reduce(ys, 0, (s, yj) => {
-      const sum = Array.reduce(yj, 0, (t, y) => t + y);
-      const squares = Array.reduce(yj, 0, (t, y) => t + y * y);
+    const count = 10;
+    const logEvidence = Array.reduce(ys, 0, (total, yj) => {
+      const sum = Array.reduce(yj, 0, (result, response) => result + response);
+      const squares = Array.reduce(yj, 0, (result, response) => result + response * response);
       return (
-        s - 0.5 * (n * LN_2PI + Math.log(1 + 100 * n) + squares - (100 * sum * sum) / (1 + 100 * n))
+        total -
+        0.5 *
+          (count * LN_2PI +
+            Math.log(1 + 100 * count) +
+            squares -
+            (100 * sum * sum) / (1 + 100 * count))
       );
     });
     assertClose("log evidence", run.logEvidence, logEvidence, 0.1);
     const summaries = Draws.summarise(run.draws);
-    Array.forEach(ys, (yj, j) => {
-      const precision = 1 / 100 + n;
-      const mean = Array.reduce(yj, 0, (t, y) => t + y) / precision;
+    Array.forEach(ys, (yj, index) => {
+      const precision = 1 / 100 + count;
+      const mean = Array.reduce(yj, 0, (total, response) => total + response) / precision;
       const sd = 1 / Math.sqrt(precision);
-      assertClose(`mean ${j}`, summaries[j]?.mean ?? 0, mean, 0.1 * sd);
-      assertClose(`sd ${j}`, summaries[j]?.standardDeviation ?? 0, sd, 0.1 * sd);
+      assertClose(`mean ${index}`, summaries[index]?.mean ?? 0, mean, 0.1 * sd);
+      assertClose(`sd ${index}`, summaries[index]?.standardDeviation ?? 0, sd, 0.1 * sd);
     });
     assert.strictEqual(run.temperatures.at(-1), 1);
   });
@@ -61,11 +72,14 @@ describe("Smc", { timeout: 60_000 }, () => {
     const mode = Distribution.normal(0, 0.3);
     const run = Smc.tempered(
       {
-        logPrior: (x) => prior.logDensity(x[0] ?? 0),
-        logLikelihood: (x) => {
-          const a = mode.logDensity((x[0] ?? 0) + 3);
-          const b = mode.logDensity((x[0] ?? 0) - 3);
-          return Math.max(a, b) + Math.log1p(Math.exp(-Math.abs(a - b)));
+        logPrior: (position) => prior.logDensity(position[0] ?? 0),
+        logLikelihood: (position) => {
+          const firstLogDensityValue = mode.logDensity((position[0] ?? 0) + 3);
+          const secondLogDensityValue = mode.logDensity((position[0] ?? 0) - 3);
+          return (
+            Math.max(firstLogDensityValue, secondLogDensityValue) +
+            Math.log1p(Math.exp(-Math.abs(firstLogDensityValue - secondLogDensityValue)))
+          );
         },
         samplePrior: (source, out) => {
           out[0] = prior.sample(source);
@@ -73,41 +87,48 @@ describe("Smc", { timeout: 60_000 }, () => {
       },
       { parameters: ["x"], source: seeded(3) },
     );
-    const right = Draws.probability(run.draws, (r) => (r[0] ?? 0) > 0);
+    const right = Draws.probability(run.draws, (momentum) => (momentum[0] ?? 0) > 0);
     assertClose("mass on the right mode", right, 0.5, 0.06);
   });
 
   it("tempered SMC matches posteriordb's eight schools posterior", () => {
-    const { sigma, y } = eightSchools.data;
+    const { sigma, y: response } = eightSchools.data;
     const standard = Distribution.normal(0, 1);
     const muPrior = Distribution.normal(0, 5);
     // x: the eight standardised effects, mu, log tau.
     const run = Smc.tempered(
       {
-        logPrior: (x) => {
-          const logTau = x[9] ?? 0;
+        logPrior: (position) => {
+          const logTau = position[9] ?? 0;
           const tau = Math.exp(logTau);
           return (
-            Array.reduce(Array.range(0, 7), 0, (s, j) => s + standard.logDensity(x[j] ?? 0)) +
-            muPrior.logDensity(x[8] ?? 0) +
+            Array.reduce(
+              Array.range(0, 7),
+              0,
+              (total, column) => total + standard.logDensity(position[column] ?? 0),
+            ) +
+            muPrior.logDensity(position[8] ?? 0) +
             Math.log(2 / (Math.PI * 5)) -
             Math.log1p((tau / 5) ** 2) +
             logTau
           );
         },
-        logLikelihood: (x) => {
-          const tau = Math.exp(x[9] ?? 0);
+        logLikelihood: (position) => {
+          const tau = Math.exp(position[9] ?? 0);
           return Array.reduce(
-            y,
+            response,
             0,
-            (s, yj, j) =>
-              s +
-              Distribution.normal((x[8] ?? 0) + tau * (x[j] ?? 0), sigma[j] ?? 1).logDensity(yj),
+            (total, yj, index) =>
+              total +
+              Distribution.normal(
+                (position[8] ?? 0) + tau * (position[index] ?? 0),
+                sigma[index] ?? 1,
+              ).logDensity(yj),
           );
         },
         samplePrior: (source, out) => {
-          Array.forEach(Array.range(0, 7), (j) => {
-            out[j] = standard.sample(source);
+          Array.forEach(Array.range(0, 7), (column) => {
+            out[column] = standard.sample(source);
           });
           out[8] = muPrior.sample(source);
           out[9] = Math.log(5 * Math.abs(Math.tan(Math.PI * (source.nextDouble() - 0.5))));
@@ -120,12 +141,12 @@ describe("Smc", { timeout: 60_000 }, () => {
       },
     );
     Array.forEach(Record.toEntries(eightSchools.reference), ([name, expected]) => {
-      const f = eightSchoolsPosterior.constrained[name];
-      assert.isDefined(f, name);
-      if (f === undefined) return;
-      const [s] = Draws.summarise(Draws.derive(run.draws, name, f));
-      assertClose(`${name} mean`, s?.mean ?? 0, expected.mean, 0.1 * expected.sd);
-      assertClose(`${name} sd`, s?.standardDeviation ?? 0, expected.sd, 0.1 * expected.sd);
+      const constrainedEntry = eightSchoolsPosterior.constrained[name];
+      assert.isDefined(constrainedEntry, name);
+      if (constrainedEntry === undefined) return;
+      const [source] = Draws.summarise(Draws.derive(run.draws, name, constrainedEntry));
+      assertClose(`${name} mean`, source?.mean ?? 0, expected.mean, 0.1 * expected.sd);
+      assertClose(`${name} sd`, source?.standardDeviation ?? 0, expected.sd, 0.1 * expected.sd);
     });
   });
 
@@ -133,8 +154,8 @@ describe("Smc", { timeout: 60_000 }, () => {
     const source = seeded(5);
     const steps = 40;
     let level = 0;
-    const ys = Array.makeBy(steps, (t) => {
-      if (t > 0) level += Distribution.normal(0, Math.sqrt(0.5)).sample(source);
+    const ys = Array.makeBy(steps, (index) => {
+      if (index > 0) level += Distribution.normal(0, Math.sqrt(0.5)).sample(source);
       return level + Distribution.normal(0, 1).sample(source);
     });
     const model = StateSpace.localLevel({ levelVariance: 0.5, initialMean: 0, initialVariance: 4 });
@@ -153,17 +174,18 @@ describe("Smc", { timeout: 60_000 }, () => {
         transition: (from, to, _t, source) => {
           to[0] = (from[0] ?? 0) + step.sample(source);
         },
-        logObservation: (state, t) => Distribution.normal(state[0] ?? 0, 1).logDensity(ys[t] ?? 0),
+        logObservation: (state, time) =>
+          Distribution.normal(state[0] ?? 0, 1).logDensity(ys[time] ?? 0),
       },
       steps,
       { particles: 5000, source: seeded(6) },
     );
     assertClose("log-likelihood", filter.logLikelihood, kalman.logLikelihood, 0.15);
     const kalmanMean = StateSpace.series(kalman.filtered, 0);
-    Array.forEach(Array.range(0, steps - 1), (t) => {
-      const sd = kalmanMean.standardDeviation[t] ?? 0;
-      assertClose(`mean ${t}`, filter.mean[t] ?? 0, kalmanMean.mean[t] ?? 0, 0.1 * sd);
-      assertClose(`variance ${t}`, filter.variance[t] ?? 0, sd * sd, 0.15 * sd * sd);
+    Array.forEach(Array.range(0, steps - 1), (time) => {
+      const sd = kalmanMean.standardDeviation[time] ?? 0;
+      assertClose(`mean ${time}`, filter.mean[time] ?? 0, kalmanMean.mean[time] ?? 0, 0.1 * sd);
+      assertClose(`variance ${time}`, filter.variance[time] ?? 0, sd * sd, 0.15 * sd * sd);
     });
   });
 });

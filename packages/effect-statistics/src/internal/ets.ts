@@ -32,26 +32,26 @@ export interface States {
  */
 export const filter = (
   spec: Spec,
-  p: Parameters,
+  parameters: Parameters,
   initial: States,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   errors: Float64Array,
 ): States => {
-  const m = spec.period;
+  const period = spec.period;
   const ring = Float64Array.from(initial.seasonal);
   let level = initial.level;
   let trend = spec.trend ? initial.trend : 0;
-  const phi = spec.damped ? p.phi : 1;
-  for (let t = 0; t < y.length; t++) {
-    const s = m > 0 ? ring[t % m]! : 0;
-    const e = y[t]! - (level + phi * trend + s);
-    errors[t] = e;
-    level = level + phi * trend + p.alpha * e;
-    trend = phi * trend + p.beta * e;
-    if (m > 0) ring[t % m] = s + p.gamma * e;
+  const phi = spec.damped ? parameters.phi : 1;
+  for (let step = 0; step < responses.length; step++) {
+    const ringEntry = period > 0 ? ring[step % period]! : 0;
+    const difference = responses[step]! - (level + phi * trend + ringEntry);
+    errors[step] = difference;
+    level = level + phi * trend + parameters.alpha * difference;
+    trend = phi * trend + parameters.beta * difference;
+    if (period > 0) ring[step % period] = ringEntry + parameters.gamma * difference;
   }
-  const seasonal = new Float64Array(m);
-  for (let i = 0; i < m; i++) seasonal[i] = ring[(y.length + i) % m]!;
+  const seasonal = new Float64Array(period);
+  for (let row = 0; row < period; row++) seasonal[row] = ring[(responses.length + row) % period]!;
   return { level, trend, seasonal };
 };
 
@@ -61,23 +61,31 @@ export interface Ahead {
 }
 
 /** Point forecasts, and their variances in units of σ². */
-export const forecast = (spec: Spec, p: Parameters, final: States, horizon: number): Ahead => {
-  const m = spec.period;
-  const phi = spec.damped ? p.phi : 1;
+export const forecast = (
+  spec: Spec,
+  parameters: Parameters,
+  final: States,
+  horizon: number,
+): Ahead => {
+  const period = spec.period;
+  const phi = spec.damped ? parameters.phi : 1;
   const mean = new Float64Array(horizon);
   const variance = new Float64Array(horizon);
   let damping = 0;
   let power = 1;
   let accumulated = 1;
-  for (let h = 1; h <= horizon; h++) {
+  for (let index = 1; index <= horizon; index++) {
     power *= phi;
     damping += power;
-    const s = m > 0 ? final.seasonal[(h - 1) % m]! : 0;
-    mean[h - 1] = final.level + (spec.trend ? damping * final.trend : 0) + s;
-    variance[h - 1] = accumulated;
+    const seasonalEntry = period > 0 ? final.seasonal[(index - 1) % period]! : 0;
+    mean[index - 1] = final.level + (spec.trend ? damping * final.trend : 0) + seasonalEntry;
+    variance[index - 1] = accumulated;
     // The weight on an error h steps back: α + β Σφⁱ + γ when h lands on the season.
-    const c = p.alpha + (spec.trend ? p.beta * damping : 0) + (m > 0 && h % m === 0 ? p.gamma : 0);
-    accumulated += c * c;
+    const sum =
+      parameters.alpha +
+      (spec.trend ? parameters.beta * damping : 0) +
+      (period > 0 && index % period === 0 ? parameters.gamma : 0);
+    accumulated += sum * sum;
   }
   return { mean, variance };
 };

@@ -62,7 +62,7 @@ const check = (xs: ArrayLike<number>, ys: ArrayLike<number>, minimum: number): v
   }
   if (xs.length < minimum) throw new KnotError({ reason: `needs at least ${minimum} knots` });
   const knots = globalThis.Array.from(xs);
-  if (!Array.every(Array.drop(knots, 1), (x, i) => x > (knots[i] ?? x))) {
+  if (!Array.every(Array.drop(knots, 1), (knot, index) => knot > (knots[index] ?? knot))) {
     throw new KnotError({ reason: "knots must be strictly increasing" });
   }
 };
@@ -83,53 +83,62 @@ const check = (xs: ArrayLike<number>, ys: ArrayLike<number>, minimum: number): v
  */
 export const linear = (xs: ArrayLike<number>, ys: ArrayLike<number>): Interpolant => {
   check(xs, ys, 2);
-  const x = Float64Array.from(xs);
-  const y = Float64Array.from(ys);
-  const n = x.length;
-  const slope = (i: number) => ((y[i + 1] ?? 0) - (y[i] ?? 0)) / ((x[i + 1] ?? 0) - (x[i] ?? 0));
+  const design = Float64Array.from(xs);
+  const responses = Float64Array.from(ys);
+  const count = design.length;
+  const slope = (row: number) =>
+    ((responses[row + 1] ?? 0) - (responses[row] ?? 0)) /
+    ((design[row + 1] ?? 0) - (design[row] ?? 0));
   return {
-    at: (t) => {
-      if (t <= (x[0] ?? 0)) return y[0] ?? 0;
-      if (t >= (x[n - 1] ?? 0)) return y[n - 1] ?? 0;
-      const i = Kernel.interval(x, t);
-      return (y[i] ?? 0) + slope(i) * (t - (x[i] ?? 0));
+    at: (point) => {
+      if (point <= (design[0] ?? 0)) return responses[0] ?? 0;
+      if (point >= (design[count - 1] ?? 0)) return responses[count - 1] ?? 0;
+      const row = Kernel.interval(design, point);
+      return (responses[row] ?? 0) + slope(row) * (point - (design[row] ?? 0));
     },
-    derivative: (t) => (t < (x[0] ?? 0) || t > (x[n - 1] ?? 0) ? 0 : slope(Kernel.interval(x, t))),
+    derivative: (point) =>
+      point < (design[0] ?? 0) || point > (design[count - 1] ?? 0)
+        ? 0
+        : slope(Kernel.interval(design, point)),
   };
 };
 
 /** The knot interval for `t`: its index, width, and `t`'s offset from its left end. */
-const locate = (x: Float64Array, t: number) => {
-  const i = Kernel.interval(x, t);
-  const left = x[i] ?? 0;
-  return { i, h: (x[i + 1] ?? 0) - left, offset: t - left };
+const locate = (design: Float64Array, point: number) => {
+  const row = Kernel.interval(design, point);
+  const left = design[row] ?? 0;
+  return { i: row, h: (design[row + 1] ?? 0) - left, offset: point - left };
 };
 
-const hermite = (x: Float64Array, y: Float64Array, d: Float64Array): Interpolant => {
-  const piece = (t: number) => {
-    const { h, i, offset } = locate(x, t);
-    return { i, h, s: offset / h };
+const hermite = (
+  design: Float64Array,
+  responses: Float64Array,
+  diagonal: Float64Array,
+): Interpolant => {
+  const piece = (point: number) => {
+    const { h: step, i: row, offset } = locate(design, point);
+    return { i: row, h: step, s: offset / step };
   };
   return {
-    at: (t) => {
-      const { h, i, s } = piece(t);
-      const s2 = s * s;
-      const s3 = s2 * s;
+    at: (point) => {
+      const { h: step, i: row, s: scale } = piece(point);
+      const s2 = scale * scale;
+      const s3 = s2 * scale;
       return (
-        (2 * s3 - 3 * s2 + 1) * (y[i] ?? 0) +
-        (s3 - 2 * s2 + s) * h * (d[i] ?? 0) +
-        (-2 * s3 + 3 * s2) * (y[i + 1] ?? 0) +
-        (s3 - s2) * h * (d[i + 1] ?? 0)
+        (2 * s3 - 3 * s2 + 1) * (responses[row] ?? 0) +
+        (s3 - 2 * s2 + scale) * step * (diagonal[row] ?? 0) +
+        (-2 * s3 + 3 * s2) * (responses[row + 1] ?? 0) +
+        (s3 - s2) * step * (diagonal[row + 1] ?? 0)
       );
     },
-    derivative: (t) => {
-      const { h, i, s } = piece(t);
-      const s2 = s * s;
+    derivative: (point) => {
+      const { h: step, i: row, s: scale } = piece(point);
+      const s2 = scale * scale;
       return (
-        ((6 * s2 - 6 * s) * (y[i] ?? 0)) / h +
-        (3 * s2 - 4 * s + 1) * (d[i] ?? 0) +
-        ((-6 * s2 + 6 * s) * (y[i + 1] ?? 0)) / h +
-        (3 * s2 - 2 * s) * (d[i + 1] ?? 0)
+        ((6 * s2 - 6 * scale) * (responses[row] ?? 0)) / step +
+        (3 * s2 - 4 * scale + 1) * (diagonal[row] ?? 0) +
+        ((-6 * s2 + 6 * scale) * (responses[row + 1] ?? 0)) / step +
+        (3 * s2 - 2 * scale) * (diagonal[row + 1] ?? 0)
       );
     },
   };
@@ -155,30 +164,34 @@ export const pchip = (xs: ArrayLike<number>, ys: ArrayLike<number>): Interpolant
   return hermite(Float64Array.from(xs), Float64Array.from(ys), Kernel.pchipSlopes(xs, ys));
 };
 
-const cubic = (x: Float64Array, y: Float64Array, m: Float64Array): Interpolant => {
-  const piece = (t: number) => {
-    const { h, i, offset } = locate(x, t);
-    return { i, h, a: h - offset, b: offset };
+const cubic = (
+  design: Float64Array,
+  responses: Float64Array,
+  matrix: Float64Array,
+): Interpolant => {
+  const piece = (point: number) => {
+    const { h: step, i: row, offset } = locate(design, point);
+    return { i: row, h: step, a: step - offset, b: offset };
   };
   return {
-    at: (t) => {
-      const { a, b, h, i } = piece(t);
-      const mi = m[i] ?? 0;
-      const mj = m[i + 1] ?? 0;
+    at: (point) => {
+      const { a: first, b: second, h: step, i: row } = piece(point);
+      const mi = matrix[row] ?? 0;
+      const mj = matrix[row + 1] ?? 0;
       return (
-        (mi * a ** 3 + mj * b ** 3) / (6 * h) +
-        ((y[i] ?? 0) / h - (mi * h) / 6) * a +
-        ((y[i + 1] ?? 0) / h - (mj * h) / 6) * b
+        (mi * first ** 3 + mj * second ** 3) / (6 * step) +
+        ((responses[row] ?? 0) / step - (mi * step) / 6) * first +
+        ((responses[row + 1] ?? 0) / step - (mj * step) / 6) * second
       );
     },
-    derivative: (t) => {
-      const { a, b, h, i } = piece(t);
-      const mi = m[i] ?? 0;
-      const mj = m[i + 1] ?? 0;
+    derivative: (point) => {
+      const { a: first, b: second, h: step, i: row } = piece(point);
+      const mi = matrix[row] ?? 0;
+      const mj = matrix[row + 1] ?? 0;
       return (
-        (-mi * a * a + mj * b * b) / (2 * h) +
-        ((y[i + 1] ?? 0) - (y[i] ?? 0)) / h -
-        ((mj - mi) * h) / 6
+        (-mi * first * first + mj * second * second) / (2 * step) +
+        ((responses[row + 1] ?? 0) - (responses[row] ?? 0)) / step -
+        ((mj - mi) * step) / 6
       );
     },
   };

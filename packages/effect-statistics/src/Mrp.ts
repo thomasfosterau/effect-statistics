@@ -223,26 +223,26 @@ export class ConfigError extends Schema.TaggedError<
 }
 
 const columnOf = (columns: Columns, name: string, where: string): ArrayLike<number> => {
-  const c = columns[name];
-  if (c === undefined) throw new ConfigError({ reason: `no column ${name} in the ${where}` });
-  return c;
+  const column = columns[name];
+  if (column === undefined) throw new ConfigError({ reason: `no column ${name} in the ${where}` });
+  return column;
 };
 
 const lengthOf = (columns: Columns, names: ReadonlyArray<string>, where: string): number => {
   const lengths = Array.map(names, (name) => columnOf(columns, name, where).length);
-  const n = lengths[0] ?? 0;
-  if (!Array.every(lengths, (l) => l === n)) {
+  const length = lengths[0] ?? 0;
+  if (!Array.every(lengths, (level) => level === length)) {
     throw new ConfigError({ reason: `the ${where}' columns differ in length` });
   }
-  return n;
+  return length;
 };
 
-const designOf = (columns: Columns, fixed: ReadonlyArray<string>, n: number, where: string) =>
+const designOf = (columns: Columns, fixed: ReadonlyArray<string>, count: number, where: string) =>
   Linalg.fromRows(
-    Array.makeBy(Math.max(n, 1), (i) => [
+    Array.makeBy(Math.max(count, 1), (row) => [
       1,
-      ...Array.map(fixed, (f) => columnOf(columns, f, where)[i] ?? 0),
-    ]).slice(0, n),
+      ...Array.map(fixed, (field) => columnOf(columns, field, where)[row] ?? 0),
+    ]).slice(0, count),
   );
 
 const levelsOf = (sample: Columns, cells: Columns, name: string) =>
@@ -251,9 +251,9 @@ const levelsOf = (sample: Columns, cells: Columns, name: string) =>
     ...globalThis.Array.from(columnOf(cells, name, "cells")),
   ) + 1;
 
-const trialsOf = (config: Config, sample: Columns, n: number): ArrayLike<number> =>
+const trialsOf = (config: Config, sample: Columns, count: number): ArrayLike<number> =>
   config.outcome.trials === undefined
-    ? new Float64Array(n).fill(1)
+    ? new Float64Array(count).fill(1)
     : columnOf(sample, config.outcome.trials, "sample");
 
 const fitDraws = (
@@ -263,22 +263,23 @@ const fitDraws = (
   counts: ReadonlyArray<number>,
   stream: (chain: number) => Source,
 ): Result.Result<Draws.Draws, NotConvergedError | Linalg.SingularMatrixError> => {
-  const y = columnOf(sample, config.outcome.column, "sample");
-  const trials = trialsOf(config, sample, y.length);
-  const random = Array.map(config.random, (name, k) => ({
+  const columnOfResult = columnOf(sample, config.outcome.column, "sample");
+  const trials = trialsOf(config, sample, columnOfResult.length);
+  const random = Array.map(config.random, (name, index) => ({
     name,
     levels: columnOf(sample, name, "sample"),
-    count: counts[k] ?? 0,
+    count: counts[index] ?? 0,
   }));
   type Fitted = Result.Result<Draws.Draws, NotConvergedError | Linalg.SingularMatrixError>;
   return Match.valueTags(config.method, {
     laplace: (method): Fitted =>
-      Result.map(Multilevel.fit(design, y, random, { family: "binomial", trials }), (fit) =>
-        fit.draws(stream(0), method.draws),
+      Result.map(
+        Multilevel.fit(design, columnOfResult, random, { family: "binomial", trials }),
+        (fit) => fit.draws(stream(0), method.draws),
       ),
     mcmc: (method): Fitted =>
       Result.succeed(
-        Mcmc.logistic(design, y, {
+        Mcmc.logistic(design, columnOfResult, {
           stream,
           random,
           chains: method.chains,
@@ -299,36 +300,37 @@ const cellDraws = (
   draws: Draws.Draws,
   cellCount: number,
 ): Draws.Draws => {
-  const p = config.fixed.length + 1;
+  const sum = config.fixed.length + 1;
   const index = (name: string) => draws.parameters.indexOf(name);
-  const beta = Array.makeBy(p, (j) => index(`beta[${j}]`));
+  const beta = Array.makeBy(sum, (innerIndex) => index(`beta[${innerIndex}]`));
   const design = designOf(cells, config.fixed, cellCount, "cells");
   const codes = Array.map(config.random, (name) => columnOf(cells, name, "cells"));
-  const effectIndex = Array.map(config.random, (name, k) =>
-    Array.makeBy(cellCount, (c) => index(`${name}[${codes[k]?.[c] ?? -1}]`)),
+  const effectIndex = Array.map(config.random, (name, count) =>
+    Array.makeBy(cellCount, (code) => index(`${name}[${codes[count]?.[code] ?? -1}]`)),
   );
   const width = draws.parameters.length;
   const total = draws.chains * draws.draws;
   const out = Draws.make(
     draws.chains,
     draws.draws,
-    Array.makeBy(cellCount, (c) => `cell[${c}]`),
+    Array.makeBy(cellCount, (code) => `cell[${code}]`),
   );
-  Array.forEach(Array.range(0, total - 1), (d) => {
-    if (d >= total) return;
-    const row = draws.data.subarray(d * width, (d + 1) * width);
-    Array.forEach(Array.range(0, cellCount - 1), (c) => {
-      if (c >= cellCount) return;
+  Array.forEach(Array.range(0, total - 1), (dimensions) => {
+    if (dimensions >= total) return;
+    const row = draws.data.subarray(dimensions * width, (dimensions + 1) * width);
+    Array.forEach(Array.range(0, cellCount - 1), (code) => {
+      if (code >= cellCount) return;
       const fixed = Array.reduce(
         beta,
         0,
-        (s, b, j) => s + (row[b] ?? 0) * (design.data[c * p + j] ?? 0),
+        (result, bound, column) =>
+          result + (row[bound] ?? 0) * (design.data[code * sum + column] ?? 0),
       );
-      const random = Array.reduce(effectIndex, 0, (s, idx) => {
-        const at = idx[c] ?? -1;
-        return at >= 0 ? s + (row[at] ?? 0) : s;
+      const random = Array.reduce(effectIndex, 0, (result, idx) => {
+        const at = idx[code] ?? -1;
+        return at >= 0 ? result + (row[at] ?? 0) : result;
       });
-      out.data[d * cellCount + c] = Special.expit(fixed + random);
+      out.data[dimensions * cellCount + code] = Special.expit(fixed + random);
     });
   });
   return out;
@@ -336,11 +338,12 @@ const cellDraws = (
 
 const summarise = (draws: Draws.Draws, parameter: string, area: number, level: number) => {
   const values = Draws.values(draws, parameter);
-  const n = values.length;
-  const mean = Array.reduce(globalThis.Array.from(values), 0, (s, v) => s + v) / n;
+  const count = values.length;
+  const mean =
+    Array.reduce(globalThis.Array.from(values), 0, (total, value) => total + value) / count;
   const variance =
-    Array.reduce(globalThis.Array.from(values), 0, (s, v) => s + (v - mean) ** 2) /
-    Math.max(1, n - 1);
+    Array.reduce(globalThis.Array.from(values), 0, (total, value) => total + (value - mean) ** 2) /
+    Math.max(1, count - 1);
   const [lower, upper] = Draws.interval(draws, parameter, level);
   return { area, mean, standardDeviation: Math.sqrt(variance), lower, upper };
 };
@@ -352,23 +355,31 @@ const directEstimates = (
 ): ReadonlyArray<Option.Option<number>> => {
   const raking = config.raking;
   if (raking === undefined) return [];
-  const y = columnOf(sample, config.outcome.column, "sample");
-  const n = y.length;
+  const columnOfResult = columnOf(sample, config.outcome.column, "sample");
+  const count = columnOfResult.length;
   const weights = Survey.rake(
-    new Float64Array(n).fill(1),
-    Array.map(raking, (r) => ({
-      categories: columnOf(sample, r.column, "sample"),
-      targets: r.targets,
+    new Float64Array(count).fill(1),
+    Array.map(raking, (result) => ({
+      categories: columnOf(sample, result.column, "sample"),
+      targets: result.targets,
     })),
   );
   if (Result.isFailure(weights)) return [];
   const area = columnOf(sample, config.cells.area, "sample");
-  const trials = trialsOf(config, sample, n);
-  return Array.makeBy(areas, (a) => {
-    const rows = Array.filter(Array.range(0, n - 1), (i) => area[i] === a);
-    const w = Array.reduce(rows, 0, (s, i) => s + (weights.success[i] ?? 0) * (trials[i] ?? 1));
-    const yw = Array.reduce(rows, 0, (s, i) => s + (weights.success[i] ?? 0) * (y[i] ?? 0));
-    return w > 0 ? Option.some(yw / w) : Option.none();
+  const trials = trialsOf(config, sample, count);
+  return Array.makeBy(areas, (index) => {
+    const rows = Array.filter(Array.range(0, count - 1), (row) => area[row] === index);
+    const weight = Array.reduce(
+      rows,
+      0,
+      (total, row) => total + (weights.success[row] ?? 0) * (trials[row] ?? 1),
+    );
+    const yw = Array.reduce(
+      rows,
+      0,
+      (total, row) => total + (weights.success[row] ?? 0) * (columnOfResult[row] ?? 0),
+    );
+    return weight > 0 ? Option.some(yw / weight) : Option.none();
   });
 };
 
@@ -410,14 +421,18 @@ export const run = (
   cells: Columns,
   stream: (chain: number) => Source,
 ): Result.Result<Run, NotConvergedError | Linalg.SingularMatrixError> => {
-  const n = lengthOf(sample, [config.outcome.column, ...config.fixed, ...config.random], "sample");
+  const count = lengthOf(
+    sample,
+    [config.outcome.column, ...config.fixed, ...config.random],
+    "sample",
+  );
   const cellCount = lengthOf(
     cells,
     [config.cells.count, config.cells.area, ...config.fixed, ...config.random],
     "cells",
   );
   const counts = Array.map(config.random, (name) => levelsOf(sample, cells, name));
-  const design = designOf(sample, config.fixed, n, "sample");
+  const design = designOf(sample, config.fixed, count, "sample");
   const level = config.cells.level ?? 0.9;
   return Result.map(fitDraws(config, sample, design, counts, stream), (parameterDraws) => {
     const predictions = cellDraws(config, cells, parameterDraws, cellCount);
@@ -427,17 +442,17 @@ export const run = (
     const areaDraws = Survey.poststratifyDraws(predictions, cellCounts, {
       index: areaColumn,
       count: areas,
-      names: Array.makeBy(areas, (a) => `area[${a}]`),
+      names: Array.makeBy(areas, (index) => `area[${index}]`),
     });
     const overallDraws = Survey.poststratifyDraws(predictions, cellCounts);
     const direct = directEstimates(config, sample, areas);
     return {
       method: config.method._tag,
-      estimates: Array.makeBy(areas, (a) => {
-        const estimate = summarise(areaDraws, `area[${a}]`, a, level);
-        return Option.match(Option.flatten(Array.get(direct, a)), {
+      estimates: Array.makeBy(areas, (index) => {
+        const estimate = summarise(areaDraws, `area[${index}]`, index, level);
+        return Option.match(Option.flatten(Array.get(direct, index)), {
           onNone: () => estimate,
-          onSome: (d) => ({ ...estimate, direct: d }),
+          onSome: (dimensions) => ({ ...estimate, direct: dimensions }),
         });
       }),
       overall: summarise(overallDraws, "population", -1, level),

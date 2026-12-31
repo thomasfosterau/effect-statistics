@@ -2,36 +2,39 @@
 import type { Source } from "../Distribution.ts";
 
 /** Fills `out` with `out.length` indices drawn uniformly from 0 … n − 1, with replacement. */
-export const drawIndices = (source: Source, n: number, out: Int32Array): Int32Array => {
-  for (let i = 0; i < out.length; i++) out[i] = Math.floor(source.nextDouble() * n);
+export const drawIndices = (source: Source, count: number, out: Int32Array): Int32Array => {
+  for (let row = 0; row < out.length; row++) out[row] = Math.floor(source.nextDouble() * count);
   return out;
 };
 
 /** Resets `out` to the identity, then shuffles it (Fisher–Yates). */
 export const shuffle = (source: Source, out: Int32Array): Int32Array => {
-  for (let i = 0; i < out.length; i++) out[i] = i;
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(source.nextDouble() * (i + 1));
-    const t = out[i]!;
-    out[i] = out[j]!;
-    out[j] = t;
+  for (let row = 0; row < out.length; row++) out[row] = row;
+  for (let row = out.length - 1; row > 0; row--) {
+    const whole = Math.floor(source.nextDouble() * (row + 1));
+    const outEntry = out[row]!;
+    out[row] = out[whole]!;
+    out[whole] = outEntry;
   }
   return out;
 };
 
 /** Fills `out` with fair coin flips. */
 export const flips = (source: Source, out: Uint8Array): Uint8Array => {
-  for (let i = 0; i < out.length; i++) out[i] = source.nextDouble() < 0.5 ? 1 : 0;
+  for (let row = 0; row < out.length; row++) out[row] = source.nextDouble() < 0.5 ? 1 : 0;
   return out;
 };
 
 /** Every leave-one-out index set of 0 … n − 1, passed in turn to `f`. */
-export const leaveOneOut = (n: number, f: (indices: Int32Array) => number): Float64Array => {
-  const values = new Float64Array(n);
-  const indices = new Int32Array(n - 1);
-  for (let left = 0; left < n; left++) {
-    for (let i = 0, k = 0; i < n; i++) if (i !== left) indices[k++] = i;
-    values[left] = f(indices);
+export const leaveOneOut = (
+  count: number,
+  transform: (indices: Int32Array) => number,
+): Float64Array => {
+  const values = new Float64Array(count);
+  const indices = new Int32Array(count - 1);
+  for (let left = 0; left < count; left++) {
+    for (let row = 0, inner = 0; row < count; row++) if (row !== left) indices[inner++] = row;
+    values[left] = transform(indices);
   }
   return values;
 };
@@ -39,44 +42,48 @@ export const leaveOneOut = (n: number, f: (indices: Int32Array) => number): Floa
 /**
  * Every split of 0 … m + n − 1 into a first group of m and the rest, each
  * written as an arrangement (the first group's indices, ascending, then the
- * rest's) and passed to `f`.
+ * rest's) and passed to `transform`.
  */
 export const splits = (
-  m: number,
-  n: number,
-  f: (arrangement: Int32Array) => number,
+  size: number,
+  count: number,
+  transform: (arrangement: Int32Array) => number,
 ): Float64Array => {
-  const total = m + n;
-  const chosen = Int32Array.from({ length: m }, (_, i) => i);
+  const total = size + count;
+  const chosen = Int32Array.from({ length: size }, (_, row) => row);
   const arrangement = new Int32Array(total);
   const values: Array<number> = [];
   for (;;) {
-    let a = 0;
-    let b = m;
-    for (let i = 0, c = 0; i < total; i++) {
-      if (c < m && chosen[c] === i) {
-        arrangement[a++] = i;
-        c++;
-      } else arrangement[b++] = i;
+    let first = 0;
+    let second = size;
+    for (let row = 0, column = 0; row < total; row++) {
+      if (column < size && chosen[column] === row) {
+        arrangement[first++] = row;
+        column++;
+      } else arrangement[second++] = row;
     }
-    values.push(f(arrangement));
-    let i = m - 1;
-    while (i >= 0 && chosen[i] === total - m + i) i--;
-    if (i < 0) break;
-    chosen[i] = chosen[i]! + 1;
-    for (let j = i + 1; j < m; j++) chosen[j] = chosen[j - 1]! + 1;
+    values.push(transform(arrangement));
+    let difference = size - 1;
+    while (difference >= 0 && chosen[difference] === total - size + difference) difference--;
+    if (difference < 0) break;
+    chosen[difference] = chosen[difference]! + 1;
+    for (let column = difference + 1; column < size; column++)
+      chosen[column] = chosen[column - 1]! + 1;
   }
   return Float64Array.from(values);
 };
 
-/** Every one of the 2ⁿ patterns of flips, passed to `f`. */
-export const allFlips = (n: number, f: (flipped: Uint8Array) => number): Float64Array => {
-  const count = 2 ** n;
-  const flipped = new Uint8Array(n);
+/** Every one of the 2ⁿ patterns of flips, passed to `transform`. */
+export const allFlips = (
+  total: number,
+  transform: (flipped: Uint8Array) => number,
+): Float64Array => {
+  const count = 2 ** total;
+  const flipped = new Uint8Array(total);
   const values = new Float64Array(count);
-  for (let k = 0; k < count; k++) {
-    for (let i = 0; i < n; i++) flipped[i] = (k >>> i) & 1;
-    values[k] = f(flipped);
+  for (let inner = 0; inner < count; inner++) {
+    for (let row = 0; row < total; row++) flipped[row] = (inner >>> row) & 1;
+    values[inner] = transform(flipped);
   }
   return values;
 };
@@ -90,35 +97,35 @@ export const nullTail = (
 ): number => {
   const gamma = Math.abs(observed) * 2.220446049250313e-14;
   let count = 0;
-  for (let i = 0; i < values.length; i++) {
-    const v = values[i]!;
-    if (side === "less" ? v <= observed + gamma : v >= observed - gamma) count++;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row]!;
+    if (side === "less" ? value <= observed + gamma : value >= observed - gamma) count++;
   }
   return (count + adjustment) / (values.length + adjustment);
 };
 
-/** The fraction of `values` below `x`, counting ties as half (SciPy's `percentileofscore`, kind "mean"). */
-export const fractionBelow = (values: ArrayLike<number>, x: number): number => {
+/** The fraction of `values` below `value`, counting ties as half (SciPy's `percentileofscore`, kind "mean"). */
+export const fractionBelow = (values: ArrayLike<number>, value: number): number => {
   let count = 0;
-  for (let i = 0; i < values.length; i++) {
-    if (values[i]! < x) count += 2;
-    else if (values[i] === x) count += 1;
+  for (let row = 0; row < values.length; row++) {
+    if (values[row]! < value) count += 2;
+    else if (values[row] === value) count += 1;
   }
   return count / (2 * values.length);
 };
 
 /** The acceleration of a BCa interval from jackknife values. */
 export const acceleration = (jackknife: ArrayLike<number>): number => {
-  const n = jackknife.length;
+  const count = jackknife.length;
   let mean = 0;
-  for (let i = 0; i < n; i++) mean += jackknife[i]!;
-  mean /= n;
+  for (let row = 0; row < count; row++) mean += jackknife[row]!;
+  mean /= count;
   let num = 0;
   let den = 0;
-  for (let i = 0; i < n; i++) {
-    const u = mean - jackknife[i]!;
-    num += u * u * u;
-    den += u * u;
+  for (let row = 0; row < count; row++) {
+    const difference = mean - jackknife[row]!;
+    num += difference * difference * difference;
+    den += difference * difference;
   }
   return num / (6 * den ** 1.5);
 };

@@ -14,23 +14,25 @@ const cols = 5;
 const design = Linalg.make(
   rows,
   cols,
-  Float64Array.from({ length: rows * cols }, (_, k) =>
-    k % cols === 0 ? 1 : source.nextDouble() * 2 - 1,
+  Float64Array.from({ length: rows * cols }, (_, index) =>
+    index % cols === 0 ? 1 : source.nextDouble() * 2 - 1,
   ),
 );
 const beta = [0.3, -1, 0.5, 2, -0.25];
 const eta = Linalg.multiplyVector(design, beta);
-const binary = eta.map((e) => (source.nextDouble() < 1 / (1 + Math.exp(-e)) ? 1 : 0));
-const counts = eta.map((e) => Math.round(Math.exp(0.5 * e) * (0.5 + source.nextDouble())));
+const binary = eta.map((exponent) => (source.nextDouble() < 1 / (1 + Math.exp(-exponent)) ? 1 : 0));
+const counts = eta.map((exponent) =>
+  Math.round(Math.exp(0.5 * exponent) * (0.5 + source.nextDouble())),
+);
 
 // A 5-dimensional normal with unequal scales, for the samplers.
 const scales = [1, 2, 0.5, 4, 0.25];
-const normal: Mcmc.GradientLogDensity = (x, g) => {
+const normal: Mcmc.GradientLogDensity = (values, gradient) => {
   let value = 0;
-  for (let i = 0; i < x.length; i++) {
-    const z = (x[i] ?? 0) / (scales[i] ?? 1);
-    value -= 0.5 * z * z;
-    g[i] = -z / (scales[i] ?? 1);
+  for (let row = 0; row < values.length; row++) {
+    const quotient = (values[row] ?? 0) / (scales[row] ?? 1);
+    value -= 0.5 * quotient * quotient;
+    gradient[row] = -quotient / (scales[row] ?? 1);
   }
   return value;
 };
@@ -39,7 +41,7 @@ const chain = {
   chains: 1,
   warmup: 200,
   draws: 200,
-  stream: (c: number) => seeded(7_919 * c + 11),
+  stream: (code: number) => seeded(7_919 * code + 11),
 };
 // A gradient buffer for the derivative-free methods, which ignore it.
 const scratch = new Float64Array(10);
@@ -47,11 +49,11 @@ const scratch = new Float64Array(10);
 const survivors = 8000;
 const times = Float64Array.from({ length: survivors }, () => source.nextDouble() * 100);
 const failed = Float64Array.from({ length: survivors }, () => (source.nextDouble() < 0.7 ? 1 : 0));
-const arm = Float64Array.from({ length: survivors }, (_, i) => i % 2);
+const arm = Float64Array.from({ length: survivors }, (_, row) => row % 2);
 
 const series = new Float64Array(500);
-for (let t = 1; t < series.length; t++) {
-  series[t] = 0.6 * (series[t - 1] ?? 0) + source.nextDouble() - 0.5;
+for (let step = 1; step < series.length; step++) {
+  series[step] = 0.6 * (series[step - 1] ?? 0) + source.nextDouble() - 0.5;
 }
 let sink = 0;
 
@@ -68,7 +70,8 @@ it("Inference", async ({ bench }) => {
     }),
     bench("Optimise.nelderMead Rosenbrock (4)", () => {
       sink += Number(
-        Optimise.nelderMead((x) => rosenbrock(x, scratch), new Float64Array(4))._tag === "Success",
+        Optimise.nelderMead((values) => rosenbrock(values, scratch), new Float64Array(4))._tag ===
+          "Success",
       );
     }),
     bench("Mcmc.nuts normal (5), 400 iterations", () => {
@@ -76,7 +79,8 @@ it("Inference", async ({ bench }) => {
     }),
     bench("Mcmc.slice normal (5), 400 iterations", () => {
       sink +=
-        Mcmc.slice((x) => normal(x, scratch), [0.1, 0.1, 0.1, 0.1, 0.1], chain).acceptance[0] ?? 0;
+        Mcmc.slice((values) => normal(values, scratch), [0.1, 0.1, 0.1, 0.1, 0.1], chain)
+          .acceptance[0] ?? 0;
     }),
     bench("Survival.logRank (8000)", () => {
       sink += Number(Survival.logRank(times, failed, arm)._tag === "Success");

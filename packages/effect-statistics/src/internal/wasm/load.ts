@@ -35,15 +35,16 @@ interface WebAssemblyApi {
 
 const bytes = (hex: string): Uint8Array => {
   const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  for (let row = 0; row < out.length; row++)
+    out[row] = Number.parseInt(hex.slice(2 * row, 2 * row + 2), 16);
   return out;
 };
 
-/** Whether `u` looks like the `WebAssembly` global; `compile` catches the rest. */
-const isWebAssembly = (u: unknown): u is WebAssemblyApi =>
-  Predicate.isObject(u) &&
-  Predicate.hasProperty(u, "Module") &&
-  Predicate.hasProperty(u, "Instance");
+/** Whether `input` looks like the `WebAssembly` global; `compile` catches the rest. */
+const isWebAssembly = (input: unknown): input is WebAssemblyApi =>
+  Predicate.isObject(input) &&
+  Predicate.hasProperty(input, "Module") &&
+  Predicate.hasProperty(input, "Instance");
 
 /** Throws where the embedder forbids compiling WebAssembly from bytes. */
 const compile = Option.liftThrowable(

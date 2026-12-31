@@ -9,11 +9,11 @@ export const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(globalThis.Array.from(expected), (e, i) =>
+  Array.forEach(globalThis.Array.from(expected), (exponent, index) =>
     assert.isAtMost(
-      Math.abs((actual[i] ?? Number.NaN) - e),
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]: ${actual[i]} vs ${e}`,
+      Math.abs((actual[index] ?? Number.NaN) - exponent),
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]: ${actual[index]} vs ${exponent}`,
     ),
   );
 };

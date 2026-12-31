@@ -45,35 +45,38 @@ export interface Filtered {
 const LOG_2PI = Math.log(2 * Math.PI);
 
 /** out = T x + c */
-const propagateMean = (model: Model, x: Float64Array, out: Float64Array): void => {
-  const { intercept, m, transition } = model;
-  for (let i = 0; i < m; i++) {
-    let s = intercept[i]!;
-    for (let j = 0; j < m; j++) s += transition[i * m + j]! * x[j]!;
-    out[i] = s;
+const propagateMean = (model: Model, values: Float64Array, out: Float64Array): void => {
+  const { intercept, m: rows, transition } = model;
+  for (let row = 0; row < rows; row++) {
+    let interceptEntry = intercept[row]!;
+    for (let column = 0; column < rows; column++)
+      interceptEntry += transition[row * rows + column]! * values[column]!;
+    out[row] = interceptEntry;
   }
 };
 
 /** out = T P T' + Q */
 const propagateCovariance = (
   model: Model,
-  p: Float64Array,
+  pivots: Float64Array,
   scratch: Float64Array,
   out: Float64Array,
 ): void => {
-  const { covariance, m, transition } = model;
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      let s = 0;
-      for (let k = 0; k < m; k++) s += transition[i * m + k]! * p[k * m + j]!;
-      scratch[i * m + j] = s;
+  const { covariance, m: rows, transition } = model;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      let accumulated = 0;
+      for (let inner = 0; inner < rows; inner++)
+        accumulated += transition[row * rows + inner]! * pivots[inner * rows + column]!;
+      scratch[row * rows + column] = accumulated;
     }
   }
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      let s = covariance[i * m + j]!;
-      for (let k = 0; k < m; k++) s += scratch[i * m + k]! * transition[j * m + k]!;
-      out[i * m + j] = s;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      let covarianceEntry = covariance[row * rows + column]!;
+      for (let inner = 0; inner < rows; inner++)
+        covarianceEntry += scratch[row * rows + inner]! * transition[column * rows + inner]!;
+      out[row * rows + column] = covarianceEntry;
     }
   }
 };
@@ -81,77 +84,88 @@ const propagateCovariance = (
 /** One observation's update of (a, P) in place; returns its log-likelihood term. */
 // fallow-ignore-next-line complexity -- the univariate update, step for step as Durbin and Koopman write it
 const update = (
-  m: number,
+  rows: number,
   obs: Observations,
-  o: number,
-  a: Float64Array,
-  p: Float64Array,
+  offset: number,
+  matrix: Float64Array,
+  pivots: Float64Array,
   out: { innovation: Float64Array; innovationVariance: Float64Array; gain: Float64Array },
 ): number => {
-  const y = obs.value[o]!;
-  const h = obs.variance[o]!;
-  const z = obs.loading.subarray(o * m, (o + 1) * m);
-  const k = out.gain.subarray(o * m, (o + 1) * m);
-  for (let i = 0; i < m; i++) {
-    let s = 0;
-    for (let j = 0; j < m; j++) s += p[i * m + j]! * z[j]!;
-    k[i] = s;
+  const valueEntry = obs.value[offset]!;
+  const varianceEntry = obs.variance[offset]!;
+  const firstSubarrayResult = obs.loading.subarray(offset * rows, (offset + 1) * rows);
+  const secondSubarrayResult = out.gain.subarray(offset * rows, (offset + 1) * rows);
+  for (let row = 0; row < rows; row++) {
+    let accumulated = 0;
+    for (let column = 0; column < rows; column++)
+      accumulated += pivots[row * rows + column]! * firstSubarrayResult[column]!;
+    secondSubarrayResult[row] = accumulated;
   }
-  let f = h;
-  let v = y - obs.offset[o]!;
-  for (let i = 0; i < m; i++) {
-    f += z[i]! * k[i]!;
-    v -= z[i]! * a[i]!;
+  let projection = varianceEntry;
+  let difference = valueEntry - obs.offset[offset]!;
+  for (let row = 0; row < rows; row++) {
+    projection += firstSubarrayResult[row]! * secondSubarrayResult[row]!;
+    difference -= firstSubarrayResult[row]! * matrix[row]!;
   }
-  if (Number.isNaN(y) || !(f > 0)) {
-    k.fill(0);
-    out.innovationVariance[o] = 0;
+  if (Number.isNaN(valueEntry) || !(projection > 0)) {
+    secondSubarrayResult.fill(0);
+    out.innovationVariance[offset] = 0;
     return 0;
   }
-  out.innovation[o] = v;
-  out.innovationVariance[o] = f;
-  for (let i = 0; i < m; i++) a[i] = a[i]! + (k[i]! * v) / f;
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) p[i * m + j] = p[i * m + j]! - (k[i]! * k[j]!) / f;
+  out.innovation[offset] = difference;
+  out.innovationVariance[offset] = projection;
+  for (let row = 0; row < rows; row++)
+    matrix[row] = matrix[row]! + (secondSubarrayResult[row]! * difference) / projection;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++)
+      pivots[row * rows + column] =
+        pivots[row * rows + column]! -
+        (secondSubarrayResult[row]! * secondSubarrayResult[column]!) / projection;
   }
-  for (let i = 0; i < m; i++) k[i] = k[i]! / f;
-  return -0.5 * (LOG_2PI + Math.log(f) + (v * v) / f);
+  for (let row = 0; row < rows; row++)
+    secondSubarrayResult[row] = secondSubarrayResult[row]! / projection;
+  return -0.5 * (LOG_2PI + Math.log(projection) + (difference * difference) / projection);
 };
 
 export const filter = (model: Model, steps: number, obs: Observations): Filtered => {
-  const { m } = model;
-  const mm = m * m;
-  const predictedMean = new Float64Array((steps + 1) * m);
+  const { m: rows } = model;
+  const mm = rows * rows;
+  const predictedMean = new Float64Array((steps + 1) * rows);
   const predictedCovariance = new Float64Array((steps + 1) * mm);
-  const filteredMean = new Float64Array(steps * m);
+  const filteredMean = new Float64Array(steps * rows);
   const filteredCovariance = new Float64Array(steps * mm);
   const sink = {
     innovation: new Float64Array(obs.count),
     innovationVariance: new Float64Array(obs.count),
-    gain: new Float64Array(obs.count * m),
+    gain: new Float64Array(obs.count * rows),
   };
   const scratch = new Float64Array(mm);
   predictedMean.set(model.initialMean);
   predictedCovariance.set(model.initialCovariance);
   let logLikelihood = 0;
-  let o = 0;
-  for (let t = 0; t < steps; t++) {
-    const a = filteredMean.subarray(t * m, (t + 1) * m);
-    const p = filteredCovariance.subarray(t * mm, (t + 1) * mm);
-    a.set(predictedMean.subarray(t * m, (t + 1) * m));
-    p.set(predictedCovariance.subarray(t * mm, (t + 1) * mm));
-    for (; o < obs.count && obs.step[o] === t; o++) logLikelihood += update(m, obs, o, a, p, sink);
-    propagateMean(model, a, predictedMean.subarray((t + 1) * m, (t + 2) * m));
+  let offset = 0;
+  for (let step = 0; step < steps; step++) {
+    const firstSubarrayResult = filteredMean.subarray(step * rows, (step + 1) * rows);
+    const secondSubarrayResult = filteredCovariance.subarray(step * mm, (step + 1) * mm);
+    firstSubarrayResult.set(predictedMean.subarray(step * rows, (step + 1) * rows));
+    secondSubarrayResult.set(predictedCovariance.subarray(step * mm, (step + 1) * mm));
+    for (; offset < obs.count && obs.step[offset] === step; offset++)
+      logLikelihood += update(rows, obs, offset, firstSubarrayResult, secondSubarrayResult, sink);
+    propagateMean(
+      model,
+      firstSubarrayResult,
+      predictedMean.subarray((step + 1) * rows, (step + 2) * rows),
+    );
     propagateCovariance(
       model,
-      p,
+      secondSubarrayResult,
       scratch,
-      predictedCovariance.subarray((t + 1) * mm, (t + 2) * mm),
+      predictedCovariance.subarray((step + 1) * mm, (step + 2) * mm),
     );
   }
   return {
     steps,
-    m,
+    m: rows,
     predictedMean,
     predictedCovariance,
     filteredMean,
@@ -169,38 +183,44 @@ export interface Smoothed {
 /** r ← z v / F + L' r and N ← z z' / F + L' N L, with L = I − k z' (k = P z / F). */
 // fallow-ignore-next-line complexity -- the univariate backward step, as Durbin and Koopman write it
 const backward = (
-  m: number,
-  z: Float64Array,
-  k: Float64Array,
-  v: number,
-  f: number,
-  r: Float64Array,
-  n: Float64Array,
+  rows: number,
+  rotation: Float64Array,
+  keys: Float64Array,
+  vectorStart: number,
+  projection: number,
+  upper: Float64Array,
+  counts: Float64Array,
   scratch: Float64Array,
 ): void => {
   // L' r = r − z (k · r)
   let kr = 0;
-  for (let i = 0; i < m; i++) kr += k[i]! * r[i]!;
-  for (let i = 0; i < m; i++) r[i] = r[i]! + z[i]! * (v / f - kr);
+  for (let row = 0; row < rows; row++) kr += keys[row]! * upper[row]!;
+  for (let row = 0; row < rows; row++)
+    upper[row] = upper[row]! + rotation[row]! * (vectorStart / projection - kr);
   // N L = N − (N k) z'; L' (N L) = N L − z (k' N L)
-  const nk = scratch.subarray(0, m);
-  for (let i = 0; i < m; i++) {
-    let s = 0;
-    for (let j = 0; j < m; j++) s += n[i * m + j]! * k[j]!;
-    nk[i] = s;
+  const nk = scratch.subarray(0, rows);
+  for (let row = 0; row < rows; row++) {
+    let accumulated = 0;
+    for (let column = 0; column < rows; column++)
+      accumulated += counts[row * rows + column]! * keys[column]!;
+    nk[row] = accumulated;
   }
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) n[i * m + j] = n[i * m + j]! - nk[i]! * z[j]!;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++)
+      counts[row * rows + column] = counts[row * rows + column]! - nk[row]! * rotation[column]!;
   }
-  const knl = scratch.subarray(m, 2 * m);
-  for (let j = 0; j < m; j++) {
-    let s = 0;
-    for (let i = 0; i < m; i++) s += k[i]! * n[i * m + j]!;
-    knl[j] = s;
+  const knl = scratch.subarray(rows, 2 * rows);
+  for (let column = 0; column < rows; column++) {
+    let accumulated = 0;
+    for (let row = 0; row < rows; row++) accumulated += keys[row]! * counts[row * rows + column]!;
+    knl[column] = accumulated;
   }
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      n[i * m + j] = n[i * m + j]! - z[i]! * knl[j]! + (z[i]! * z[j]!) / f;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      counts[row * rows + column] =
+        counts[row * rows + column]! -
+        rotation[row]! * knl[column]! +
+        (rotation[row]! * rotation[column]!) / projection;
     }
   }
 };
@@ -208,86 +228,103 @@ const backward = (
 /** r ← T' r, N ← T' N T */
 const backThroughTransition = (
   model: Model,
-  r: Float64Array,
-  n: Float64Array,
+  upper: Float64Array,
+  counts: Float64Array,
   scratch: Float64Array,
 ): void => {
-  const { m, transition } = model;
-  const rr = scratch.subarray(0, m);
-  for (let j = 0; j < m; j++) {
-    let s = 0;
-    for (let i = 0; i < m; i++) s += transition[i * m + j]! * r[i]!;
-    rr[j] = s;
+  const { m: rows, transition } = model;
+  const rr = scratch.subarray(0, rows);
+  for (let column = 0; column < rows; column++) {
+    let accumulated = 0;
+    for (let row = 0; row < rows; row++)
+      accumulated += transition[row * rows + column]! * upper[row]!;
+    rr[column] = accumulated;
   }
-  r.set(rr);
-  const nt = scratch.subarray(m, m + m * m);
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      let s = 0;
-      for (let k = 0; k < m; k++) s += n[i * m + k]! * transition[k * m + j]!;
-      nt[i * m + j] = s;
+  upper.set(rr);
+  const nt = scratch.subarray(rows, rows + rows * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      let accumulated = 0;
+      for (let inner = 0; inner < rows; inner++)
+        accumulated += counts[row * rows + inner]! * transition[inner * rows + column]!;
+      nt[row * rows + column] = accumulated;
     }
   }
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      let s = 0;
-      for (let k = 0; k < m; k++) s += transition[k * m + i]! * nt[k * m + j]!;
-      n[i * m + j] = s;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      let accumulated = 0;
+      for (let inner = 0; inner < rows; inner++)
+        accumulated += transition[inner * rows + row]! * nt[inner * rows + column]!;
+      counts[row * rows + column] = accumulated;
     }
   }
 };
 
 /** α̂ = a + P r and V = P − P N P, from the predicted state at step t. */
-const combine = (f: Filtered, t: number, r: Float64Array, n: Float64Array, out: Smoothed): void => {
-  const { m } = f;
-  const mm = m * m;
-  const a = f.predictedMean.subarray(t * m, (t + 1) * m);
-  const p = f.predictedCovariance.subarray(t * mm, (t + 1) * mm);
+const combine = (
+  filtered: Filtered,
+  scaled: number,
+  upper: Float64Array,
+  counts: Float64Array,
+  out: Smoothed,
+): void => {
+  const { m: rows } = filtered;
+  const mm = rows * rows;
+  const firstSubarrayResult = filtered.predictedMean.subarray(scaled * rows, (scaled + 1) * rows);
+  const secondSubarrayResult = filtered.predictedCovariance.subarray(
+    scaled * mm,
+    (scaled + 1) * mm,
+  );
   const pn = new Float64Array(mm);
-  for (let i = 0; i < m; i++) {
-    let s = a[i]!;
-    for (let j = 0; j < m; j++) {
-      s += p[i * m + j]! * r[j]!;
-      let q = 0;
-      for (let k = 0; k < m; k++) q += p[i * m + k]! * n[k * m + j]!;
-      pn[i * m + j] = q;
+  for (let row = 0; row < rows; row++) {
+    let accumulated = firstSubarrayResult[row]!;
+    for (let column = 0; column < rows; column++) {
+      accumulated += secondSubarrayResult[row * rows + column]! * upper[column]!;
+      let basisStart = 0;
+      for (let inner = 0; inner < rows; inner++)
+        basisStart += secondSubarrayResult[row * rows + inner]! * counts[inner * rows + column]!;
+      pn[row * rows + column] = basisStart;
     }
-    out.mean[t * m + i] = s;
+    out.mean[scaled * rows + row] = accumulated;
   }
-  for (let i = 0; i < m; i++) {
-    for (let j = 0; j < m; j++) {
-      let s = p[i * m + j]!;
-      for (let k = 0; k < m; k++) s -= pn[i * m + k]! * p[k * m + j]!;
-      out.covariance[t * mm + i * m + j] = s;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < rows; column++) {
+      let accumulated = secondSubarrayResult[row * rows + column]!;
+      for (let inner = 0; inner < rows; inner++)
+        accumulated -= pn[row * rows + inner]! * secondSubarrayResult[inner * rows + column]!;
+      out.covariance[scaled * mm + row * rows + column] = accumulated;
     }
   }
 };
 
-export const smooth = (model: Model, obs: Observations, f: Filtered): Smoothed => {
-  const { m, steps } = f;
-  const out = { mean: new Float64Array(steps * m), covariance: new Float64Array(steps * m * m) };
-  const r = new Float64Array(m);
-  const n = new Float64Array(m * m);
-  const scratch = new Float64Array(m + m * m);
-  let o = obs.count - 1;
-  for (let t = steps - 1; t >= 0; t--) {
-    if (t < steps - 1) backThroughTransition(model, r, n, scratch);
-    for (; o >= 0 && obs.step[o] === t; o--) {
-      const fo = f.innovationVariance[o]!;
+export const smooth = (model: Model, obs: Observations, filtered: Filtered): Smoothed => {
+  const { m: rows, steps } = filtered;
+  const out = {
+    mean: new Float64Array(steps * rows),
+    covariance: new Float64Array(steps * rows * rows),
+  };
+  const upper = new Float64Array(rows);
+  const counts = new Float64Array(rows * rows);
+  const scratch = new Float64Array(rows + rows * rows);
+  let difference = obs.count - 1;
+  for (let step = steps - 1; step >= 0; step--) {
+    if (step < steps - 1) backThroughTransition(model, upper, counts, scratch);
+    for (; difference >= 0 && obs.step[difference] === step; difference--) {
+      const fo = filtered.innovationVariance[difference]!;
       if (fo > 0) {
         backward(
-          m,
-          obs.loading.subarray(o * m, (o + 1) * m),
-          f.gain.subarray(o * m, (o + 1) * m),
-          f.innovation[o]!,
+          rows,
+          obs.loading.subarray(difference * rows, (difference + 1) * rows),
+          filtered.gain.subarray(difference * rows, (difference + 1) * rows),
+          filtered.innovation[difference]!,
           fo,
-          r,
-          n,
+          upper,
+          counts,
           scratch,
         );
       }
     }
-    combine(f, t, r, n, out);
+    combine(filtered, step, upper, counts, out);
   }
   return out;
 };

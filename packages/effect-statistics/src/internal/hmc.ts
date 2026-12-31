@@ -29,43 +29,49 @@ export interface Metric {
   factor: Float64Array;
 }
 
-export const unitMetric = (kind: MetricKind, d: number): Metric => ({
+export const unitMetric = (kind: MetricKind, dimensions: number): Metric => ({
   kind,
-  d,
+  d: dimensions,
   inverse:
     kind === "dense"
-      ? Float64Array.from({ length: d * d }, (_, at) => (Math.floor(at / d) === at % d ? 1 : 0))
-      : new Float64Array(d).fill(1),
+      ? Float64Array.from({ length: dimensions * dimensions }, (_, at) =>
+          Math.floor(at / dimensions) === at % dimensions ? 1 : 0,
+        )
+      : new Float64Array(dimensions).fill(1),
   factor:
     kind === "dense"
-      ? Float64Array.from({ length: d * d }, (_, at) => (Math.floor(at / d) === at % d ? 1 : 0))
+      ? Float64Array.from({ length: dimensions * dimensions }, (_, at) =>
+          Math.floor(at / dimensions) === at % dimensions ? 1 : 0,
+        )
       : new Float64Array(0),
 });
 
 /** `out = Σ·p`, the velocity. */
-const velocity = (m: Metric, p: Float64Array, out: Float64Array): void => {
-  const d = m.d;
-  const s = m.inverse;
-  if (m.kind !== "dense") {
-    for (let i = 0; i < d; i++) out[i] = s[i]! * p[i]!;
+const velocity = (metric: Metric, momentum: Float64Array, out: Float64Array): void => {
+  const dimensions = metric.d;
+  const inverse = metric.inverse;
+  if (metric.kind !== "dense") {
+    for (let row = 0; row < dimensions; row++) out[row] = inverse[row]! * momentum[row]!;
     return;
   }
-  for (let i = 0; i < d; i++) {
-    let v = 0;
-    for (let j = 0; j < d; j++) v += s[i * d + j]! * p[j]!;
-    out[i] = v;
+  for (let row = 0; row < dimensions; row++) {
+    let variance = 0;
+    for (let column = 0; column < dimensions; column++)
+      variance += inverse[row * dimensions + column]! * momentum[column]!;
+    out[row] = variance;
   }
 };
 
 /** Draws `p ~ N(0, Σ⁻¹)`: `p = z / √σ` for a diagonal metric, `L⁻ᵀ·z` for a dense one. */
-const sampleMomentum = (m: Metric, source: Source, p: Float64Array): void => {
-  const d = m.d;
-  for (let i = 0; i < d; i++) p[i] = standardNormal(source);
-  if (m.kind === "dense") {
-    Linalg.backSubstituteTransposed(m.factor, d, p);
+const sampleMomentum = (metric: Metric, source: Source, momentum: Float64Array): void => {
+  const dimensions = metric.d;
+  for (let row = 0; row < dimensions; row++) momentum[row] = standardNormal(source);
+  if (metric.kind === "dense") {
+    Linalg.backSubstituteTransposed(metric.factor, dimensions, momentum);
     return;
   }
-  for (let i = 0; i < d; i++) p[i] = p[i]! / Math.sqrt(m.inverse[i]!);
+  for (let row = 0; row < dimensions; row++)
+    momentum[row] = momentum[row]! / Math.sqrt(metric.inverse[row]!);
 };
 
 /** A phase-space point: position, momentum, gradient and log density. */
@@ -76,10 +82,10 @@ interface Point {
   lp: number;
 }
 
-const point = (d: number): Point => ({
-  q: new Float64Array(d),
-  p: new Float64Array(d),
-  g: new Float64Array(d),
+const point = (dimensions: number): Point => ({
+  q: new Float64Array(dimensions),
+  p: new Float64Array(dimensions),
+  g: new Float64Array(dimensions),
   lp: Number.NaN,
 });
 
@@ -137,7 +143,7 @@ export interface Sampler {
   logWeight: number;
 }
 
-const vector = (d: number) => new Float64Array(d);
+const vector = (dimensions: number) => new Float64Array(dimensions);
 
 export const sampler = (
   target: Target,
@@ -146,102 +152,107 @@ export const sampler = (
   maxDepth: number,
   stepSize: number,
 ): Sampler => {
-  const d = start.length;
-  const s: Sampler = {
-    d,
+  const length = start.length;
+  const source: Sampler = {
+    d: length,
     target,
     metric,
     maxDepth,
     stepSize,
-    z: point(d),
-    work: point(d),
-    fwd: point(d),
-    bwd: point(d),
-    propose: point(d),
-    sample: point(d),
-    v: vector(d),
-    rho: vector(d),
-    rhoFwd: vector(d),
-    rhoBwd: vector(d),
-    rhoExtended: vector(d),
-    pFwdFwd: vector(d),
-    pFwdBwd: vector(d),
-    pBwdFwd: vector(d),
-    pBwdBwd: vector(d),
-    sharpFwdFwd: vector(d),
-    sharpFwdBwd: vector(d),
-    sharpBwdFwd: vector(d),
-    sharpBwdBwd: vector(d),
+    z: point(length),
+    work: point(length),
+    fwd: point(length),
+    bwd: point(length),
+    propose: point(length),
+    sample: point(length),
+    v: vector(length),
+    rho: vector(length),
+    rhoFwd: vector(length),
+    rhoBwd: vector(length),
+    rhoExtended: vector(length),
+    pFwdFwd: vector(length),
+    pFwdBwd: vector(length),
+    pBwdFwd: vector(length),
+    pBwdBwd: vector(length),
+    sharpFwdFwd: vector(length),
+    sharpFwdBwd: vector(length),
+    sharpBwdFwd: vector(length),
+    sharpBwdBwd: vector(length),
     levels: Array.from({ length: maxDepth + 1 }, () => ({
-      sharpInitEnd: vector(d),
-      initEnd: vector(d),
-      rhoInit: vector(d),
-      sharpFinalBeg: vector(d),
-      finalBeg: vector(d),
-      rhoFinal: vector(d),
-      proposeFinal: point(d),
-      rhoExtended: vector(d),
+      sharpInitEnd: vector(length),
+      initEnd: vector(length),
+      rhoInit: vector(length),
+      sharpFinalBeg: vector(length),
+      finalBeg: vector(length),
+      rhoFinal: vector(length),
+      proposeFinal: point(length),
+      rhoExtended: vector(length),
     })),
     leapfrogs: 0,
     sumMetropolis: 0,
     divergent: false,
     logWeight: 0,
   };
-  s.z.q.set(Float64Array.from(start));
-  refresh(s);
-  return s;
+  source.z.q.set(Float64Array.from(start));
+  refresh(source);
+  return source;
 };
 
 /** Recomputes the current point's log density and gradient (after its position changed). */
-export const refresh = (s: Sampler): void => {
-  s.z.lp = s.target(s.z.q, s.z.g);
+export const refresh = (source: Sampler): void => {
+  source.z.lp = source.target(source.z.q, source.z.g);
 };
 
-const kinetic = (s: Sampler, p: Float64Array): number => {
-  velocity(s.metric, p, s.v);
-  let k = 0;
-  for (let i = 0; i < s.d; i++) k += p[i]! * s.v[i]!;
-  return 0.5 * k;
+const kinetic = (source: Sampler, momentum: Float64Array): number => {
+  velocity(source.metric, momentum, source.v);
+  let count = 0;
+  for (let row = 0; row < source.d; row++) count += momentum[row]! * source.v[row]!;
+  return 0.5 * count;
 };
 
-const hamiltonian = (s: Sampler, z: Point): number => {
-  const h = kinetic(s, z.p) - z.lp;
-  return Number.isNaN(h) ? Number.POSITIVE_INFINITY : h;
+const hamiltonian = (source: Sampler, last: Point): number => {
+  const difference = kinetic(source, last.p) - last.lp;
+  return Number.isNaN(difference) ? Number.POSITIVE_INFINITY : difference;
 };
 
-const leapfrog = (s: Sampler, z: Point, epsilon: number): void => {
-  const d = s.d;
+const leapfrog = (source: Sampler, last: Point, epsilon: number): void => {
+  const dimensions = source.d;
   const half = 0.5 * epsilon;
-  for (let i = 0; i < d; i++) z.p[i] = z.p[i]! + half * z.g[i]!;
-  velocity(s.metric, z.p, s.v);
-  for (let i = 0; i < d; i++) z.q[i] = z.q[i]! + epsilon * s.v[i]!;
-  z.lp = s.target(z.q, z.g);
-  for (let i = 0; i < d; i++) z.p[i] = z.p[i]! + half * z.g[i]!;
+  for (let row = 0; row < dimensions; row++) last.p[row] = last.p[row]! + half * last.g[row]!;
+  velocity(source.metric, last.p, source.v);
+  for (let row = 0; row < dimensions; row++) last.q[row] = last.q[row]! + epsilon * source.v[row]!;
+  last.lp = source.target(last.q, last.g);
+  for (let row = 0; row < dimensions; row++) last.p[row] = last.p[row]! + half * last.g[row]!;
 };
 
-const logAddExp = (a: number, b: number): number => {
-  if (a === Number.NEGATIVE_INFINITY) return b;
-  if (b === Number.NEGATIVE_INFINITY) return a;
-  const m = Math.max(a, b);
-  return m + Math.log(Math.exp(a - m) + Math.exp(b - m));
+const logAddExp = (left: number, right: number): number => {
+  if (left === Number.NEGATIVE_INFINITY) return right;
+  if (right === Number.NEGATIVE_INFINITY) return left;
+  const largest = Math.max(left, right);
+  return largest + Math.log(Math.exp(left - largest) + Math.exp(right - largest));
 };
 
-const dot = (a: Float64Array, b: Float64Array, d: number): number => {
-  let s = 0;
-  for (let i = 0; i < d; i++) s += a[i]! * b[i]!;
-  return s;
+const dot = (matrix: Float64Array, rightHandSide: Float64Array, dimensions: number): number => {
+  let scale = 0;
+  for (let row = 0; row < dimensions; row++) scale += matrix[row]! * rightHandSide[row]!;
+  return scale;
 };
 
 /** The generalised no-U-turn criterion: both ends still move along `rho`. */
 const persists = (
-  s: Sampler,
+  source: Sampler,
   sharpMinus: Float64Array,
   sharpPlus: Float64Array,
   rho: Float64Array,
-) => dot(sharpPlus, rho, s.d) > 0 && dot(sharpMinus, rho, s.d) > 0;
+) => dot(sharpPlus, rho, source.d) > 0 && dot(sharpMinus, rho, source.d) > 0;
 
-const sum = (out: Float64Array, a: Float64Array, b: Float64Array, d: number): Float64Array => {
-  for (let i = 0; i < d; i++) out[i] = a[i]! + b[i]!;
+const sum = (
+  out: Float64Array,
+  matrix: Float64Array,
+  rightHandSide: Float64Array,
+  dimensions: number,
+): Float64Array => {
+  for (let row = 0; row < dimensions; row++) out[row] = matrix[row]! + rightHandSide[row]!;
   return out;
 };
 
@@ -253,7 +264,7 @@ interface Weight {
 }
 
 const leaf = (
-  s: Sampler,
+  source: Sampler,
   propose: Point,
   sharpBeg: Float64Array,
   sharpEnd: Float64Array,
@@ -264,24 +275,24 @@ const leaf = (
   sign: number,
   weight: Weight,
 ): boolean => {
-  const z = s.work;
-  leapfrog(s, z, sign * s.stepSize);
-  s.leapfrogs++;
-  const h = hamiltonian(s, z);
-  if (h - h0 > MAX_DELTA_H) s.divergent = true;
-  weight.value = logAddExp(weight.value, h0 - h);
-  s.sumMetropolis += h0 - h > 0 ? 1 : Math.exp(h0 - h);
-  copyPoint(propose, z);
-  velocity(s.metric, z.p, sharpBeg);
+  const work = source.work;
+  leapfrog(source, work, sign * source.stepSize);
+  source.leapfrogs++;
+  const hamiltonianValue = hamiltonian(source, work);
+  if (hamiltonianValue - h0 > MAX_DELTA_H) source.divergent = true;
+  weight.value = logAddExp(weight.value, h0 - hamiltonianValue);
+  source.sumMetropolis += h0 - hamiltonianValue > 0 ? 1 : Math.exp(h0 - hamiltonianValue);
+  copyPoint(propose, work);
+  velocity(source.metric, work.p, sharpBeg);
   sharpEnd.set(sharpBeg);
-  for (let i = 0; i < s.d; i++) rho[i] = rho[i]! + z.p[i]!;
-  pBeg.set(z.p);
-  pEnd.set(z.p);
-  return !s.divergent;
+  for (let row = 0; row < source.d; row++) rho[row] = rho[row]! + work.p[row]!;
+  pBeg.set(work.p);
+  pEnd.set(work.p);
+  return !source.divergent;
 };
 
 const buildTree = (
-  s: Sampler,
+  value: Sampler,
   depth: number,
   propose: Point,
   sharpBeg: Float64Array,
@@ -294,21 +305,22 @@ const buildTree = (
   weight: Weight,
   source: Source,
 ): boolean => {
-  if (depth === 0) return leaf(s, propose, sharpBeg, sharpEnd, rho, pBeg, pEnd, h0, sign, weight);
-  const l = s.levels[depth]!;
-  const d = s.d;
+  if (depth === 0)
+    return leaf(value, propose, sharpBeg, sharpEnd, rho, pBeg, pEnd, h0, sign, weight);
+  const level = value.levels[depth]!;
+  const dimensions = value.d;
   const init: Weight = { value: Number.NEGATIVE_INFINITY };
-  l.rhoInit.fill(0);
+  level.rhoInit.fill(0);
   if (
     !buildTree(
-      s,
+      value,
       depth - 1,
       propose,
       sharpBeg,
-      l.sharpInitEnd,
-      l.rhoInit,
+      level.sharpInitEnd,
+      level.rhoInit,
       pBeg,
-      l.initEnd,
+      level.initEnd,
       h0,
       sign,
       init,
@@ -317,17 +329,17 @@ const buildTree = (
   )
     return false;
   const final: Weight = { value: Number.NEGATIVE_INFINITY };
-  l.rhoFinal.fill(0);
-  copyPoint(l.proposeFinal, s.work);
+  level.rhoFinal.fill(0);
+  copyPoint(level.proposeFinal, value.work);
   if (
     !buildTree(
-      s,
+      value,
       depth - 1,
-      l.proposeFinal,
-      l.sharpFinalBeg,
+      level.proposeFinal,
+      level.sharpFinalBeg,
       sharpEnd,
-      l.rhoFinal,
-      l.finalBeg,
+      level.rhoFinal,
+      level.finalBeg,
       pEnd,
       h0,
       sign,
@@ -339,12 +351,22 @@ const buildTree = (
   const subtree = logAddExp(init.value, final.value);
   weight.value = logAddExp(weight.value, subtree);
   if (final.value > subtree || source.nextDouble() < Math.exp(final.value - subtree))
-    copyPoint(propose, l.proposeFinal);
-  const rhoSubtree = sum(l.rhoExtended, l.rhoInit, l.rhoFinal, d);
-  for (let i = 0; i < d; i++) rho[i] = rho[i]! + rhoSubtree[i]!;
-  let persist = persists(s, sharpBeg, sharpEnd, rhoSubtree);
-  persist &&= persists(s, sharpBeg, l.sharpFinalBeg, sum(l.rhoExtended, l.rhoInit, l.finalBeg, d));
-  persist &&= persists(s, l.sharpInitEnd, sharpEnd, sum(l.rhoExtended, l.rhoFinal, l.initEnd, d));
+    copyPoint(propose, level.proposeFinal);
+  const rhoSubtree = sum(level.rhoExtended, level.rhoInit, level.rhoFinal, dimensions);
+  for (let row = 0; row < dimensions; row++) rho[row] = rho[row]! + rhoSubtree[row]!;
+  let persist = persists(value, sharpBeg, sharpEnd, rhoSubtree);
+  persist &&= persists(
+    value,
+    sharpBeg,
+    level.sharpFinalBeg,
+    sum(level.rhoExtended, level.rhoInit, level.finalBeg, dimensions),
+  );
+  persist &&= persists(
+    value,
+    level.sharpInitEnd,
+    sharpEnd,
+    sum(level.rhoExtended, level.rhoFinal, level.initEnd, dimensions),
+  );
   return persist;
 };
 
@@ -357,123 +379,123 @@ export interface Transition {
   readonly depth: number;
 }
 
-const startTrajectory = (s: Sampler, source: Source): number => {
-  sampleMomentum(s.metric, source, s.z.p);
-  s.leapfrogs = 0;
-  s.sumMetropolis = 0;
-  s.divergent = false;
-  return hamiltonian(s, s.z);
+const startTrajectory = (value: Sampler, source: Source): number => {
+  sampleMomentum(value.metric, source, value.z.p);
+  value.leapfrogs = 0;
+  value.sumMetropolis = 0;
+  value.divergent = false;
+  return hamiltonian(value, value.z);
 };
 
 /** One multinomial NUTS transition from `s.z`, as Stan's `base_nuts` makes it. */
-export const nutsTransition = (s: Sampler, source: Source): Transition => {
-  const d = s.d;
-  const h0 = startTrajectory(s, source);
-  copyPoint(s.fwd, s.z);
-  copyPoint(s.bwd, s.z);
-  copyPoint(s.sample, s.z);
-  copyPoint(s.propose, s.z);
-  velocity(s.metric, s.z.p, s.sharpFwdFwd);
-  s.sharpFwdBwd.set(s.sharpFwdFwd);
-  s.sharpBwdFwd.set(s.sharpFwdFwd);
-  s.sharpBwdBwd.set(s.sharpFwdFwd);
-  s.pFwdFwd.set(s.z.p);
-  s.pFwdBwd.set(s.z.p);
-  s.pBwdFwd.set(s.z.p);
-  s.pBwdBwd.set(s.z.p);
-  s.rho.set(s.z.p);
+export const nutsTransition = (value: Sampler, source: Source): Transition => {
+  const dimensions = value.d;
+  const h0 = startTrajectory(value, source);
+  copyPoint(value.fwd, value.z);
+  copyPoint(value.bwd, value.z);
+  copyPoint(value.sample, value.z);
+  copyPoint(value.propose, value.z);
+  velocity(value.metric, value.z.p, value.sharpFwdFwd);
+  value.sharpFwdBwd.set(value.sharpFwdFwd);
+  value.sharpBwdFwd.set(value.sharpFwdFwd);
+  value.sharpBwdBwd.set(value.sharpFwdFwd);
+  value.pFwdFwd.set(value.z.p);
+  value.pFwdBwd.set(value.z.p);
+  value.pBwdFwd.set(value.z.p);
+  value.pBwdBwd.set(value.z.p);
+  value.rho.set(value.z.p);
   let logWeight = 0;
   let depth = 0;
-  while (depth < s.maxDepth) {
-    s.rhoFwd.fill(0);
-    s.rhoBwd.fill(0);
+  while (depth < value.maxDepth) {
+    value.rhoFwd.fill(0);
+    value.rhoBwd.fill(0);
     const subtree: Weight = { value: Number.NEGATIVE_INFINITY };
     let valid: boolean;
     if (source.nextDouble() > 0.5) {
-      copyPoint(s.work, s.fwd);
-      s.rhoBwd.set(s.rho);
-      s.pBwdFwd.set(s.pFwdBwd);
-      s.sharpBwdFwd.set(s.sharpFwdBwd);
+      copyPoint(value.work, value.fwd);
+      value.rhoBwd.set(value.rho);
+      value.pBwdFwd.set(value.pFwdBwd);
+      value.sharpBwdFwd.set(value.sharpFwdBwd);
       valid = buildTree(
-        s,
+        value,
         depth,
-        s.propose,
-        s.sharpFwdBwd,
-        s.sharpFwdFwd,
-        s.rhoFwd,
-        s.pFwdBwd,
-        s.pFwdFwd,
+        value.propose,
+        value.sharpFwdBwd,
+        value.sharpFwdFwd,
+        value.rhoFwd,
+        value.pFwdBwd,
+        value.pFwdFwd,
         h0,
         1,
         subtree,
         source,
       );
-      copyPoint(s.fwd, s.work);
+      copyPoint(value.fwd, value.work);
     } else {
-      copyPoint(s.work, s.bwd);
-      s.rhoFwd.set(s.rho);
-      s.pFwdBwd.set(s.pBwdFwd);
-      s.sharpFwdBwd.set(s.sharpBwdFwd);
+      copyPoint(value.work, value.bwd);
+      value.rhoFwd.set(value.rho);
+      value.pFwdBwd.set(value.pBwdFwd);
+      value.sharpFwdBwd.set(value.sharpBwdFwd);
       valid = buildTree(
-        s,
+        value,
         depth,
-        s.propose,
-        s.sharpBwdFwd,
-        s.sharpBwdBwd,
-        s.rhoBwd,
-        s.pBwdFwd,
-        s.pBwdBwd,
+        value.propose,
+        value.sharpBwdFwd,
+        value.sharpBwdBwd,
+        value.rhoBwd,
+        value.pBwdFwd,
+        value.pBwdBwd,
         h0,
         -1,
         subtree,
         source,
       );
-      copyPoint(s.bwd, s.work);
+      copyPoint(value.bwd, value.work);
     }
     if (!valid) break;
     depth++;
     if (subtree.value > logWeight || source.nextDouble() < Math.exp(subtree.value - logWeight))
-      copyPoint(s.sample, s.propose);
+      copyPoint(value.sample, value.propose);
     logWeight = logAddExp(logWeight, subtree.value);
-    sum(s.rho, s.rhoBwd, s.rhoFwd, d);
-    let persist = persists(s, s.sharpBwdBwd, s.sharpFwdFwd, s.rho);
+    sum(value.rho, value.rhoBwd, value.rhoFwd, dimensions);
+    let persist = persists(value, value.sharpBwdBwd, value.sharpFwdFwd, value.rho);
     persist &&= persists(
-      s,
-      s.sharpBwdBwd,
-      s.sharpFwdBwd,
-      sum(s.rhoExtended, s.rhoBwd, s.pFwdBwd, d),
+      value,
+      value.sharpBwdBwd,
+      value.sharpFwdBwd,
+      sum(value.rhoExtended, value.rhoBwd, value.pFwdBwd, dimensions),
     );
     persist &&= persists(
-      s,
-      s.sharpBwdFwd,
-      s.sharpFwdFwd,
-      sum(s.rhoExtended, s.rhoFwd, s.pBwdFwd, d),
+      value,
+      value.sharpBwdFwd,
+      value.sharpFwdFwd,
+      sum(value.rhoExtended, value.rhoFwd, value.pBwdFwd, dimensions),
     );
     if (!persist) break;
   }
-  copyPoint(s.z, s.sample);
+  copyPoint(value.z, value.sample);
   return {
-    acceptance: s.leapfrogs > 0 ? s.sumMetropolis / s.leapfrogs : 0,
-    divergent: s.divergent,
-    leapfrogs: s.leapfrogs,
+    acceptance: value.leapfrogs > 0 ? value.sumMetropolis / value.leapfrogs : 0,
+    divergent: value.divergent,
+    leapfrogs: value.leapfrogs,
     depth,
   };
 };
 
 /** One static HMC transition of `steps` leapfrog steps, with a Metropolis correction. */
-export const staticTransition = (s: Sampler, source: Source, steps: number): Transition => {
-  const h0 = startTrajectory(s, source);
-  copyPoint(s.work, s.z);
-  for (let i = 0; i < steps; i++) {
-    leapfrog(s, s.work, s.stepSize);
-    s.leapfrogs++;
+export const staticTransition = (value: Sampler, source: Source, steps: number): Transition => {
+  const h0 = startTrajectory(value, source);
+  copyPoint(value.work, value.z);
+  for (let row = 0; row < steps; row++) {
+    leapfrog(value, value.work, value.stepSize);
+    value.leapfrogs++;
   }
-  const h = hamiltonian(s, s.work);
-  const acceptance = h0 - h > 0 ? 1 : Math.exp(h0 - h);
-  if (source.nextDouble() < acceptance) copyPoint(s.z, s.work);
+  const hamiltonianValue = hamiltonian(value, value.work);
+  const acceptance = h0 - hamiltonianValue > 0 ? 1 : Math.exp(h0 - hamiltonianValue);
+  if (source.nextDouble() < acceptance) copyPoint(value.z, value.work);
   return {
     acceptance,
-    divergent: h - h0 > MAX_DELTA_H,
+    divergent: hamiltonianValue - h0 > MAX_DELTA_H,
     leapfrogs: steps,
     depth: 0,
   };
@@ -482,25 +504,25 @@ export const staticTransition = (s: Sampler, source: Source, steps: number): Tra
 const LOG_08 = Math.log(0.8);
 
 /** The leapfrog energy change from `s.z` with a fresh momentum, at the current step size. */
-const trialDeltaH = (s: Sampler, source: Source): number => {
-  const h0 = startTrajectory(s, source);
-  copyPoint(s.work, s.z);
-  leapfrog(s, s.work, s.stepSize);
-  return h0 - hamiltonian(s, s.work);
+const trialDeltaH = (value: Sampler, source: Source): number => {
+  const h0 = startTrajectory(value, source);
+  copyPoint(value.work, value.z);
+  leapfrog(value, value.work, value.stepSize);
+  return h0 - hamiltonian(value, value.work);
 };
 
 /**
  * Stan's step-size heuristic: double or halve the step until one leapfrog
  * step's acceptance probability crosses 0.8.
  */
-export const initialiseStepSize = (s: Sampler, source: Source): void => {
-  const direction = trialDeltaH(s, source) > LOG_08 ? 1 : -1;
-  for (let i = 0; i < 100; i++) {
-    const delta = trialDeltaH(s, source);
+export const initialiseStepSize = (value: Sampler, source: Source): void => {
+  const direction = trialDeltaH(value, source) > LOG_08 ? 1 : -1;
+  for (let row = 0; row < 100; row++) {
+    const delta = trialDeltaH(value, source);
     if (direction === 1 ? !(delta > LOG_08) : !(delta < LOG_08)) return;
-    const next = direction === 1 ? 2 * s.stepSize : 0.5 * s.stepSize;
+    const next = direction === 1 ? 2 * value.stepSize : 0.5 * value.stepSize;
     if (!(next > 0) || next > 1e7) return;
-    s.stepSize = next;
+    value.stepSize = next;
   }
 };
 
@@ -521,25 +543,25 @@ const dualAveraging = (delta: number, stepSize: number): DualAveraging => ({
   xBar: 0,
 });
 
-const restartDualAveraging = (a: DualAveraging, stepSize: number): void => {
-  a.mu = Math.log(10 * stepSize);
-  a.counter = 0;
-  a.sBar = 0;
-  a.xBar = 0;
+const restartDualAveraging = (value: DualAveraging, stepSize: number): void => {
+  value.mu = Math.log(10 * stepSize);
+  value.counter = 0;
+  value.sBar = 0;
+  value.xBar = 0;
 };
 
 /** One dual-averaging update from a transition's acceptance; returns the next step size. */
-const learnStepSize = (a: DualAveraging, acceptance: number): number => {
-  a.counter++;
-  const eta = 1 / (a.counter + 10);
-  a.sBar = (1 - eta) * a.sBar + eta * (a.delta - Math.min(1, acceptance));
-  const x = a.mu - (a.sBar * Math.sqrt(a.counter)) / 0.05;
-  const xEta = a.counter ** -0.75;
-  a.xBar = (1 - xEta) * a.xBar + xEta * x;
-  return Math.exp(x);
+const learnStepSize = (value: DualAveraging, acceptance: number): number => {
+  value.counter++;
+  const eta = 1 / (value.counter + 10);
+  value.sBar = (1 - eta) * value.sBar + eta * (value.delta - Math.min(1, acceptance));
+  const difference = value.mu - (value.sBar * Math.sqrt(value.counter)) / 0.05;
+  const xEta = value.counter ** -0.75;
+  value.xBar = (1 - xEta) * value.xBar + xEta * difference;
+  return Math.exp(difference);
 };
 
-const finalStepSize = (a: DualAveraging): number => Math.exp(a.xBar);
+const finalStepSize = (value: DualAveraging): number => Math.exp(value.xBar);
 
 /**
  * Stan's adaptation windows: a fast initial buffer, slow windows doubling in
@@ -571,18 +593,24 @@ const windows = (warmup: number): Windows => {
   };
 };
 
-const inSlowWindow = (w: Windows): boolean =>
-  w.counter >= w.initBuffer && w.counter < w.warmup - w.termBuffer && w.counter !== w.warmup;
+const inSlowWindow = (word: Windows): boolean =>
+  word.counter >= word.initBuffer &&
+  word.counter < word.warmup - word.termBuffer &&
+  word.counter !== word.warmup;
 
-const endOfWindow = (w: Windows): boolean => w.counter === w.nextWindow && w.counter !== w.warmup;
+const endOfWindow = (word: Windows): boolean =>
+  word.counter === word.nextWindow && word.counter !== word.warmup;
 
-const computeNextWindow = (w: Windows): void => {
-  const last = w.warmup - w.termBuffer - 1;
-  if (w.nextWindow === last) return;
-  w.windowSize *= 2;
-  w.nextWindow = w.counter + w.windowSize;
-  if (w.nextWindow !== last && w.nextWindow + 2 * w.windowSize >= w.warmup - w.termBuffer)
-    w.nextWindow = last;
+const computeNextWindow = (word: Windows): void => {
+  const last = word.warmup - word.termBuffer - 1;
+  if (word.nextWindow === last) return;
+  word.windowSize *= 2;
+  word.nextWindow = word.counter + word.windowSize;
+  if (
+    word.nextWindow !== last &&
+    word.nextWindow + 2 * word.windowSize >= word.warmup - word.termBuffer
+  )
+    word.nextWindow = last;
 };
 
 /** Welford's running mean and (co)variance of positions in a slow window. */
@@ -594,51 +622,59 @@ export interface Estimator {
   readonly delta: Float64Array;
 }
 
-const estimator = (m: Metric): Estimator => ({
+const estimator = (metric: Metric): Estimator => ({
   n: 0,
-  mean: new Float64Array(m.d),
-  m2: new Float64Array(m.kind === "dense" ? m.d * m.d : m.d),
-  delta: new Float64Array(m.d),
+  mean: new Float64Array(metric.d),
+  m2: new Float64Array(metric.kind === "dense" ? metric.d * metric.d : metric.d),
+  delta: new Float64Array(metric.d),
 });
 
-const addSample = (e: Estimator, m: Metric, q: Float64Array): void => {
-  const d = m.d;
-  e.n++;
-  for (let i = 0; i < d; i++) {
-    e.delta[i] = q[i]! - e.mean[i]!;
-    e.mean[i] = e.mean[i]! + e.delta[i]! / e.n;
+const addSample = (entry: Estimator, metric: Metric, position: Float64Array): void => {
+  const dimensions = metric.d;
+  entry.n++;
+  for (let row = 0; row < dimensions; row++) {
+    entry.delta[row] = position[row]! - entry.mean[row]!;
+    entry.mean[row] = entry.mean[row]! + entry.delta[row]! / entry.n;
   }
-  if (m.kind === "dense") {
-    for (let i = 0; i < d; i++)
-      for (let j = 0; j < d; j++)
-        e.m2[i * d + j] = e.m2[i * d + j]! + e.delta[i]! * (q[j]! - e.mean[j]!);
+  if (metric.kind === "dense") {
+    for (let row = 0; row < dimensions; row++)
+      for (let column = 0; column < dimensions; column++)
+        entry.m2[row * dimensions + column] =
+          entry.m2[row * dimensions + column]! +
+          entry.delta[row]! * (position[column]! - entry.mean[column]!);
     return;
   }
-  for (let i = 0; i < d; i++) e.m2[i] = e.m2[i]! + e.delta[i]! * (q[i]! - e.mean[i]!);
+  for (let row = 0; row < dimensions; row++)
+    entry.m2[row] = entry.m2[row]! + entry.delta[row]! * (position[row]! - entry.mean[row]!);
 };
 
 /** Replaces the metric with the window's regularised (co)variance, shrunk towards `1e-3·I` as Stan does. */
-const updateMetric = (e: Estimator, m: Metric): void => {
-  const d = m.d;
-  const n = e.n;
-  const w = n / (n + 5);
-  const ridge = 1e-3 * (5 / (n + 5));
-  if (m.kind === "dense") {
+const updateMetric = (entry: Estimator, metric: Metric): void => {
+  const dimensions = metric.d;
+  const count = entry.n;
+  const quotient = count / (count + 5);
+  const ridge = 1e-3 * (5 / (count + 5));
+  if (metric.kind === "dense") {
     const next = Float64Array.from(
-      e.m2,
-      (s, at) => w * (s / (n - 1)) + (Math.floor(at / d) === at % d ? ridge : 0),
+      entry.m2,
+      (index, at) =>
+        quotient * (index / (count - 1)) +
+        (Math.floor(at / dimensions) === at % dimensions ? ridge : 0),
     );
-    const factor = Linalg.cholesky(next, d);
+    const factor = Linalg.cholesky(next, dimensions);
     if (Option.isSome(factor)) {
-      m.inverse = next;
-      m.factor = factor.value;
+      metric.inverse = next;
+      metric.factor = factor.value;
     }
   } else {
-    m.inverse = Float64Array.from(e.m2, (s) => w * (s / (n - 1)) + ridge);
+    metric.inverse = Float64Array.from(
+      entry.m2,
+      (index) => quotient * (index / (count - 1)) + ridge,
+    );
   }
-  e.n = 0;
-  e.mean.fill(0);
-  e.m2.fill(0);
+  entry.n = 0;
+  entry.mean.fill(0);
+  entry.m2.fill(0);
 };
 
 /** Warmup state for one chain: dual averaging, and windowed metric estimation unless the metric is the unit one. */
@@ -648,29 +684,34 @@ export interface Adaptation {
   readonly estimator: Estimator;
 }
 
-export const adaptation = (s: Sampler, delta: number, warmup: number): Adaptation => ({
-  stepSize: dualAveraging(delta, s.stepSize),
+export const adaptation = (source: Sampler, delta: number, warmup: number): Adaptation => ({
+  stepSize: dualAveraging(delta, source.stepSize),
   windows: windows(warmup),
-  estimator: estimator(s.metric),
+  estimator: estimator(source.metric),
 });
 
 /** After a warmup transition: one dual-averaging step and, at the end of a slow window, a new metric. */
-export const adapt = (a: Adaptation, s: Sampler, source: Source, acceptance: number): void => {
-  s.stepSize = learnStepSize(a.stepSize, acceptance);
-  const w = a.windows;
-  if (s.metric.kind !== "unit" && w.adaptMetric) {
-    if (inSlowWindow(w)) addSample(a.estimator, s.metric, s.z.q);
-    if (endOfWindow(w)) {
-      computeNextWindow(w);
-      updateMetric(a.estimator, s.metric);
-      initialiseStepSize(s, source);
-      restartDualAveraging(a.stepSize, s.stepSize);
+export const adapt = (
+  value: Adaptation,
+  innerSampler: Sampler,
+  source: Source,
+  acceptance: number,
+): void => {
+  innerSampler.stepSize = learnStepSize(value.stepSize, acceptance);
+  const word = value.windows;
+  if (innerSampler.metric.kind !== "unit" && word.adaptMetric) {
+    if (inSlowWindow(word)) addSample(value.estimator, innerSampler.metric, innerSampler.z.q);
+    if (endOfWindow(word)) {
+      computeNextWindow(word);
+      updateMetric(value.estimator, innerSampler.metric);
+      initialiseStepSize(innerSampler, source);
+      restartDualAveraging(value.stepSize, innerSampler.stepSize);
     }
   }
-  w.counter++;
+  word.counter++;
 };
 
 /** At the end of warmup: fix the step size at its dual average. */
-export const finishAdaptation = (a: Adaptation, s: Sampler): void => {
-  if (a.stepSize.counter > 0) s.stepSize = finalStepSize(a.stepSize);
+export const finishAdaptation = (value: Adaptation, source: Sampler): void => {
+  if (value.stepSize.counter > 0) source.stepSize = finalStepSize(value.stepSize);
 };

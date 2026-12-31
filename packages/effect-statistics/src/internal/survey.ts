@@ -42,27 +42,33 @@ export interface Layout {
  * of the influence values `z` (`n × k`). A stratum with one PSU adds
  * nothing (it is `"remove"`d; constructing the design rejects it otherwise).
  */
-export const linearised = (layout: Layout, z: Float64Array, k: number): Float64Array => {
+export const linearised = (layout: Layout, scores: Float64Array, count: number): Float64Array => {
   const { psu, psuStratum, psus, sampled, strata } = layout;
-  const totals = new Float64Array(psus * k);
-  for (let i = 0; i < layout.n; i++)
-    for (let a = 0; a < k; a++) totals[psu[i]! * k + a] = totals[psu[i]! * k + a]! + z[i * k + a]!;
-  const means = new Float64Array(strata * k);
-  for (let j = 0; j < psus; j++) {
-    const h = psuStratum[j]!;
-    for (let a = 0; a < k; a++)
-      means[h * k + a] = means[h * k + a]! + totals[j * k + a]! / sampled[h]!;
+  const totals = new Float64Array(psus * count);
+  for (let row = 0; row < layout.n; row++)
+    for (let index = 0; index < count; index++)
+      totals[psu[row]! * count + index] =
+        totals[psu[row]! * count + index]! + scores[row * count + index]!;
+  const means = new Float64Array(strata * count);
+  for (let column = 0; column < psus; column++) {
+    const psuStratumEntry = psuStratum[column]!;
+    for (let index = 0; index < count; index++)
+      means[psuStratumEntry * count + index] =
+        means[psuStratumEntry * count + index]! +
+        totals[column * count + index]! / sampled[psuStratumEntry]!;
   }
-  const out = new Float64Array(k * k);
-  for (let j = 0; j < psus; j++) {
-    const h = psuStratum[j]!;
-    const nh = sampled[h]!;
+  const out = new Float64Array(count * count);
+  for (let column = 0; column < psus; column++) {
+    const psuStratumEntry = psuStratum[column]!;
+    const nh = sampled[psuStratumEntry]!;
     if (nh < 2) continue;
-    const scale = ((1 - layout.fraction[h]!) * nh) / (nh - 1);
-    for (let a = 0; a < k; a++) {
-      const da = totals[j * k + a]! - means[h * k + a]!;
-      for (let b = 0; b < k; b++)
-        out[a * k + b] = out[a * k + b]! + scale * da * (totals[j * k + b]! - means[h * k + b]!);
+    const scale = ((1 - layout.fraction[psuStratumEntry]!) * nh) / (nh - 1);
+    for (let index = 0; index < count; index++) {
+      const da = totals[column * count + index]! - means[psuStratumEntry * count + index]!;
+      for (let other = 0; other < count; other++)
+        out[index * count + other] =
+          out[index * count + other]! +
+          scale * da * (totals[column * count + other]! - means[psuStratumEntry * count + other]!);
     }
   }
   return out;
@@ -71,21 +77,23 @@ export const linearised = (layout: Layout, z: Float64Array, k: number): Float64A
 /** `scale · Σᵣ rscaleᵣ (θᵣ − θ̄)(θᵣ − θ̄)ᵀ` over replicate estimates `thetas` (`R × k`). */
 export const replicated = (
   thetas: Float64Array,
-  k: number,
+  count: number,
   scale: number,
   rscales: Float64Array,
 ): Float64Array => {
-  const r = rscales.length;
-  const mean = new Float64Array(k);
-  for (let s = 0; s < r; s++)
-    for (let a = 0; a < k; a++) mean[a] = mean[a]! + thetas[s * k + a]! / r;
-  const out = new Float64Array(k * k);
-  for (let s = 0; s < r; s++)
-    for (let a = 0; a < k; a++) {
-      const da = thetas[s * k + a]! - mean[a]!;
-      for (let b = 0; b < k; b++)
-        out[a * k + b] =
-          out[a * k + b]! + scale * rscales[s]! * da * (thetas[s * k + b]! - mean[b]!);
+  const length = rscales.length;
+  const mean = new Float64Array(count);
+  for (let step = 0; step < length; step++)
+    for (let index = 0; index < count; index++)
+      mean[index] = mean[index]! + thetas[step * count + index]! / length;
+  const out = new Float64Array(count * count);
+  for (let step = 0; step < length; step++)
+    for (let index = 0; index < count; index++) {
+      const da = thetas[step * count + index]! - mean[index]!;
+      for (let other = 0; other < count; other++)
+        out[index * count + other] =
+          out[index * count + other]! +
+          scale * rscales[step]! * da * (thetas[step * count + other]! - mean[other]!);
     }
   return out;
 };
@@ -99,17 +107,22 @@ export interface Replicates {
 }
 
 /** Delete-one-PSU jackknife within strata (JKn); with one stratum and `pooled`, JK1. */
-export const jackknife = (layout: Layout, w: Float64Array, pooled: boolean): Replicates => {
-  const { n, psu, psuStratum, psus, sampled } = layout;
-  const weights = new Float64Array(psus * n);
+export const jackknife = (layout: Layout, values: Float64Array, pooled: boolean): Replicates => {
+  const { n: count, psu, psuStratum, psus, sampled } = layout;
+  const weights = new Float64Array(psus * count);
   const rscales = new Float64Array(psus);
-  for (let j = 0; j < psus; j++) {
-    const h = psuStratum[j]!;
-    const nh = sampled[h]!;
-    rscales[j] = pooled ? 1 : ((nh - 1) / nh) * (1 - layout.fraction[h]!);
-    for (let i = 0; i < n; i++) {
-      const own = psu[i]!;
-      weights[j * n + i] = own === j ? 0 : psuStratum[own] === h ? (w[i]! * nh) / (nh - 1) : w[i]!;
+  for (let column = 0; column < psus; column++) {
+    const psuStratumEntry = psuStratum[column]!;
+    const nh = sampled[psuStratumEntry]!;
+    rscales[column] = pooled ? 1 : ((nh - 1) / nh) * (1 - layout.fraction[psuStratumEntry]!);
+    for (let row = 0; row < count; row++) {
+      const own = psu[row]!;
+      weights[column * count + row] =
+        own === column
+          ? 0
+          : psuStratum[own] === psuStratumEntry
+            ? (values[row]! * nh) / (nh - 1)
+            : values[row]!;
     }
   }
   const n0 = sampled[0]!;
@@ -122,21 +135,21 @@ export const jackknife = (layout: Layout, w: Float64Array, pooled: boolean): Rep
 };
 
 /** The Sylvester–Hadamard matrix of the smallest power-of-two order above `m`, as ±1 rows. */
-const hadamard = (m: number): Array<Int8Array> => {
-  let h: Array<Int8Array> = [Int8Array.of(1)];
-  while (h.length <= m) {
-    const size = h.length;
-    h = Array.from({ length: 2 * size }, (_, i) => {
+const hadamard = (value: number): Array<Int8Array> => {
+  let hessian: Array<Int8Array> = [Int8Array.of(1)];
+  while (hessian.length <= value) {
+    const size = hessian.length;
+    hessian = Array.from({ length: 2 * size }, (_, index) => {
       const row = new Int8Array(2 * size);
-      const top = h[i % size]!;
-      for (let j = 0; j < size; j++) {
-        row[j] = top[j]!;
-        row[size + j] = i < size ? top[j]! : -top[j]!;
+      const top = hessian[index % size]!;
+      for (let column = 0; column < size; column++) {
+        row[column] = top[column]!;
+        row[size + column] = index < size ? top[column]! : -top[column]!;
       }
       return row;
     });
   }
-  return h;
+  return hessian;
 };
 
 /**
@@ -144,20 +157,21 @@ const hadamard = (m: number): Array<Int8Array> => {
  * doubles stratum `h`'s first or second PSU by the sign of Hadamard entry
  * `(r, h + 1)`, the first column (all ones) skipped.
  */
-export const brr = (layout: Layout, w: Float64Array): Replicates => {
-  const { n, psu, psuStratum, strata } = layout;
-  const h = hadamard(strata);
-  const count = h.length;
+export const brr = (layout: Layout, values: Float64Array): Replicates => {
+  const { n: total, psu, psuStratum, strata } = layout;
+  const hadamardResult = hadamard(strata);
+  const count = hadamardResult.length;
   // The first PSU seen in each stratum is its "first".
   const first = new Int32Array(strata).fill(-1);
-  for (let i = 0; i < n; i++)
-    if (first[psuStratum[psu[i]!]!] === -1) first[psuStratum[psu[i]!]!] = psu[i]!;
-  const weights = new Float64Array(count * n);
-  for (let r = 0; r < count; r++)
-    for (let i = 0; i < n; i++) {
-      const s = psuStratum[psu[i]!]!;
-      const keepFirst = h[r]![s + 1]! > 0;
-      weights[r * n + i] = (psu[i] === first[s]) === keepFirst ? 2 * w[i]! : 0;
+  for (let row = 0; row < total; row++)
+    if (first[psuStratum[psu[row]!]!] === -1) first[psuStratum[psu[row]!]!] = psu[row]!;
+  const weights = new Float64Array(count * total);
+  for (let row = 0; row < count; row++)
+    for (let index = 0; index < total; index++) {
+      const psuStratumEntry = psuStratum[psu[index]!]!;
+      const keepFirst = hadamardResult[row]![psuStratumEntry + 1]! > 0;
+      weights[row * total + index] =
+        (psu[index] === first[psuStratumEntry]) === keepFirst ? 2 * values[index]! : 0;
     }
   return { weights, count, scale: 1 / count, rscales: new Float64Array(count).fill(1) };
 };
@@ -169,26 +183,27 @@ export const brr = (layout: Layout, w: Float64Array): Replicates => {
  */
 export const bootstrap = (
   layout: Layout,
-  w: Float64Array,
+  values: Float64Array,
   count: number,
   next: () => number,
 ): Replicates => {
-  const { n, psu, psuStratum, psus, sampled, strata } = layout;
+  const { n: total, psu, psuStratum, psus, sampled, strata } = layout;
   const members: Array<Array<number>> = Array.from({ length: strata }, () => []);
-  for (let j = 0; j < psus; j++) members[psuStratum[j]!]!.push(j);
-  const weights = new Float64Array(count * n);
+  for (let column = 0; column < psus; column++) members[psuStratum[column]!]!.push(column);
+  const weights = new Float64Array(count * total);
   const multiplier = new Float64Array(psus);
-  for (let r = 0; r < count; r++) {
+  for (let row = 0; row < count; row++) {
     multiplier.fill(0);
-    for (let s = 0; s < strata; s++) {
-      const group = members[s]!;
-      const nh = sampled[s]!;
-      for (let d = 0; d < nh - 1; d++) {
-        const j = group[Math.floor(next() * nh)]!;
-        multiplier[j] = multiplier[j]! + nh / (nh - 1);
+    for (let step = 0; step < strata; step++) {
+      const group = members[step]!;
+      const nh = sampled[step]!;
+      for (let depth = 0; depth < nh - 1; depth++) {
+        const groupEntry = group[Math.floor(next() * nh)]!;
+        multiplier[groupEntry] = multiplier[groupEntry]! + nh / (nh - 1);
       }
     }
-    for (let i = 0; i < n; i++) weights[r * n + i] = w[i]! * multiplier[psu[i]!]!;
+    for (let index = 0; index < total; index++)
+      weights[row * total + index] = values[index]! * multiplier[psu[index]!]!;
   }
   return { weights, count, scale: 1 / (count - 1), rscales: new Float64Array(count).fill(1) };
 };

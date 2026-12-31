@@ -12,46 +12,54 @@ import * as Linalg from "./linalg.ts";
 import { standardNormal, type Uniform as Source } from "./sampling.ts";
 
 /** Normalises log weights in place to weights summing to 1; returns `log Σ exp(logw)`. */
-const normalise = (logw: Float64Array, w: Float64Array): number => {
+const normalise = (logw: Float64Array, weights: Float64Array): number => {
   let max = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < logw.length; i++) if (logw[i]! > max) max = logw[i]!;
+  for (let row = 0; row < logw.length; row++) if (logw[row]! > max) max = logw[row]!;
   if (max === Number.NEGATIVE_INFINITY) {
-    w.fill(1 / w.length);
+    weights.fill(1 / weights.length);
     return Number.NEGATIVE_INFINITY;
   }
   let total = 0;
-  for (let i = 0; i < logw.length; i++) {
-    w[i] = Math.exp(logw[i]! - max);
-    total += w[i]!;
+  for (let row = 0; row < logw.length; row++) {
+    weights[row] = Math.exp(logw[row]! - max);
+    total += weights[row]!;
   }
-  for (let i = 0; i < w.length; i++) w[i] = w[i]! / total;
+  for (let row = 0; row < weights.length; row++) weights[row] = weights[row]! / total;
   return max + Math.log(total);
 };
 
 /** Kish's effective sample size of normalised weights. */
-const effectiveSize = (w: Float64Array): number => {
-  let s = 0;
-  for (let i = 0; i < w.length; i++) s += w[i]! * w[i]!;
-  return 1 / s;
+const effectiveSize = (weights: Float64Array): number => {
+  let scale = 0;
+  for (let row = 0; row < weights.length; row++) scale += weights[row]! * weights[row]!;
+  return 1 / scale;
 };
 
 /** Systematic resampling: `index[i]` is the particle that copy `i` comes from. */
-const systematic = (w: Float64Array, source: Source, index: Int32Array): void => {
-  const n = index.length;
-  const u = source.nextDouble() / n;
-  let cumulative = w[0]!;
-  let j = 0;
-  for (let i = 0; i < n; i++) {
-    const target = u + i / n;
-    while (target > cumulative && j < w.length - 1) cumulative += w[++j]!;
-    index[i] = j;
+const systematic = (weights: Float64Array, source: Source, index: Int32Array): void => {
+  const count = index.length;
+  const quotient = source.nextDouble() / count;
+  let cumulative = weights[0]!;
+  let column = 0;
+  for (let row = 0; row < count; row++) {
+    const target = quotient + row / count;
+    while (target > cumulative && column < weights.length - 1) cumulative += weights[++column]!;
+    index[row] = column;
   }
 };
 
-/** Copies rows `index[i]` of `from` (each `d` wide) into row `i` of `to`. */
-const gatherRows = (from: Float64Array, index: Int32Array, d: number, to: Float64Array): void => {
-  for (let i = 0; i < index.length; i++)
-    to.set(from.subarray(index[i]! * d, index[i]! * d + d), i * d);
+/** Copies rows `index[i]` of `from` (each `dimensions` wide) into row `i` of `to`. */
+const gatherRows = (
+  from: Float64Array,
+  index: Int32Array,
+  dimensions: number,
+  to: Float64Array,
+): void => {
+  for (let row = 0; row < index.length; row++)
+    to.set(
+      from.subarray(index[row]! * dimensions, index[row]! * dimensions + dimensions),
+      row * dimensions,
+    );
 };
 
 export interface TemperedModel {
@@ -81,42 +89,53 @@ const nextTemperature = (
   beta: number,
   threshold: number,
   logw: Float64Array,
-  w: Float64Array,
+  weights: Float64Array,
 ): number => {
-  const n = loglik.length;
-  const ess = (b: number) => {
-    for (let i = 0; i < n; i++) logw[i] = (b - beta) * loglik[i]!;
-    normalise(logw, w);
-    return effectiveSize(w);
+  const count = loglik.length;
+  const ess = (bound: number) => {
+    for (let row = 0; row < count; row++) logw[row] = (bound - beta) * loglik[row]!;
+    normalise(logw, weights);
+    return effectiveSize(weights);
   };
-  if (ess(1) >= threshold * n) return 1;
+  if (ess(1) >= threshold * count) return 1;
   let lo = beta;
   let hi = 1;
-  for (let k = 0; k < 60; k++) {
+  for (let inner = 0; inner < 60; inner++) {
     const mid = 0.5 * (lo + hi);
-    if (ess(mid) >= threshold * n) lo = mid;
+    if (ess(mid) >= threshold * count) lo = mid;
     else hi = mid;
   }
   return Math.max(lo, beta + 1e-12);
 };
 
 /** The particles' covariance, plus a ridge, as a lower Cholesky factor (or a scaled identity if it fails). */
-const proposalFactor = (x: Float64Array, n: number, d: number): Float64Array => {
-  const mean = new Float64Array(d);
-  for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) mean[j] = mean[j]! + x[i * d + j]! / n;
-  const cov = new Float64Array(d * d);
-  for (let i = 0; i < n; i++)
-    for (let a = 0; a < d; a++) {
-      const da = x[i * d + a]! - mean[a]!;
-      for (let b = 0; b <= a; b++)
-        cov[a * d + b] = cov[a * d + b]! + (da * (x[i * d + b]! - mean[b]!)) / (n - 1);
+const proposalFactor = (
+  position: Float64Array,
+  count: number,
+  dimensions: number,
+): Float64Array => {
+  const mean = new Float64Array(dimensions);
+  for (let row = 0; row < count; row++)
+    for (let column = 0; column < dimensions; column++)
+      mean[column] = mean[column]! + position[row * dimensions + column]! / count;
+  const cov = new Float64Array(dimensions * dimensions);
+  for (let row = 0; row < count; row++)
+    for (let index = 0; index < dimensions; index++) {
+      const da = position[row * dimensions + index]! - mean[index]!;
+      for (let other = 0; other <= index; other++)
+        cov[index * dimensions + other] =
+          cov[index * dimensions + other]! +
+          (da * (position[row * dimensions + other]! - mean[other]!)) / (count - 1);
     }
-  for (let a = 0; a < d; a++) {
-    cov[a * d + a] = cov[a * d + a]! + 1e-10;
-    for (let b = 0; b < a; b++) cov[b * d + a] = cov[a * d + b]!;
+  for (let index = 0; index < dimensions; index++) {
+    cov[index * dimensions + index] = cov[index * dimensions + index]! + 1e-10;
+    for (let other = 0; other < index; other++)
+      cov[other * dimensions + index] = cov[index * dimensions + other]!;
   }
-  return Option.getOrElse(Linalg.cholesky(cov, d), () =>
-    Float64Array.from({ length: d * d }, (_, k) => (Math.floor(k / d) === k % d ? 1 : 0)),
+  return Option.getOrElse(Linalg.cholesky(cov, dimensions), () =>
+    Float64Array.from({ length: dimensions * dimensions }, (_, index) =>
+      Math.floor(index / dimensions) === index % dimensions ? 1 : 0,
+    ),
   );
 };
 
@@ -133,61 +152,62 @@ export const tempered = (
   settings: TemperedSettings,
   source: Source,
 ): Tempered => {
-  const { d } = model;
-  const n = settings.particles;
-  let x = new Float64Array(n * d);
-  let spare = new Float64Array(n * d);
-  let prior = new Float64Array(n);
-  let loglik = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const row = x.subarray(i * d, i * d + d);
+  const { d: dimensions } = model;
+  const particles = settings.particles;
+  let position = new Float64Array(particles * dimensions);
+  let spare = new Float64Array(particles * dimensions);
+  let prior = new Float64Array(particles);
+  let loglik = new Float64Array(particles);
+  for (let itemIndex = 0; itemIndex < particles; itemIndex++) {
+    const row = position.subarray(itemIndex * dimensions, itemIndex * dimensions + dimensions);
     model.samplePrior(source, row);
-    prior[i] = model.logPrior(row);
-    loglik[i] = model.logLikelihood(row);
+    prior[itemIndex] = model.logPrior(row);
+    loglik[itemIndex] = model.logLikelihood(row);
   }
-  const logw = new Float64Array(n);
-  const w = new Float64Array(n);
-  const index = new Int32Array(n);
-  const proposal = new Float64Array(d);
-  const z = new Float64Array(d);
+  const logw = new Float64Array(particles);
+  const weights = new Float64Array(particles);
+  const index = new Int32Array(particles);
+  const proposal = new Float64Array(dimensions);
+  const standard = new Float64Array(dimensions);
   const temperatures = [0];
   const acceptance: Array<number> = [];
   let beta = 0;
   let logEvidence = 0;
-  let scale = 2.38 / Math.sqrt(d);
+  let scale = 2.38 / Math.sqrt(dimensions);
   let steps = settings.maxSteps;
   while (beta < 1) {
-    const next = nextTemperature(loglik, beta, settings.threshold, logw, w);
-    for (let i = 0; i < n; i++) logw[i] = (next - beta) * loglik[i]!;
-    logEvidence += normalise(logw, w) - Math.log(n);
+    const next = nextTemperature(loglik, beta, settings.threshold, logw, weights);
+    for (let row = 0; row < particles; row++) logw[row] = (next - beta) * loglik[row]!;
+    logEvidence += normalise(logw, weights) - Math.log(particles);
     beta = next;
     temperatures.push(beta);
-    systematic(w, source, index);
-    gatherRows(x, index, d, spare);
-    [x, spare] = [spare, x];
-    prior = Float64Array.from(index, (j) => prior[j]!);
-    loglik = Float64Array.from(index, (j) => loglik[j]!);
-    const factor = proposalFactor(x, n, d);
+    systematic(weights, source, index);
+    gatherRows(position, index, dimensions, spare);
+    [position, spare] = [spare, position];
+    prior = Float64Array.from(index, (innerIndex) => prior[innerIndex]!);
+    loglik = Float64Array.from(index, (innerIndex) => loglik[innerIndex]!);
+    const factor = proposalFactor(position, particles, dimensions);
     let accepted = 0;
     for (let step = 0; step < steps; step++)
-      for (let i = 0; i < n; i++) {
-        for (let k = 0; k < d; k++) z[k] = standardNormal(source);
-        for (let a = 0; a < d; a++) {
-          let v = 0;
-          for (let b = 0; b <= a; b++) v += factor[a * d + b]! * z[b]!;
-          proposal[a] = x[i * d + a]! + scale * v;
+      for (let row = 0; row < particles; row++) {
+        for (let inner = 0; inner < dimensions; inner++) standard[inner] = standardNormal(source);
+        for (let value = 0; value < dimensions; value++) {
+          let variance = 0;
+          for (let other = 0; other <= value; other++)
+            variance += factor[value * dimensions + other]! * standard[other]!;
+          proposal[value] = position[row * dimensions + value]! + scale * variance;
         }
         const lp = model.logPrior(proposal);
         const ll = Number.isFinite(lp) ? model.logLikelihood(proposal) : Number.NEGATIVE_INFINITY;
-        const logRatio = lp + beta * ll - (prior[i]! + beta * loglik[i]!);
+        const logRatio = lp + beta * ll - (prior[row]! + beta * loglik[row]!);
         if (Math.log(source.nextDouble()) < logRatio) {
-          x.set(proposal, i * d);
-          prior[i] = lp;
-          loglik[i] = ll;
+          position.set(proposal, row * dimensions);
+          prior[row] = lp;
+          loglik[row] = ll;
           accepted++;
         }
       }
-    const rate = accepted / (n * steps);
+    const rate = accepted / (particles * steps);
     acceptance.push(rate);
     scale *= Math.exp(rate - 0.234);
     // Enough steps that a particle has moved with probability `correlation`.
@@ -199,7 +219,7 @@ export const tempered = (
       ),
     );
   }
-  return { particles: x, logEvidence, temperatures, acceptance };
+  return { particles: position, logEvidence, temperatures, acceptance };
 };
 
 export interface StateModel {
@@ -228,45 +248,65 @@ export interface Filter {
 export const particleFilter = (
   model: StateModel,
   steps: number,
-  n: number,
+  count: number,
   threshold: number,
   source: Source,
 ): Filter => {
-  const { d } = model;
-  let x = new Float64Array(n * d);
-  let spare = new Float64Array(n * d);
-  for (let i = 0; i < n; i++) model.initial(source, x.subarray(i * d, i * d + d));
-  const logw = new Float64Array(n).fill(-Math.log(n));
-  const w = new Float64Array(n).fill(1 / n);
-  const index = new Int32Array(n);
-  const mean = new Float64Array(steps * d);
-  const variance = new Float64Array(steps * d);
+  const { d: dimensions } = model;
+  let position = new Float64Array(count * dimensions);
+  let spare = new Float64Array(count * dimensions);
+  for (let row = 0; row < count; row++)
+    model.initial(source, position.subarray(row * dimensions, row * dimensions + dimensions));
+  const logw = new Float64Array(count).fill(-Math.log(count));
+  const fillResult = new Float64Array(count).fill(1 / count);
+  const index = new Int32Array(count);
+  const mean = new Float64Array(steps * dimensions);
+  const variance = new Float64Array(steps * dimensions);
   const ess = new Float64Array(steps);
   let logLikelihood = 0;
-  for (let t = 0; t < steps; t++) {
-    if (t > 0) {
-      for (let i = 0; i < n; i++)
-        model.transition(x.subarray(i * d, i * d + d), spare.subarray(i * d, i * d + d), t, source);
-      [x, spare] = [spare, x];
+  for (let step = 0; step < steps; step++) {
+    if (step > 0) {
+      for (let row = 0; row < count; row++)
+        model.transition(
+          position.subarray(row * dimensions, row * dimensions + dimensions),
+          spare.subarray(row * dimensions, row * dimensions + dimensions),
+          step,
+          source,
+        );
+      [position, spare] = [spare, position];
     }
-    for (let i = 0; i < n; i++)
-      logw[i] = Math.log(w[i]!) + model.logObservation(x.subarray(i * d, i * d + d), t);
-    logLikelihood += normalise(logw, w);
-    for (let j = 0; j < d; j++) {
-      let m = 0;
-      for (let i = 0; i < n; i++) m += w[i]! * x[i * d + j]!;
-      let v = 0;
-      for (let i = 0; i < n; i++) v += w[i]! * (x[i * d + j]! - m) ** 2;
-      mean[t * d + j] = m;
-      variance[t * d + j] = v;
+    for (let row = 0; row < count; row++)
+      logw[row] =
+        Math.log(fillResult[row]!) +
+        model.logObservation(
+          position.subarray(row * dimensions, row * dimensions + dimensions),
+          step,
+        );
+    logLikelihood += normalise(logw, fillResult);
+    for (let column = 0; column < dimensions; column++) {
+      let size = 0;
+      for (let row = 0; row < count; row++)
+        size += fillResult[row]! * position[row * dimensions + column]!;
+      let value = 0;
+      for (let row = 0; row < count; row++)
+        value += fillResult[row]! * (position[row * dimensions + column]! - size) ** 2;
+      mean[step * dimensions + column] = size;
+      variance[step * dimensions + column] = value;
     }
-    ess[t] = effectiveSize(w);
-    if (ess[t]! < threshold * n && t < steps - 1) {
-      systematic(w, source, index);
-      gatherRows(x, index, d, spare);
-      [x, spare] = [spare, x];
-      w.fill(1 / n);
+    ess[step] = effectiveSize(fillResult);
+    if (ess[step]! < threshold * count && step < steps - 1) {
+      systematic(fillResult, source, index);
+      gatherRows(position, index, dimensions, spare);
+      [position, spare] = [spare, position];
+      fillResult.fill(1 / count);
     }
   }
-  return { logLikelihood, mean, variance, effectiveSize: ess, particles: x, weights: w };
+  return {
+    logLikelihood,
+    mean,
+    variance,
+    effectiveSize: ess,
+    particles: position,
+    weights: fillResult,
+  };
 };

@@ -76,37 +76,45 @@ export interface Fit {
  */
 export const fit = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options = {},
 ): Result.Result<Fit, Linalg.SingularMatrixError | NotConvergedError> => {
-  const { rows: n, cols: p } = design;
+  const { rows, cols } = design;
   const tau = options.tau ?? 0.5;
-  if (y.length !== n || !(tau > 0 && tau < 1) || n < p) {
+  if (responses.length !== rows || !(tau > 0 && tau < 1) || rows < cols) {
     throw new Linalg.DimensionError({
       operation: "QuantileRegression.fit",
-      reason: `needs ${n} responses, at least ${p} rows and a tau in (0, 1)`,
+      reason: `needs ${rows} responses, at least ${cols} rows and a tau in (0, 1)`,
     });
   }
   const singular = () => new Linalg.SingularMatrixError({ operation: "QuantileRegression.fit" });
-  const start = Result.match(Linalg.leastSquares(design, y), {
-    onFailure: () => new Float64Array(n),
+  const start = Result.match(Linalg.leastSquares(design, responses), {
+    onFailure: () => new Float64Array(rows),
     onSuccess: (ls) => {
       const fitted = Linalg.multiplyVector(design, ls.solution);
-      return Float64Array.from(fitted, (f, i) => (y[i] ?? 0) - f);
+      return Float64Array.from(fitted, (index, row) => (responses[row] ?? 0) - index);
     },
   });
-  return Option.match(Kernel.initialBasis(design.data, n, p, start), {
+  return Option.match(Kernel.initialBasis(design.data, rows, cols, start), {
     onNone: () => Result.fail(singular()),
     onSome: (basis) =>
       Option.match(
-        Kernel.solve(design.data, y, n, p, tau, basis, options.maxIterations ?? 10 * n),
+        Kernel.solve(
+          design.data,
+          responses,
+          rows,
+          cols,
+          tau,
+          basis,
+          options.maxIterations ?? 10 * rows,
+        ),
         {
           onNone: () =>
             Result.fail(
               new NotConvergedError({
                 method: "QuantileRegression.fit",
                 reason: "maxIterations",
-                iterations: options.maxIterations ?? 10 * n,
+                iterations: options.maxIterations ?? 10 * rows,
                 value: Number.NaN,
               }),
             ),
@@ -115,7 +123,7 @@ export const fit = (
             return Result.succeed({
               tau,
               coefficients: solution.coefficients,
-              residuals: Float64Array.from(fitted, (f, i) => (y[i] ?? 0) - f),
+              residuals: Float64Array.from(fitted, (index, row) => (responses[row] ?? 0) - index),
               objective: solution.objective,
               basis: solution.basis,
               iterations: solution.iterations,
@@ -143,7 +151,7 @@ export const fit = (
  */
 export const fitMany = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   taus: ReadonlyArray<number>,
 ): Array<Result.Result<Fit, Linalg.SingularMatrixError | NotConvergedError>> =>
-  Array.map(taus, (tau) => fit(design, y, { tau }));
+  Array.map(taus, (tau) => fit(design, responses, { tau }));

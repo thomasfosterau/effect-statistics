@@ -12,11 +12,13 @@ const random = (rows: number, cols: number) =>
   );
 
 // A well-conditioned symmetric positive-definite matrix: AᵀA + nI.
-const spd = (n: number) => {
-  const a = random(n, n);
-  const m = Linalg.multiply(Linalg.transpose(a), a);
-  for (let i = 0; i < n; i++) m.data[i * n + i] = (m.data[i * n + i] ?? 0) + n;
-  return m;
+const spd = (columns: number) => {
+  const firstMatrix = random(columns, columns);
+  const secondMatrix = Linalg.multiply(Linalg.transpose(firstMatrix), firstMatrix);
+  for (let row = 0; row < columns; row++)
+    secondMatrix.data[row * columns + row] =
+      (secondMatrix.data[row * columns + row] ?? 0) + columns;
+  return secondMatrix;
 };
 
 const a100 = random(100, 100);
@@ -25,7 +27,7 @@ const s100 = spd(100);
 const s50 = spd(50);
 const rhs = Float64Array.from({ length: 100 }, () => source.nextDouble());
 const tall = random(1000, 20);
-const y = Float64Array.from({ length: 1000 }, () => source.nextDouble());
+const responses = Float64Array.from({ length: 1000 }, () => source.nextDouble());
 let sink = 0;
 
 it("Linalg", async ({ bench }) => {
@@ -49,7 +51,7 @@ it("Linalg", async ({ bench }) => {
       sink += Linalg.qr(tall).r.data[0] ?? 0;
     }),
     bench("leastSquares (1000 × 20)", () => {
-      sink += Number(Linalg.leastSquares(tall, y)._tag === "Success");
+      sink += Number(Linalg.leastSquares(tall, responses)._tag === "Success");
     }),
     bench("eigenSymmetric (50)", () => {
       sink += Linalg.eigenSymmetric(s50).values[0] ?? 0;

@@ -8,57 +8,60 @@ const assertClose = (actual: number, expected: number, tolerance: number, label:
   assert.closeTo(actual, expected, tolerance * Math.max(1, Math.abs(expected)), label);
 
 const mean = (data: ReadonlyArray<number>) => (indices: ArrayLike<number>) =>
-  Array.reduce(globalThis.Array.from(indices), 0, (s, i) => s + (data[i] ?? 0)) / indices.length;
+  Array.reduce(globalThis.Array.from(indices), 0, (total, row) => total + (data[row] ?? 0)) /
+  indices.length;
 
 const sd = (data: ReadonlyArray<number>) => (indices: ArrayLike<number>) => {
-  const m = mean(data)(indices);
+  const meanValue = mean(data)(indices);
   const ss = Array.reduce(
     globalThis.Array.from(indices),
     0,
-    (s, i) => s + ((data[i] ?? 0) - m) ** 2,
+    (total, row) => total + ((data[row] ?? 0) - meanValue) ** 2,
   );
   return Math.sqrt(ss / (indices.length - 1));
 };
 
-const stream = (i: number) => seeded(1000 + i);
+const stream = (row: number) => seeded(1000 + row);
 
 describe("bootstrap intervals", () => {
   it("match SciPy on the same replicates", () =>
     Array.forEach(["mean", "sd"] as const, (name) => {
-      const c = fx[name];
+      const current = fx[name];
       Array.forEach([0.95, 0.9] as const, (level) => {
-        const e = level === 0.95 ? c.l95 : c.l90;
+        const l95 = level === 0.95 ? current.l95 : current.l90;
         const check = (method: Resample.IntervalMethod, expected: ReadonlyArray<number>) => {
-          const ci = Resample.interval(c.replicates, c.observed, method, { level });
+          const ci = Resample.interval(current.replicates, current.observed, method, { level });
           assertClose(ci.lower, expected[0] ?? 0, 1e-12, `${name} ${level} ${method.method} lower`);
           assertClose(ci.upper, expected[1] ?? 0, 1e-12, `${name} ${level} ${method.method} upper`);
         };
-        check({ method: "percentile" }, e.percentile);
-        check({ method: "basic" }, e.basic);
-        check({ method: "bca", jackknife: c.jackknife }, e.bca);
+        check({ method: "percentile" }, l95.percentile);
+        check({ method: "basic" }, l95.basic);
+        check({ method: "bca", jackknife: current.jackknife }, l95.bca);
       });
       const greater = Resample.interval(
-        c.replicates,
-        c.observed,
-        { method: "bca", jackknife: c.jackknife },
+        current.replicates,
+        current.observed,
+        { method: "bca", jackknife: current.jackknife },
         { alternative: "greater" },
       );
-      assertClose(greater.lower, c.greater, 1e-12, `${name} one-sided`);
+      assertClose(greater.lower, current.greater, 1e-12, `${name} one-sided`);
       assert.strictEqual(greater.upper, Number.POSITIVE_INFINITY);
     }));
 
   it("computes the jackknife values SciPy uses for BCa", () => {
-    const j = Resample.jackknife(fx.x.length, sd(fx.x));
-    Array.forEach(fx.sd.jackknife, (v, i) => assertClose(j.values[i] ?? 0, v, 1e-12, `${i}`));
+    const jackknife = Resample.jackknife(fx.x.length, sd(fx.x));
+    Array.forEach(fx.sd.jackknife, (jackknifeEntry, index) =>
+      assertClose(jackknife.values[index] ?? 0, jackknifeEntry, 1e-12, `${index}`),
+    );
   });
 
   it("gives the jackknife bias and standard error of the mean", () => {
-    const x = fx.x;
-    const j = Resample.jackknife(x.length, mean(x));
-    assertClose(j.bias, 0, 1e-12, "unbiased");
+    const fxX = fx.x;
+    const jackknife = Resample.jackknife(fxX.length, mean(fxX));
+    assertClose(jackknife.bias, 0, 1e-12, "unbiased");
     assertClose(
-      j.standardError,
-      sd(x)(Array.range(0, x.length - 1)) / Math.sqrt(x.length),
+      jackknife.standardError,
+      sd(fxX)(Array.range(0, fxX.length - 1)) / Math.sqrt(fxX.length),
       1e-12,
       "se",
     );
@@ -102,34 +105,38 @@ describe("permutation tests", () => {
         ["greater", "greater"],
       ] as const,
       ([alternative, key]) => {
-        const r = Resample.permutationTest({
+        const resamplingTest = Resample.permutationTest({
           groups: [fx.a.length, fx.b.length],
           statistic: difference,
           alternative,
           stream,
         });
-        assert.isTrue(r.exact);
-        assert.strictEqual(r.null.length, 1716);
-        assertClose(r.statistic, fx.permStatistic, 1e-12, "statistic");
-        assertClose(r.pValue, fx.perm[key], 1e-12, key);
+        assert.isTrue(resamplingTest.exact);
+        assert.strictEqual(resamplingTest.null.length, 1716);
+        assertClose(resamplingTest.statistic, fx.permStatistic, 1e-12, "statistic");
+        assertClose(resamplingTest.pValue, fx.perm[key], 1e-12, key);
       },
     ));
 
   it("approaches the exact p-value with random permutations", () => {
-    const r = Resample.permutationTest({
+    const resamplingTest = Resample.permutationTest({
       groups: [fx.a.length, fx.b.length],
       statistic: difference,
       permutations: 1000,
       stream,
     });
-    assert.isFalse(r.exact);
-    assertClose(r.pValue, fx.perm["two-sided"], 0.6, "two-sided");
+    assert.isFalse(resamplingTest.exact);
+    assertClose(resamplingTest.pValue, fx.perm["two-sided"], 0.6, "two-sided");
   });
 
   it("matches SciPy's exact paired test", () => {
-    const d = Array.map(fx.p, (v, i) => v - (fx.q[i] ?? 0));
+    const dimensions = Array.map(fx.p, (pEntry, index) => pEntry - (fx.q[index] ?? 0));
     const statistic = (swapped: Uint8Array) =>
-      Array.reduce(d, 0, (s, v, i) => s + (swapped[i] === 1 ? -v : v)) / d.length;
+      Array.reduce(
+        dimensions,
+        0,
+        (total, variance, index) => total + (swapped[index] === 1 ? -variance : variance),
+      ) / dimensions.length;
     Array.forEach(
       [
         ["twoSided", "two-sided"],
@@ -138,7 +145,12 @@ describe("permutation tests", () => {
       ] as const,
       ([alternative, key]) =>
         assertClose(
-          Resample.pairedPermutationTest({ size: d.length, statistic, alternative, stream }).pValue,
+          Resample.pairedPermutationTest({
+            size: dimensions.length,
+            statistic,
+            alternative,
+            stream,
+          }).pValue,
           fx.paired[key],
           1e-12,
           key,
@@ -148,12 +160,12 @@ describe("permutation tests", () => {
 });
 
 it("Monte Carlo tests add one to both sides", () => {
-  const r = Resample.monteCarloTest({
+  const resamplingTest = Resample.monteCarloTest({
     observed: 2,
     simulate: () => 1,
     simulations: 99,
     alternative: "greater",
     stream,
   });
-  assert.strictEqual(r.pValue, 1 / 100);
+  assert.strictEqual(resamplingTest.pValue, 1 / 100);
 });

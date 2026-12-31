@@ -17,8 +17,8 @@ const assertAll = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
-    assertClose(actual[i] ?? Number.NaN, e, tolerance, `${label} ${i}`),
+  Array.forEach(expected, (exponent, index) =>
+    assertClose(actual[index] ?? Number.NaN, exponent, tolerance, `${label} ${index}`),
   );
 };
 
@@ -28,47 +28,57 @@ describe("Integrate", () => {
     const cases: ReadonlyArray<
       readonly [keyof typeof fx.quad, (x: number) => number, number, number]
     > = [
-      ["gauss", (x) => Math.exp((-x * x) / 2), -Infinity, Infinity],
-      ["sinlog", (x) => Math.sin(x) * Math.log(x), 0, Math.PI],
-      ["sqrt", (x) => 1 / Math.sqrt(x), 0, 1],
-      ["tail", (x) => Math.exp(-x) * x * x, 1, Infinity],
-      ["lower", (x) => 1 / (1 + x * x), -Infinity, 0],
-      ["osc", (x) => Math.cos(20 * x) * Math.exp(-x), 0, 3],
+      ["gauss", (value) => Math.exp((-value * value) / 2), -Infinity, Infinity],
+      ["sinlog", (value) => Math.sin(value) * Math.log(value), 0, Math.PI],
+      ["sqrt", (value) => 1 / Math.sqrt(value), 0, 1],
+      ["tail", (value) => Math.exp(-value) * value * value, 1, Infinity],
+      ["lower", (value) => 1 / (1 + value * value), -Infinity, 0],
+      ["osc", (value) => Math.cos(20 * value) * Math.exp(-value), 0, 3],
     ];
-    Array.forEach(cases, ([key, f, a, b]) =>
-      assertClose(assertSuccess(Integrate.quad(f, a, b, tight)).value, fx.quad[key], 1e-11, key),
+    Array.forEach(cases, ([key, transform, first, second]) =>
+      assertClose(
+        assertSuccess(Integrate.quad(transform, first, second, tight)).value,
+        fx.quad[key],
+        1e-11,
+        key,
+      ),
     );
   });
 
   it("quad reverses the sign for reversed limits and fails when it cannot converge", () => {
-    assertClose(assertSuccess(Integrate.quad((x) => x, 2, 0)).value, -2, 1e-14, "reversed");
-    assert.isTrue(Result.isFailure(Integrate.quad((x) => 1 / x, 0, 1, { limit: 50 })));
+    assertClose(assertSuccess(Integrate.quad((value) => value, 2, 0)).value, -2, 1e-14, "reversed");
+    assert.isTrue(Result.isFailure(Integrate.quad((value) => 1 / value, 0, 1, { limit: 50 })));
   });
 
   it("Gauss–Legendre and Gauss–Hermite rules match NumPy", () => {
-    Array.forEach(["1", "2", "5", "20", "64"] as const, (n) => {
-      const rule = Integrate.gaussLegendre(Number(n));
-      assertAll(rule.nodes, fx.legendre[n][0] ?? [], 1e-14, `legendre ${n} nodes`);
-      assertAll(rule.weights, fx.legendre[n][1] ?? [], 1e-13, `legendre ${n} weights`);
+    Array.forEach(["1", "2", "5", "20", "64"] as const, (name) => {
+      const rule = Integrate.gaussLegendre(Number(name));
+      assertAll(rule.nodes, fx.legendre[name][0] ?? [], 1e-14, `legendre ${name} nodes`);
+      assertAll(rule.weights, fx.legendre[name][1] ?? [], 1e-13, `legendre ${name} weights`);
     });
-    Array.forEach(["1", "2", "5", "20", "60"] as const, (n) => {
-      const rule = Integrate.gaussHermite(Number(n));
-      assertAll(rule.nodes, fx.hermite[n][0] ?? [], 1e-13, `hermite ${n} nodes`);
-      Array.forEach(fx.hermite[n][1] ?? [], (w, i) =>
-        assert.closeTo(rule.weights[i] ?? 0, w, 1e-12 * w, `hermite ${n} weight ${i}`),
+    Array.forEach(["1", "2", "5", "20", "60"] as const, (name) => {
+      const rule = Integrate.gaussHermite(Number(name));
+      assertAll(rule.nodes, fx.hermite[name][0] ?? [], 1e-13, `hermite ${name} nodes`);
+      Array.forEach(fx.hermite[name][1] ?? [], (weight, index) =>
+        assert.closeTo(
+          rule.weights[index] ?? 0,
+          weight,
+          1e-12 * weight,
+          `hermite ${name} weight ${index}`,
+        ),
       );
     });
   });
 
   it("rules integrate what they should exactly", () => {
     assertClose(
-      Integrate.legendre((x) => x ** 7 - x ** 2, -1, 3, 4),
+      Integrate.legendre((value) => value ** 7 - value ** 2, -1, 3, 4),
       (3 ** 8 - 1) / 8 - 28 / 3,
       1e-13,
       "degree 7",
     );
     assertClose(
-      Integrate.normalExpectation((x) => x ** 4, 1, 2),
+      Integrate.normalExpectation((value) => value ** 4, 1, 2),
       1 + 6 * 4 + 3 * 16,
       1e-13,
       "E[X⁴]",
@@ -77,7 +87,7 @@ describe("Integrate", () => {
 });
 
 describe("Interpolate", () => {
-  const evaluate = (f: Interpolate.Interpolant) => Array.map(fx.xq, f.at);
+  const evaluate = (interpolant: Interpolate.Interpolant) => Array.map(fx.xq, interpolant.at);
   it("linear matches np.interp", () =>
     assertAll(evaluate(Interpolate.linear(fx.x, fx.y)), fx.linear, 1e-14, "linear"));
 
@@ -109,22 +119,27 @@ describe("Interpolate", () => {
 describe("Fft", () => {
   it("matches NumPy for powers of two and other lengths", () =>
     Array.forEach(["fft1", "fft8", "fft12", "fft17", "fft64"] as const, (key) => {
-      const c = fx[key];
-      const f = Fft.forward(c.re, c.im);
-      assertAll(f.re, c.Fre, 1e-12, `${key} re`);
-      assertAll(f.im, c.Fim, 1e-12, `${key} im`);
-      const back = Fft.inverse(f.re, f.im);
-      assertAll(back.re, c.re, 1e-13, `${key} round trip re`);
-      assertAll(back.im, c.im, 1e-13, `${key} round trip im`);
+      const current = fx[key];
+      const complex = Fft.forward(current.re, current.im);
+      assertAll(complex.re, current.Fre, 1e-12, `${key} re`);
+      assertAll(complex.im, current.Fim, 1e-12, `${key} im`);
+      const back = Fft.inverse(complex.re, complex.im);
+      assertAll(back.re, current.re, 1e-13, `${key} round trip re`);
+      assertAll(back.im, current.im, 1e-13, `${key} round trip im`);
     }));
 
   it("real transforms match rfft and round-trip", () =>
     Array.forEach(["rfft10", "rfft16", "rfft7"] as const, (key) => {
-      const c = fx[key];
-      const f = Fft.realForward(c.x);
-      assertAll(f.re, c.re, 1e-12, `${key} re`);
-      assertAll(f.im, c.im, 1e-12, `${key} im`);
-      assertAll(Fft.realInverse(f.re, f.im, c.x.length), c.x, 1e-13, `${key} round trip`);
+      const current = fx[key];
+      const complex = Fft.realForward(current.x);
+      assertAll(complex.re, current.re, 1e-12, `${key} re`);
+      assertAll(complex.im, current.im, 1e-12, `${key} im`);
+      assertAll(
+        Fft.realInverse(complex.re, complex.im, current.x.length),
+        current.x,
+        1e-13,
+        `${key} round trip`,
+      );
     }));
 
   it("convolve matches np.convolve", () =>

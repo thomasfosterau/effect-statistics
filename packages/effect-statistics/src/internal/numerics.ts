@@ -19,32 +19,33 @@ interface Segment {
 }
 
 /** The 15-point Kronrod estimate over [a, b], with QUADPACK's error estimate from the embedded 7-point Gauss rule. */
-const kronrod15 = (f: (x: number) => number, a: number, b: number): Segment => {
-  const centre = (a + b) / 2;
-  const half = (b - a) / 2;
-  const fc = f(centre);
+const kronrod15 = (transform: (x: number) => number, first: number, second: number): Segment => {
+  const centre = (first + second) / 2;
+  const half = (second - first) / 2;
+  const fc = transform(centre);
   let kronrod = fc * WGK[7]!;
   let gauss = fc * WG[3]!;
   const values = new Float64Array(15);
   values[7] = fc;
-  for (let j = 0; j < 7; j++) {
-    const dx = half * XGK[j]!;
-    const f1 = f(centre - dx);
-    const f2 = f(centre + dx);
-    values[j] = f1;
-    values[14 - j] = f2;
-    kronrod += WGK[j]! * (f1 + f2);
-    if (j % 2 === 1) gauss += WG[(j - 1) / 2]! * (f1 + f2);
+  for (let column = 0; column < 7; column++) {
+    const dx = half * XGK[column]!;
+    const f1 = transform(centre - dx);
+    const f2 = transform(centre + dx);
+    values[column] = f1;
+    values[14 - column] = f2;
+    kronrod += WGK[column]! * (f1 + f2);
+    if (column % 2 === 1) gauss += WG[(column - 1) / 2]! * (f1 + f2);
   }
   const mean = kronrod / 2;
   let asc = WGK[7]! * Math.abs(fc - mean);
-  for (let j = 0; j < 7; j++) {
-    asc += WGK[j]! * (Math.abs(values[j]! - mean) + Math.abs(values[14 - j]! - mean));
+  for (let column = 0; column < 7; column++) {
+    asc +=
+      WGK[column]! * (Math.abs(values[column]! - mean) + Math.abs(values[14 - column]! - mean));
   }
   const resasc = asc * Math.abs(half);
   let error = Math.abs((kronrod - gauss) * half);
   if (resasc !== 0 && error !== 0) error = resasc * Math.min(1, (200 * error) / resasc) ** 1.5;
-  return { a, b, value: kronrod * half, error };
+  return { a: first, b: second, value: kronrod * half, error };
 };
 
 export interface Adaptive {
@@ -56,131 +57,136 @@ export interface Adaptive {
 
 /** Bisects the segment with the largest error until the total error meets the tolerance. */
 export const adaptive = (
-  f: (x: number) => number,
-  a: number,
-  b: number,
+  transform: (x: number) => number,
+  first: number,
+  second: number,
   absolute: number,
   relative: number,
   limit: number,
 ): Adaptive => {
-  const segments: Array<Segment> = [kronrod15(f, a, b)];
+  const segments: Array<Segment> = [kronrod15(transform, first, second)];
   for (;;) {
     let value = 0;
     let error = 0;
     let worst = 0;
-    for (let i = 0; i < segments.length; i++) {
-      value += segments[i]!.value;
-      error += segments[i]!.error;
-      if (segments[i]!.error > segments[worst]!.error) worst = i;
+    for (let row = 0; row < segments.length; row++) {
+      value += segments[row]!.value;
+      error += segments[row]!.error;
+      if (segments[row]!.error > segments[worst]!.error) worst = row;
     }
     if (error <= Math.max(absolute, relative * Math.abs(value)) || segments.length >= limit) {
       return { value, error, intervals: segments.length, converged: segments.length < limit };
     }
-    const s = segments[worst]!;
-    const mid = (s.a + s.b) / 2;
-    segments[worst] = kronrod15(f, s.a, mid);
-    segments.push(kronrod15(f, mid, s.b));
+    const segment = segments[worst]!;
+    const mid = (segment.a + segment.b) / 2;
+    segments[worst] = kronrod15(transform, segment.a, mid);
+    segments.push(kronrod15(transform, mid, segment.b));
   }
 };
 
 /** Gauss–Legendre nodes and weights on [−1, 1], by Newton's method on Pₙ. */
-export const legendre = (n: number): readonly [Float64Array, Float64Array] => {
-  const x = new Float64Array(n);
-  const w = new Float64Array(n);
-  for (let i = 0; i < Math.ceil(n / 2); i++) {
-    let z = Math.cos((Math.PI * (i + 0.75)) / (n + 0.5));
+export const legendre = (count: number): readonly [Float64Array, Float64Array] => {
+  const design = new Float64Array(count);
+  const weights = new Float64Array(count);
+  for (let row = 0; row < Math.ceil(count / 2); row++) {
+    let cosine = Math.cos((Math.PI * (row + 0.75)) / (count + 0.5));
     let derivative = 0;
     for (let iteration = 0; iteration < 100; iteration++) {
       let p1 = 1;
       let p2 = 0;
-      for (let j = 1; j <= n; j++) {
+      for (let column = 1; column <= count; column++) {
         const p3 = p2;
         p2 = p1;
-        p1 = ((2 * j - 1) * z * p2 - (j - 1) * p3) / j;
+        p1 = ((2 * column - 1) * cosine * p2 - (column - 1) * p3) / column;
       }
-      derivative = (n * (z * p1 - p2)) / (z * z - 1);
+      derivative = (count * (cosine * p1 - p2)) / (cosine * cosine - 1);
       const step = p1 / derivative;
-      z -= step;
+      cosine -= step;
       if (Math.abs(step) < 1e-16) break;
     }
-    if (n === 1) derivative = 1;
-    x[i] = -z;
-    x[n - 1 - i] = z;
-    w[i] = 2 / ((1 - z * z) * derivative * derivative);
-    w[n - 1 - i] = w[i]!;
+    if (count === 1) derivative = 1;
+    design[row] = -cosine;
+    design[count - 1 - row] = cosine;
+    weights[row] = 2 / ((1 - cosine * cosine) * derivative * derivative);
+    weights[count - 1 - row] = weights[row]!;
   }
-  return [x, w];
+  return [design, weights];
 };
 
 /** Gauss–Hermite nodes and weights for the weight e^(−x²), by Newton's method on the orthonormal Hermite functions. */
 // fallow-ignore-next-line complexity -- the initial guesses differ for the first few roots
-export const hermite = (n: number): readonly [Float64Array, Float64Array] => {
-  const x = new Float64Array(n);
-  const w = new Float64Array(n);
+export const hermite = (count: number): readonly [Float64Array, Float64Array] => {
+  const design = new Float64Array(count);
+  const weights = new Float64Array(count);
   const pim4 = 0.7511255444649425;
-  let z = 0;
-  for (let i = 0; i < Math.ceil(n / 2); i++) {
-    if (i === 0) z = Math.sqrt(2 * n + 1) - 1.85575 * (2 * n + 1) ** -0.16667;
-    else if (i === 1) z -= (1.14 * n ** 0.426) / z;
-    else if (i === 2) z = 1.86 * z - 0.86 * x[n - 1]!;
-    else if (i === 3) z = 1.91 * z - 0.91 * x[n - 2]!;
-    else z = 2 * z - x[n - i + 1]!;
+  let zScore = 0;
+  for (let row = 0; row < Math.ceil(count / 2); row++) {
+    if (row === 0) zScore = Math.sqrt(2 * count + 1) - 1.85575 * (2 * count + 1) ** -0.16667;
+    else if (row === 1) zScore -= (1.14 * count ** 0.426) / zScore;
+    else if (row === 2) zScore = 1.86 * zScore - 0.86 * design[count - 1]!;
+    else if (row === 3) zScore = 1.91 * zScore - 0.91 * design[count - 2]!;
+    else zScore = 2 * zScore - design[count - row + 1]!;
     let pp = 0;
     for (let iteration = 0; iteration < 100; iteration++) {
       let p1 = pim4;
       let p2 = 0;
-      for (let j = 1; j <= n; j++) {
+      for (let column = 1; column <= count; column++) {
         const p3 = p2;
         p2 = p1;
-        p1 = z * Math.sqrt(2 / j) * p2 - Math.sqrt((j - 1) / j) * p3;
+        p1 = zScore * Math.sqrt(2 / column) * p2 - Math.sqrt((column - 1) / column) * p3;
       }
-      pp = Math.sqrt(2 * n) * p2;
+      pp = Math.sqrt(2 * count) * p2;
       const step = p1 / pp;
-      z -= step;
-      if (Math.abs(step) <= 1e-15 * Math.max(1, Math.abs(z))) break;
+      zScore -= step;
+      if (Math.abs(step) <= 1e-15 * Math.max(1, Math.abs(zScore))) break;
     }
-    x[n - 1 - i] = z;
-    x[i] = -z;
-    w[i] = 2 / (pp * pp);
-    w[n - 1 - i] = w[i]!;
+    design[count - 1 - row] = zScore;
+    design[row] = -zScore;
+    weights[row] = 2 / (pp * pp);
+    weights[count - 1 - row] = weights[row]!;
   }
-  if (n % 2 === 1) x[(n - 1) / 2] = 0;
-  return [x, w];
+  if (count % 2 === 1) design[(count - 1) / 2] = 0;
+  return [design, weights];
 };
 
 /** The index of the knot interval for `t`, clamped to the end intervals so they extrapolate. */
-export const interval = (xs: ArrayLike<number>, t: number): number =>
-  Math.min(Math.max(upperBound(xs, t) - 1, 0), xs.length - 2);
+export const interval = (xs: ArrayLike<number>, statistic: number): number =>
+  Math.min(Math.max(upperBound(xs, statistic) - 1, 0), xs.length - 2);
 
 /** SciPy's PCHIP slopes: weighted harmonic means of the secants, zero at extrema, with its one-sided end rule. */
 // fallow-ignore-next-line complexity -- Fritsch–Butland's cases and the end rule as SciPy writes them
 export const pchipSlopes = (xs: ArrayLike<number>, ys: ArrayLike<number>): Float64Array => {
-  const n = xs.length;
-  const h = new Float64Array(n - 1);
-  const m = new Float64Array(n - 1);
-  for (let i = 0; i < n - 1; i++) {
-    h[i] = xs[i + 1]! - xs[i]!;
-    m[i] = (ys[i + 1]! - ys[i]!) / h[i]!;
+  const count = xs.length;
+  const hessian = new Float64Array(count - 1);
+  const matrix = new Float64Array(count - 1);
+  for (let row = 0; row < count - 1; row++) {
+    hessian[row] = xs[row + 1]! - xs[row]!;
+    matrix[row] = (ys[row + 1]! - ys[row]!) / hessian[row]!;
   }
-  const d = new Float64Array(n);
-  if (n === 2) return d.fill(m[0]!);
-  for (let k = 1; k < n - 1; k++) {
-    const m0 = m[k - 1]!;
-    const m1 = m[k]!;
+  const diagonal = new Float64Array(count);
+  if (count === 2) return diagonal.fill(matrix[0]!);
+  for (let inner = 1; inner < count - 1; inner++) {
+    const m0 = matrix[inner - 1]!;
+    const m1 = matrix[inner]!;
     if (m0 === 0 || m1 === 0 || Math.sign(m0) !== Math.sign(m1)) continue;
-    const w1 = 2 * h[k]! + h[k - 1]!;
-    const w2 = h[k]! + 2 * h[k - 1]!;
-    d[k] = (w1 + w2) / (w1 / m0 + w2 / m1);
+    const w1 = 2 * hessian[inner]! + hessian[inner - 1]!;
+    const w2 = hessian[inner]! + 2 * hessian[inner - 1]!;
+    diagonal[inner] = (w1 + w2) / (w1 / m0 + w2 / m1);
   }
   const edge = (h0: number, h1: number, m0: number, m1: number) => {
-    const e = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
-    if (Math.sign(e) !== Math.sign(m0)) return 0;
-    if (Math.sign(m0) !== Math.sign(m1) && Math.abs(e) > 3 * Math.abs(m0)) return 3 * m0;
-    return e;
+    const quotient = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
+    if (Math.sign(quotient) !== Math.sign(m0)) return 0;
+    if (Math.sign(m0) !== Math.sign(m1) && Math.abs(quotient) > 3 * Math.abs(m0)) return 3 * m0;
+    return quotient;
   };
-  d[0] = edge(h[0]!, h[1]!, m[0]!, m[1]!);
-  d[n - 1] = edge(h[n - 2]!, h[n - 3]!, m[n - 2]!, m[n - 3]!);
-  return d;
+  diagonal[0] = edge(hessian[0]!, hessian[1]!, matrix[0]!, matrix[1]!);
+  diagonal[count - 1] = edge(
+    hessian[count - 2]!,
+    hessian[count - 3]!,
+    matrix[count - 2]!,
+    matrix[count - 3]!,
+  );
+  return diagonal;
 };
 
 /** Second derivatives of the natural cubic spline through the points (tridiagonal, Thomas's algorithm). */
@@ -188,21 +194,22 @@ export const naturalSecondDerivatives = (
   xs: ArrayLike<number>,
   ys: ArrayLike<number>,
 ): Float64Array => {
-  const n = xs.length;
-  const m = new Float64Array(n);
-  if (n < 3) return m;
-  const c = new Float64Array(n);
-  const r = new Float64Array(n);
-  for (let i = 1; i < n - 1; i++) {
-    const h0 = xs[i]! - xs[i - 1]!;
-    const h1 = xs[i + 1]! - xs[i]!;
-    const rhs = 6 * ((ys[i + 1]! - ys[i]!) / h1 - (ys[i]! - ys[i - 1]!) / h0);
-    const diag = 2 * (h0 + h1) - h0 * c[i - 1]!;
-    c[i] = h1 / diag;
-    r[i] = (rhs - h0 * r[i - 1]!) / diag;
+  const count = xs.length;
+  const matrix = new Float64Array(count);
+  if (count < 3) return matrix;
+  const coefficients = new Float64Array(count);
+  const residuals = new Float64Array(count);
+  for (let row = 1; row < count - 1; row++) {
+    const h0 = xs[row]! - xs[row - 1]!;
+    const h1 = xs[row + 1]! - xs[row]!;
+    const rhs = 6 * ((ys[row + 1]! - ys[row]!) / h1 - (ys[row]! - ys[row - 1]!) / h0);
+    const diag = 2 * (h0 + h1) - h0 * coefficients[row - 1]!;
+    coefficients[row] = h1 / diag;
+    residuals[row] = (rhs - h0 * residuals[row - 1]!) / diag;
   }
-  for (let i = n - 2; i >= 1; i--) m[i] = r[i]! - c[i]! * m[i + 1]!;
-  return m;
+  for (let row = count - 2; row >= 1; row--)
+    matrix[row] = residuals[row]! - coefficients[row]! * matrix[row + 1]!;
+  return matrix;
 };
 
 /**
@@ -217,69 +224,84 @@ export const smoothingValues = (
   weights: ArrayLike<number>,
   lambda: number,
 ): Float64Array => {
-  const n = xs.length;
-  const g = Float64Array.from(ys);
-  if (n < 3) return g;
-  const k = n - 2;
-  const h = new Float64Array(n - 1);
-  for (let i = 0; i < n - 1; i++) h[i] = xs[i + 1]! - xs[i]!;
+  const count = xs.length;
+  const gradient = Float64Array.from(ys);
+  if (count < 3) return gradient;
+  const difference = count - 2;
+  const hessian = new Float64Array(count - 1);
+  for (let row = 0; row < count - 1; row++) hessian[row] = xs[row + 1]! - xs[row]!;
   // Column j of Q has entries at rows j, j + 1, j + 2.
-  const q0 = new Float64Array(k);
-  const q1 = new Float64Array(k);
-  const q2 = new Float64Array(k);
-  for (let j = 0; j < k; j++) {
-    q0[j] = 1 / h[j]!;
-    q1[j] = -1 / h[j]! - 1 / h[j + 1]!;
-    q2[j] = 1 / h[j + 1]!;
+  const q0 = new Float64Array(difference);
+  const q1 = new Float64Array(difference);
+  const q2 = new Float64Array(difference);
+  for (let column = 0; column < difference; column++) {
+    q0[column] = 1 / hessian[column]!;
+    q1[column] = -1 / hessian[column]! - 1 / hessian[column + 1]!;
+    q2[column] = 1 / hessian[column + 1]!;
   }
-  const iw = (i: number) => 1 / weights[i]!;
+  const iw = (row: number) => 1 / weights[row]!;
   // Bands of the symmetric matrix A = R + λQᵀW⁻¹Q: diagonal, first and second off-diagonals.
-  const a0 = new Float64Array(k);
-  const a1 = new Float64Array(k);
-  const a2 = new Float64Array(k);
-  const rhs = new Float64Array(k);
-  for (let j = 0; j < k; j++) {
-    a0[j] =
-      (h[j]! + h[j + 1]!) / 3 +
-      lambda * (q0[j]! ** 2 * iw(j) + q1[j]! ** 2 * iw(j + 1) + q2[j]! ** 2 * iw(j + 2));
-    if (j + 1 < k) {
-      a1[j] =
-        h[j + 1]! / 6 +
-        lambda * (q1[j]! * q0[j + 1]! * iw(j + 1) + q2[j]! * q1[j + 1]! * iw(j + 2));
+  const a0 = new Float64Array(difference);
+  const a1 = new Float64Array(difference);
+  const a2 = new Float64Array(difference);
+  const rhs = new Float64Array(difference);
+  for (let column = 0; column < difference; column++) {
+    a0[column] =
+      (hessian[column]! + hessian[column + 1]!) / 3 +
+      lambda *
+        (q0[column]! ** 2 * iw(column) +
+          q1[column]! ** 2 * iw(column + 1) +
+          q2[column]! ** 2 * iw(column + 2));
+    if (column + 1 < difference) {
+      a1[column] =
+        hessian[column + 1]! / 6 +
+        lambda *
+          (q1[column]! * q0[column + 1]! * iw(column + 1) +
+            q2[column]! * q1[column + 1]! * iw(column + 2));
     }
-    if (j + 2 < k) a2[j] = lambda * q2[j]! * q0[j + 2]! * iw(j + 2);
-    rhs[j] = q0[j]! * ys[j]! + q1[j]! * ys[j + 1]! + q2[j]! * ys[j + 2]!;
+    if (column + 2 < difference)
+      a2[column] = lambda * q2[column]! * q0[column + 2]! * iw(column + 2);
+    rhs[column] =
+      q0[column]! * ys[column]! + q1[column]! * ys[column + 1]! + q2[column]! * ys[column + 2]!;
   }
   // LDLᵀ with bandwidth 2.
-  const d = new Float64Array(k);
-  const l1 = new Float64Array(k);
-  const l2 = new Float64Array(k);
-  for (let j = 0; j < k; j++) {
-    const back1 = j >= 1 ? l1[j - 1]! : 0;
-    const back2 = j >= 2 ? l2[j - 2]! : 0;
-    d[j] =
-      a0[j]! - (j >= 1 ? back1 * back1 * d[j - 1]! : 0) - (j >= 2 ? back2 * back2 * d[j - 2]! : 0);
-    if (j + 1 < k) l1[j] = (a1[j]! - (j >= 1 ? l2[j - 1]! * back1 * d[j - 1]! : 0)) / d[j]!;
-    if (j + 2 < k) l2[j] = a2[j]! / d[j]!;
+  const diagonal = new Float64Array(difference);
+  const l1 = new Float64Array(difference);
+  const l2 = new Float64Array(difference);
+  for (let column = 0; column < difference; column++) {
+    const back1 = column >= 1 ? l1[column - 1]! : 0;
+    const back2 = column >= 2 ? l2[column - 2]! : 0;
+    diagonal[column] =
+      a0[column]! -
+      (column >= 1 ? back1 * back1 * diagonal[column - 1]! : 0) -
+      (column >= 2 ? back2 * back2 * diagonal[column - 2]! : 0);
+    if (column + 1 < difference)
+      l1[column] =
+        (a1[column]! - (column >= 1 ? l2[column - 1]! * back1 * diagonal[column - 1]! : 0)) /
+        diagonal[column]!;
+    if (column + 2 < difference) l2[column] = a2[column]! / diagonal[column]!;
   }
-  const gamma = new Float64Array(k);
-  for (let j = 0; j < k; j++) {
-    gamma[j] =
-      rhs[j]! -
-      (j >= 1 ? l1[j - 1]! * gamma[j - 1]! : 0) -
-      (j >= 2 ? l2[j - 2]! * gamma[j - 2]! : 0);
+  const gamma = new Float64Array(difference);
+  for (let column = 0; column < difference; column++) {
+    gamma[column] =
+      rhs[column]! -
+      (column >= 1 ? l1[column - 1]! * gamma[column - 1]! : 0) -
+      (column >= 2 ? l2[column - 2]! * gamma[column - 2]! : 0);
   }
-  for (let j = 0; j < k; j++) gamma[j] = gamma[j]! / d[j]!;
-  for (let j = k - 1; j >= 0; j--) {
-    gamma[j] =
-      gamma[j]! -
-      (j + 1 < k ? l1[j]! * gamma[j + 1]! : 0) -
-      (j + 2 < k ? l2[j]! * gamma[j + 2]! : 0);
+  for (let column = 0; column < difference; column++)
+    gamma[column] = gamma[column]! / diagonal[column]!;
+  for (let column = difference - 1; column >= 0; column--) {
+    gamma[column] =
+      gamma[column]! -
+      (column + 1 < difference ? l1[column]! * gamma[column + 1]! : 0) -
+      (column + 2 < difference ? l2[column]! * gamma[column + 2]! : 0);
   }
-  for (let j = 0; j < k; j++) {
-    g[j] = g[j]! - lambda * iw(j) * q0[j]! * gamma[j]!;
-    g[j + 1] = g[j + 1]! - lambda * iw(j + 1) * q1[j]! * gamma[j]!;
-    g[j + 2] = g[j + 2]! - lambda * iw(j + 2) * q2[j]! * gamma[j]!;
+  for (let column = 0; column < difference; column++) {
+    gradient[column] = gradient[column]! - lambda * iw(column) * q0[column]! * gamma[column]!;
+    gradient[column + 1] =
+      gradient[column + 1]! - lambda * iw(column + 1) * q1[column]! * gamma[column]!;
+    gradient[column + 2] =
+      gradient[column + 2]! - lambda * iw(column + 2) * q2[column]! * gamma[column]!;
   }
-  return g;
+  return gradient;
 };

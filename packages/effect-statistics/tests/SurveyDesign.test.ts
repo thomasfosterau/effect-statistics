@@ -14,12 +14,12 @@ const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  expected.forEach((e, i) =>
+  expected.forEach((exponent, index) =>
     assert.closeTo(
-      actual[i] ?? Number.NaN,
-      e,
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]`,
+      actual[index] ?? Number.NaN,
+      exponent,
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]`,
     ),
   );
 };
@@ -67,21 +67,28 @@ describe("SurveyDesign: linearisation", () => {
   });
 
   it("matches svyquantile's estimates and Woodruff intervals", () => {
-    const q = SurveyDesign.quantile(stratified, strat.api00, [0.25, 0.5, 0.75]);
-    assertClose(q.estimate, strat.quantile.estimate, 0, "quantile");
-    assertClose(q.lower, strat.quantile.lower, 0, "lower");
-    assertClose(q.upper, strat.quantile.upper, 0, "upper");
-    assertClose(q.standardError, strat.quantile.se, 1e-8, "standard error");
+    const quantiles = SurveyDesign.quantile(stratified, strat.api00, [0.25, 0.5, 0.75]);
+    assertClose(quantiles.estimate, strat.quantile.estimate, 0, "quantile");
+    assertClose(quantiles.lower, strat.quantile.lower, 0, "lower");
+    assertClose(quantiles.upper, strat.quantile.upper, 0, "upper");
+    assertClose(quantiles.standardError, strat.quantile.se, 1e-8, "standard error");
   });
 
   it("matches svyglm", () => {
-    const x = Linalg.fromRows(
-      strat.ell.map((e, i) => [1, e, strat.meals[i] ?? 0, strat.mobility[i] ?? 0]),
+    const rows = Linalg.fromRows(
+      strat.ell.map((ellEntry, index) => [
+        1,
+        ellEntry,
+        strat.meals[index] ?? 0,
+        strat.mobility[index] ?? 0,
+      ]),
     );
-    const gaussian = assertSuccess(SurveyDesign.glm(stratified, x, strat.api00));
+    const gaussian = assertSuccess(SurveyDesign.glm(stratified, rows, strat.api00));
     assertClose(gaussian.estimate, strat.gaussian.coefficients, 1e-8, "gaussian");
     assertClose(gaussian.standardError, strat.gaussian.se, 1e-6, "gaussian standard error");
-    const x2 = Linalg.fromRows(strat.ell.map((e, i) => [1, e, strat.meals[i] ?? 0]));
+    const x2 = Linalg.fromRows(
+      strat.ell.map((ellEntry, index) => [1, ellEntry, strat.meals[index] ?? 0]),
+    );
     const binomial = assertSuccess(
       SurveyDesign.glm(stratified, x2, strat.schwide, { family: "binomial" }),
     );
@@ -92,7 +99,9 @@ describe("SurveyDesign: linearisation", () => {
       1e-6,
       "quasibinomial standard error",
     );
-    const x3 = Linalg.fromRows(clus.ell.map((e, i) => [1, e, clus.meals[i] ?? 0]));
+    const x3 = Linalg.fromRows(
+      clus.ell.map((ellEntry, index) => [1, ellEntry, clus.meals[index] ?? 0]),
+    );
     const clusteredFit = assertSuccess(SurveyDesign.glm(clustered, x3, clus.api00));
     assertClose(clusteredFit.standardError, clus.gaussian.se, 1e-6, "clustered standard error");
   });
@@ -160,13 +169,19 @@ describe("SurveyDesign: replicate weights", () => {
 
   it("refits a GLM per replicate", () => {
     const jk1 = SurveyDesign.replicate(clustered, { type: "jk1" });
-    const x = Linalg.fromRows(clus.ell.map((e, i) => [1, e, clus.meals[i] ?? 0]));
-    const fit = assertSuccess(SurveyDesign.glm(jk1, x, clus.api00));
+    const rows = Linalg.fromRows(
+      clus.ell.map((ellEntry, index) => [1, ellEntry, clus.meals[index] ?? 0]),
+    );
+    const fit = assertSuccess(SurveyDesign.glm(jk1, rows, clus.api00));
     assertClose(fit.estimate, clus.gaussian.coefficients, 1e-8, "coefficients");
     // The jackknife and linearisation agree to within the jackknife's own noise.
-    fit.standardError.forEach((se, i) => assert.closeTo(se / (clus.gaussian.se[i] ?? 1), 1, 0.25));
+    fit.standardError.forEach((se, index) =>
+      assert.closeTo(se / (clus.gaussian.se[index] ?? 1), 1, 0.25),
+    );
   });
 });
 
 const transpose = (rows: ReadonlyArray<ReadonlyArray<number>>) =>
-  globalThis.Array.from({ length: rows[0]?.length ?? 0 }, (_, j) => rows.map((row) => row[j] ?? 0));
+  globalThis.Array.from({ length: rows[0]?.length ?? 0 }, (_, innerIndex) =>
+    rows.map((row) => row[innerIndex] ?? 0),
+  );

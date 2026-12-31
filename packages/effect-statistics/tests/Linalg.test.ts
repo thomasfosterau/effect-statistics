@@ -15,13 +15,17 @@ import { seeded } from "./helpers/source.ts";
 const EPS = 2.220446049250313e-16;
 
 /** `max |a − b|` over two equal-length arrays. */
-const maxDiff = (a: ArrayLike<number>, b: ArrayLike<number>) =>
-  Array.reduce(globalThis.Array.from(a), 0, (m, x, i) =>
-    Math.max(m, Math.abs(x - (b[i] ?? Number.NaN))),
+const maxDiff = (left: ArrayLike<number>, right: ArrayLike<number>) =>
+  Array.reduce(globalThis.Array.from(left), 0, (total, blockStart, index) =>
+    Math.max(total, Math.abs(blockStart - (right[index] ?? Number.NaN))),
   );
 
-const assertNear = (a: ArrayLike<number>, b: ArrayLike<number>, tolerance: number, label: string) =>
-  assert.isAtMost(maxDiff(a, b), tolerance, label);
+const assertNear = (
+  matrix: ArrayLike<number>,
+  rightHandSide: ArrayLike<number>,
+  tolerance: number,
+  label: string,
+) => assert.isAtMost(maxDiff(matrix, rightHandSide), tolerance, label);
 
 const flat = (rows: ReadonlyArray<ReadonlyArray<number>>) => rows.flat();
 
@@ -34,40 +38,40 @@ const random = (rows: number, cols: number, seed: number) => {
   );
 };
 
-const symmetricPositiveDefinite = (n: number, seed: number) => {
-  const a = random(n, n, seed);
-  const m = Linalg.multiply(a, Linalg.transpose(a));
+const symmetricPositiveDefinite = (columns: number, seed: number) => {
+  const firstMatrix = random(columns, columns, seed);
+  const secondMatrix = Linalg.multiply(firstMatrix, Linalg.transpose(firstMatrix));
   return Linalg.make(
-    n,
-    n,
-    m.data.map((v, k) => (k % (n + 1) === 0 ? v + 0.5 : v)),
+    columns,
+    columns,
+    secondMatrix.data.map((datum, index) => (index % (columns + 1) === 0 ? datum + 0.5 : datum)),
   );
 };
 
 describe("Linalg", () => {
   it("solves, inverts and takes determinants as NumPy does, to the condition number", () =>
     Array.forEach(fixtures.square, (fixture) => {
-      const a = Linalg.fromRows(fixture.a);
+      const rows = Linalg.fromRows(fixture.a);
       const tolerance = 64 * EPS * fixture.cond;
-      const x = assertSuccess(Linalg.solve(a, fixture.b));
+      const firstAssertSuccessResult = assertSuccess(Linalg.solve(rows, fixture.b));
       assertNear(
-        x,
+        firstAssertSuccessResult,
         fixture.x,
         tolerance * Math.max(1, ...fixture.x.map(Math.abs)),
         `${fixture.name} solve`,
       );
-      const inverse = assertSuccess(Linalg.inverse(a));
+      const inverse = assertSuccess(Linalg.inverse(rows));
       assertNear(
         inverse.data,
         flat(fixture.inverse),
         tolerance * Math.max(1, ...flat(fixture.inverse).map(Math.abs)),
         `${fixture.name} inverse`,
       );
-      assert.closeTo(Linalg.determinant(a) / fixture.det, 1, tolerance, `${fixture.name} det`);
-      const f = assertSuccess(Linalg.lu(a));
-      assert.closeTo(f.determinant / fixture.det, 1, tolerance);
+      assert.closeTo(Linalg.determinant(rows) / fixture.det, 1, tolerance, `${fixture.name} det`);
+      const secondAssertSuccessResult = assertSuccess(Linalg.lu(rows));
+      assert.closeTo(secondAssertSuccessResult.determinant / fixture.det, 1, tolerance);
       assertNear(
-        f.solve(fixture.b),
+        secondAssertSuccessResult.solve(fixture.b),
         fixture.x,
         tolerance * Math.max(1, ...fixture.x.map(Math.abs)),
         `${fixture.name} lu.solve`,
@@ -87,19 +91,26 @@ describe("Linalg", () => {
         [17, 33, 21],
         [40, 40, 40],
       ] as const,
-      ([m, k, n]) => {
-        const a = random(m, k, m + 10 * k);
-        const b = random(k, n, n + 10 * k);
-        const expected = Float64Array.from({ length: m * n }, (_, ij) => {
-          const i = Math.floor(ij / n);
-          const j = ij % n;
+      ([rows, inner, columns]) => {
+        const firstMatrix = random(rows, inner, rows + 10 * inner);
+        const secondMatrix = random(inner, columns, columns + 10 * inner);
+        const expected = Float64Array.from({ length: rows * columns }, (_, ij) => {
+          const whole = Math.floor(ij / columns);
+          const remainder = ij % columns;
           return Array.reduce(
-            Array.range(0, k - 1),
+            Array.range(0, inner - 1),
             0,
-            (s, p) => s + (a.data[i * k + p] ?? 0) * (b.data[p * n + j] ?? 0),
+            (total, value) =>
+              total +
+              (firstMatrix.data[whole * inner + value] ?? 0) *
+                (secondMatrix.data[value * columns + remainder] ?? 0),
           );
         });
-        assert.deepStrictEqual(Linalg.multiply(a, b).data, expected, `${m} × ${k} by ${k} × ${n}`);
+        assert.deepStrictEqual(
+          Linalg.multiply(firstMatrix, secondMatrix).data,
+          expected,
+          `${rows} × ${inner} by ${inner} × ${columns}`,
+        );
       },
     ));
 
@@ -113,57 +124,86 @@ describe("Linalg", () => {
     assertExactEigen());
 
   it("decompositions reconstruct their input", () =>
-    Array.forEach([2, 5, 17, 40], (n, i) => {
-      const a = random(n, n, 100 + i);
-      const f = assertSuccess(Linalg.lu(a));
+    Array.forEach([2, 5, 17, 40], (columns, index) => {
+      const firstMatrix = random(columns, columns, 100 + index);
+      const assertSuccessResult = assertSuccess(Linalg.lu(firstMatrix));
       const pa = Linalg.make(
-        n,
-        n,
+        columns,
+        columns,
         Float64Array.from(
-          { length: n * n },
-          (_, k) => a.data[(f.permutation[Math.floor(k / n)] ?? 0) * n + (k % n)] ?? 0,
+          { length: columns * columns },
+          (_, inner) =>
+            firstMatrix.data[
+              (assertSuccessResult.permutation[Math.floor(inner / columns)] ?? 0) * columns +
+                (inner % columns)
+            ] ?? 0,
         ),
       );
-      assertNear(Linalg.multiply(f.lower, f.upper).data, pa.data, 1e3 * n * EPS, `LU ${n}`);
-
-      const spd = symmetricPositiveDefinite(n, 200 + i);
-      const c = assertSuccess(Linalg.cholesky(spd));
       assertNear(
-        Linalg.multiply(c.lower, Linalg.transpose(c.lower)).data,
-        spd.data,
-        1e3 * n * EPS,
-        `Cholesky ${n}`,
+        Linalg.multiply(assertSuccessResult.lower, assertSuccessResult.upper).data,
+        pa.data,
+        1e3 * columns * EPS,
+        `LU ${columns}`,
       );
-      const b = globalThis.Array.from({ length: n }, (_, k) => k - n / 2);
-      assertNear(Linalg.multiplyVector(spd, c.solve(b)), b, 1e6 * n * EPS, `Cholesky solve ${n}`);
 
-      const tall = random(n + 3, n, 300 + i);
-      const { q, r } = Linalg.qr(tall);
-      assertNear(Linalg.multiply(q, r).data, tall.data, 1e3 * n * EPS, `QR ${n}`);
+      const spd = symmetricPositiveDefinite(columns, 200 + index);
+      const cholesky = assertSuccess(Linalg.cholesky(spd));
       assertNear(
-        Linalg.multiply(Linalg.transpose(q), q).data,
-        Linalg.identity(n).data,
-        1e3 * n * EPS,
-        `QᵀQ ${n}`,
+        Linalg.multiply(cholesky.lower, Linalg.transpose(cholesky.lower)).data,
+        spd.data,
+        1e3 * columns * EPS,
+        `Cholesky ${columns}`,
+      );
+      const rightStart = globalThis.Array.from(
+        { length: columns },
+        (_, inner) => inner - columns / 2,
+      );
+      assertNear(
+        Linalg.multiplyVector(spd, cholesky.solve(rightStart)),
+        rightStart,
+        1e6 * columns * EPS,
+        `Cholesky solve ${columns}`,
+      );
+
+      const tall = random(columns + 3, columns, 300 + index);
+      const { q: secondMatrix, r: thirdMatrix } = Linalg.qr(tall);
+      assertNear(
+        Linalg.multiply(secondMatrix, thirdMatrix).data,
+        tall.data,
+        1e3 * columns * EPS,
+        `QR ${columns}`,
+      );
+      assertNear(
+        Linalg.multiply(Linalg.transpose(secondMatrix), secondMatrix).data,
+        Linalg.identity(columns).data,
+        1e3 * columns * EPS,
+        `QᵀQ ${columns}`,
       );
       assert.isTrue(
-        Array.every(Linalg.toRows(r), (row, k) => row.slice(0, k).every((v) => v === 0)),
+        Array.every(Linalg.toRows(thirdMatrix), (row, inner) =>
+          row.slice(0, inner).every((vectorStart) => vectorStart === 0),
+        ),
       );
 
-      const e = Linalg.eigenSymmetric(spd);
-      const v = e.vectors;
+      const eigen = Linalg.eigenSymmetric(spd);
+      const vectors = eigen.vectors;
       const vlvt = Linalg.multiply(
-        Linalg.multiply(v, Linalg.diagonal(e.values)),
-        Linalg.transpose(v),
+        Linalg.multiply(vectors, Linalg.diagonal(eigen.values)),
+        Linalg.transpose(vectors),
       );
-      assertNear(vlvt.data, spd.data, 1e4 * n * EPS, `eigen ${n}`);
+      assertNear(vlvt.data, spd.data, 1e4 * columns * EPS, `eigen ${columns}`);
       assert.isTrue(
         Array.every(
-          globalThis.Array.from(e.values),
-          (x, k) => k === 0 || x >= (e.values[k - 1] ?? -Infinity),
+          globalThis.Array.from(eigen.values),
+          (blockStart, inner) =>
+            inner === 0 || blockStart >= (eigen.values[inner - 1] ?? -Infinity),
         ),
       );
-      assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(spd), e.values, `eigenvalues ${n}`);
+      assert.deepStrictEqual(
+        Linalg.eigenvaluesSymmetric(spd),
+        eigen.values,
+        `eigenvalues ${columns}`,
+      );
     }));
 
   it("decomposes already-tridiagonal, diagonal and repeated-eigenvalue matrices", () =>
@@ -184,39 +224,42 @@ describe("Linalg", () => {
           [1, 1, 1],
         ]),
       ],
-      (a) => {
-        const e = Linalg.eigenSymmetric(a);
-        const v = e.vectors;
+      (matrix) => {
+        const eigen = Linalg.eigenSymmetric(matrix);
+        const vectors = eigen.vectors;
         assertNear(
-          Linalg.multiply(Linalg.multiply(v, Linalg.diagonal(e.values)), Linalg.transpose(v)).data,
-          a.data,
+          Linalg.multiply(
+            Linalg.multiply(vectors, Linalg.diagonal(eigen.values)),
+            Linalg.transpose(vectors),
+          ).data,
+          matrix.data,
           1e-14,
-          `${a.rows} × ${a.rows}`,
+          `${matrix.rows} × ${matrix.rows}`,
         );
         assertNear(
-          Linalg.multiply(Linalg.transpose(v), v).data,
-          Linalg.identity(a.rows).data,
+          Linalg.multiply(Linalg.transpose(vectors), vectors).data,
+          Linalg.identity(matrix.rows).data,
           1e-14,
-          `VᵀV ${a.rows}`,
+          `VᵀV ${matrix.rows}`,
         );
-        assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(a), e.values);
+        assert.deepStrictEqual(Linalg.eigenvaluesSymmetric(matrix), eigen.values);
       },
     ));
 
   it("symmetric factorisations match NumPy", () =>
     Array.forEach(fixtures.spd, (fixture) => {
-      const a = Linalg.fromRows(fixture.a);
-      const c = assertSuccess(Linalg.cholesky(a));
-      assertNear(c.lower.data, flat(fixture.cholesky), 1e-12, `${fixture.name} Cholesky`);
-      assert.closeTo(c.logDeterminant, fixture.logDet, 1e-10);
+      const rows = Linalg.fromRows(fixture.a);
+      const cholesky = assertSuccess(Linalg.cholesky(rows));
+      assertNear(cholesky.lower.data, flat(fixture.cholesky), 1e-12, `${fixture.name} Cholesky`);
+      assert.closeTo(cholesky.logDeterminant, fixture.logDet, 1e-10);
       assertNear(
-        Linalg.eigenSymmetric(a).values,
+        Linalg.eigenSymmetric(rows).values,
         fixture.values,
         1e-13 * Math.max(...fixture.values),
         `${fixture.name} eigenvalues`,
       );
       assertNear(
-        Linalg.eigenvaluesSymmetric(a),
+        Linalg.eigenvaluesSymmetric(rows),
         fixture.values,
         1e-13 * Math.max(...fixture.values),
         `${fixture.name} eigenvalues only`,

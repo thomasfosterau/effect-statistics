@@ -48,18 +48,20 @@ export interface QuadOptions {
 }
 
 const mapInfinite = (
-  f: (x: number) => number,
-  a: number,
-  b: number,
+  transform: (x: number) => number,
+  first: number,
+  second: number,
 ): readonly [(t: number) => number, number, number] => {
-  const lowerInfinite = a === Number.NEGATIVE_INFINITY;
-  const upperInfinite = b === Number.POSITIVE_INFINITY;
+  const lowerInfinite = first === Number.NEGATIVE_INFINITY;
+  const upperInfinite = second === Number.POSITIVE_INFINITY;
   if (lowerInfinite && upperInfinite) {
     // x = t / (1 − t²) on (−1, 1).
     return [
-      (t) => {
-        const s = 1 - t * t;
-        return s <= 0 ? 0 : (f(t / s) * (1 + t * t)) / (s * s);
+      (point) => {
+        const difference = 1 - point * point;
+        return difference <= 0
+          ? 0
+          : (transform(point / difference) * (1 + point * point)) / (difference * difference);
       },
       -1,
       1,
@@ -67,18 +69,20 @@ const mapInfinite = (
   }
   // x = a + t / (1 − t) (or b − …) on [0, 1).
   if (upperInfinite || lowerInfinite) {
-    const end = upperInfinite ? a : b;
+    const end = upperInfinite ? first : second;
     const direction = upperInfinite ? 1 : -1;
     return [
-      (t) => {
-        const s = 1 - t;
-        return s <= 0 ? 0 : f(end + (direction * t) / s) / (s * s);
+      (point) => {
+        const difference = 1 - point;
+        return difference <= 0
+          ? 0
+          : transform(end + (direction * point) / difference) / (difference * difference);
       },
       0,
       1,
     ];
   }
-  return [f, a, b];
+  return [transform, first, second];
 };
 
 /**
@@ -100,17 +104,21 @@ const mapInfinite = (
  * @since 0.3.0
  */
 export const quad = (
-  f: (x: number) => number,
-  a: number,
-  b: number,
+  transform: (x: number) => number,
+  first: number,
+  second: number,
   options: QuadOptions = {},
 ): Result.Result<Quadrature, NotConvergedError> => {
-  if (a === b) return Result.succeed({ value: 0, error: 0, intervals: 0 });
-  if (a > b) return Result.map(quad(f, b, a, options), (q) => ({ ...q, value: -q.value }));
-  const [g, lo, hi] = mapInfinite(f, a, b);
+  if (first === second) return Result.succeed({ value: 0, error: 0, intervals: 0 });
+  if (first > second)
+    return Result.map(quad(transform, second, first, options), (quadrature) => ({
+      ...quadrature,
+      value: -quadrature.value,
+    }));
+  const [next, lo, hi] = mapInfinite(transform, first, second);
   const limit = options.limit ?? 500;
   const run = Kernel.adaptive(
-    g,
+    next,
     lo,
     hi,
     options.absolute ?? 1.49e-8,
@@ -154,8 +162,8 @@ export interface Rule {
  * @category rules
  * @since 0.3.0
  */
-export const gaussLegendre = (n: number): Rule => {
-  const [nodes, weights] = Kernel.legendre(n);
+export const gaussLegendre = (count: number): Rule => {
+  const [nodes, weights] = Kernel.legendre(count);
   return { nodes, weights };
 };
 
@@ -173,13 +181,13 @@ export const gaussLegendre = (n: number): Rule => {
  * @category rules
  * @since 0.3.0
  */
-export const gaussHermite = (n: number): Rule => {
-  const [nodes, weights] = Kernel.hermite(n);
+export const gaussHermite = (count: number): Rule => {
+  const [nodes, weights] = Kernel.hermite(count);
   return { nodes, weights };
 };
 
 /**
- * ∫ f from `a` to `b` with the n-point Gauss–Legendre rule: exact for
+ * ∫ f from `first` to `second` with the n-point Gauss–Legendre rule: exact for
  * polynomials of degree below 2n, and fast for smooth integrands.
  *
  * @example
@@ -192,16 +200,22 @@ export const gaussHermite = (n: number): Rule => {
  * @category rules
  * @since 0.3.0
  */
-export const legendre = (f: (x: number) => number, a: number, b: number, n = 20): number => {
-  const rule = gaussLegendre(n);
-  const half = (b - a) / 2;
-  const centre = (a + b) / 2;
+export const legendre = (
+  transform: (x: number) => number,
+  first: number,
+  second: number,
+  count = 20,
+): number => {
+  const rule = gaussLegendre(count);
+  const half = (second - first) / 2;
+  const centre = (first + second) / 2;
   return (
     half *
     Array.reduce(
       globalThis.Array.from(rule.nodes),
       0,
-      (s, x, i) => s + (rule.weights[i] ?? 0) * f(centre + half * x),
+      (total, value, index) =>
+        total + (rule.weights[index] ?? 0) * transform(centre + half * value),
     )
   );
 };
@@ -220,13 +234,19 @@ export const legendre = (f: (x: number) => number, a: number, b: number, n = 20)
  * @category rules
  * @since 0.3.0
  */
-export const normalExpectation = (f: (x: number) => number, mean = 0, sd = 1, n = 20): number => {
-  const rule = gaussHermite(n);
+export const normalExpectation = (
+  transform: (x: number) => number,
+  mean = 0,
+  sd = 1,
+  count = 20,
+): number => {
+  const rule = gaussHermite(count);
   return (
     Array.reduce(
       globalThis.Array.from(rule.nodes),
       0,
-      (s, x, i) => s + (rule.weights[i] ?? 0) * f(mean + Math.SQRT2 * sd * x),
+      (total, value, index) =>
+        total + (rule.weights[index] ?? 0) * transform(mean + Math.SQRT2 * sd * value),
     ) / Math.sqrt(Math.PI)
   );
 };

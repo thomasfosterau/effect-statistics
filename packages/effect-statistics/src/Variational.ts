@@ -108,23 +108,28 @@ const require = (condition: boolean, reason: string): void => {
 
 const approximation = (
   logDensity: GradientLogDensity,
-  q: Kernel.Normal,
+  normal: Kernel.Normal,
   options: VariationalOptions,
 ): Approximation => {
-  const d = q.mean.length;
-  const n = options.draws ?? 1000;
-  const z = new Float64Array(d);
-  const data = new Float64Array(n * d);
-  Array.forEach(Array.range(0, n - 1), (i) =>
-    Kernel.drawNormal(q, options.source, z, data.subarray(i * d, (i + 1) * d)),
+  const length = normal.mean.length;
+  const draws = options.draws ?? 1000;
+  const standard = new Float64Array(length);
+  const data = new Float64Array(draws * length);
+  Array.forEach(Array.range(0, draws - 1), (row) =>
+    Kernel.drawNormal(
+      normal,
+      options.source,
+      standard,
+      data.subarray(row * length, (row + 1) * length),
+    ),
   );
-  const factor = Linalg.make(d, d, q.factor);
+  const factor = Linalg.make(length, length, normal.factor);
   return {
-    mean: q.mean,
+    mean: normal.mean,
     covariance: Linalg.multiply(factor, Linalg.transpose(factor)),
     factor,
-    elbo: Kernel.elbo(logDensity, q, options.elboDraws ?? 1000, options.source),
-    draws: Draws.make(1, n, options.parameters, data),
+    elbo: Kernel.elbo(logDensity, normal, options.elboDraws ?? 1000, options.source),
+    draws: Draws.make(1, draws, options.parameters, data),
   };
 };
 
@@ -163,7 +168,7 @@ export const advi = (
   options: AdviOptions,
 ): Approximation => {
   require(options.parameters.length === start.length, `needs ${start.length} parameter names`);
-  const q = Kernel.advi(
+  const normal = Kernel.advi(
     logDensity,
     Float64Array.from(start),
     {
@@ -174,7 +179,7 @@ export const advi = (
     },
     options.source,
   );
-  return approximation(logDensity, q, options);
+  return approximation(logDensity, normal, options);
 };
 
 /**
@@ -253,8 +258,10 @@ export const pathfinder = (
     },
     options.source,
   );
-  const best = Array.reduce(points, Option.none<Kernel.PathPoint>(), (b, p) =>
-    Option.isSome(b) && !(p.elbo > b.value.elbo) ? b : Option.some(p),
+  const best = Array.reduce(points, Option.none<Kernel.PathPoint>(), (accumulated, point) =>
+    Option.isSome(accumulated) && !(point.elbo > accumulated.value.elbo)
+      ? accumulated
+      : Option.some(point),
   );
   if (Option.isNone(best)) throw new VariationalError({ reason: "L-BFGS formed no approximation" });
   return {

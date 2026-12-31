@@ -110,39 +110,43 @@ export class NoConvergenceError extends Schema.TaggedError<
 }
 
 const bracketed = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
 ): Result.Result<void, NotBracketedError> => {
-  const fl = f(lower);
-  const fu = f(upper);
+  const fl = transform(lower);
+  const fu = transform(upper);
   return fl === 0 || fu === 0 || Math.sign(fl) !== Math.sign(fu)
     ? Result.void
     : Result.fail(new NotBracketedError({ lower, upper }));
 };
 
 const report = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   method: string,
   outcome: Search.Iterated,
 ): Result.Result<Root, NoConvergenceError> =>
   outcome.converged
-    ? Result.succeed({ root: outcome.x, value: f(outcome.x), iterations: outcome.iterations })
+    ? Result.succeed({
+        root: outcome.x,
+        value: transform(outcome.x),
+        iterations: outcome.iterations,
+      })
     : Result.fail(
         new NoConvergenceError({ method, iterations: outcome.iterations, last: outcome.x }),
       );
 
 const bracketedSearch = (
   method: string,
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
   search: () => Search.Iterated,
 ): Result.Result<Root, NotBracketedError | NoConvergenceError> =>
-  Result.flatMap(bracketed(f, lower, upper), () => report(f, method, search()));
+  Result.flatMap(bracketed(transform, lower, upper), () => report(transform, method, search()));
 
 /**
- * A root of `f` in `[lower, upper]` by bisection: slow (one bit per step) but
+ * A root of `transform` in `[lower, upper]` by bisection: slow (one bit per step) but
  * certain once the ends differ in sign.
  *
  * @example
@@ -157,13 +161,19 @@ const bracketedSearch = (
  * @since 0.2.0
  */
 export const bisection = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
   options: Options = {},
 ): Result.Result<Root, NotBracketedError | NoConvergenceError> =>
-  bracketedSearch("bisection", f, lower, upper, () =>
-    Search.bisection(f, lower, upper, options.tolerance ?? 1e-12, options.maxIterations ?? 200),
+  bracketedSearch("bisection", transform, lower, upper, () =>
+    Search.bisection(
+      transform,
+      lower,
+      upper,
+      options.tolerance ?? 1e-12,
+      options.maxIterations ?? 200,
+    ),
   );
 
 /**
@@ -183,14 +193,14 @@ export const bisection = (
  * @since 0.2.0
  */
 export const brent = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
   options: Options = {},
 ): Result.Result<Root, NotBracketedError | NoConvergenceError> =>
-  bracketedSearch("brent", f, lower, upper, () => {
+  bracketedSearch("brent", transform, lower, upper, () => {
     const outcome = Special.brent(
-      f,
+      transform,
       lower,
       upper,
       options.tolerance ?? 1e-12,
@@ -200,7 +210,7 @@ export const brent = (
   });
 
 /**
- * A fixed point `x = g(x)` by iterating from `start`: converges when `g` is a
+ * A fixed point `x = g(x)` by iterating from `start`: converges when `next` is a
  * contraction near the fixed point.
  *
  * @example
@@ -215,12 +225,12 @@ export const brent = (
  * @since 0.2.0
  */
 export const fixedPoint = (
-  g: (x: number) => number,
+  next: (x: number) => number,
   start: number,
   options: Options = {},
 ): Result.Result<Root, NoConvergenceError> =>
   report(
-    (x) => g(x) - x,
+    (value) => next(value) - value,
     "fixedPoint",
-    Search.fixedPoint(g, start, options.tolerance ?? 1e-12, options.maxIterations ?? 1000),
+    Search.fixedPoint(next, start, options.tolerance ?? 1e-12, options.maxIterations ?? 1000),
   );

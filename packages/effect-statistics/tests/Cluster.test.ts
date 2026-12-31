@@ -10,27 +10,32 @@ import { seeded } from "./helpers/source.ts";
 const { sklearn } = fixtures;
 const iris = Linalg.fromRows(sklearn.x);
 
-/** The least within sum of squares over every split of sorted `xs` into `k` runs, by the O(k n²) recurrence. */
-const bruteForce = (xs: ReadonlyArray<number>, k: number): number => {
-  const sorted = Array.sort(xs, (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0));
-  const ssq = (j: number, i: number) => {
-    const run = sorted.slice(j, i + 1);
-    const mean = Array.reduce(run, 0, (s, v) => s + v) / run.length;
-    return Array.reduce(run, 0, (s, v) => s + (v - mean) ** 2);
+/** The least within sum of squares over every split of sorted `xs` into `component` runs, by the O(k n²) recurrence. */
+const bruteForce = (xs: ReadonlyArray<number>, component: number): number => {
+  const sorted = Array.sort(xs, (left: number, right: number) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  const ssq = (column: number, row: number) => {
+    const run = sorted.slice(column, row + 1);
+    const mean = Array.reduce(run, 0, (total, variance) => total + variance) / run.length;
+    return Array.reduce(run, 0, (total, variance) => total + (variance - mean) ** 2);
   };
-  const n = sorted.length;
-  const first = Array.makeBy(n, (i) => ssq(0, i));
-  if (k === 1) return first[n - 1] ?? Number.NaN;
-  const last = Array.reduce(Array.range(1, k - 1), first, (previous, c) =>
-    Array.makeBy(n, (i) =>
-      i < c
+  const count = sorted.length;
+  const first = Array.makeBy(count, (row) => ssq(0, row));
+  if (component === 1) return first[count - 1] ?? Number.NaN;
+  const last = Array.reduce(Array.range(1, component - 1), first, (previous, code) =>
+    Array.makeBy(count, (row) =>
+      row < code
         ? Number.POSITIVE_INFINITY
         : Math.min(
-            ...Array.makeBy(i - c + 1, (t) => (previous[c + t - 1] ?? Number.NaN) + ssq(c + t, i)),
+            ...Array.makeBy(
+              row - code + 1,
+              (index) => (previous[code + index - 1] ?? Number.NaN) + ssq(code + index, row),
+            ),
           ),
     ),
   );
-  return last[n - 1] ?? Number.NaN;
+  return last[count - 1] ?? Number.NaN;
 };
 
 describe("Cluster.kMeans", () => {
@@ -55,7 +60,7 @@ describe("Cluster.kMeans", () => {
     const fit = assertSuccess(Cluster.kMeans(iris, 3, { source: seeded(7), restarts: 20 }));
     assertClose([fit.inertia], [sklearn.kmeansBest], 1e-10, "inertia");
     assert.strictEqual(
-      Array.reduce(globalThis.Array.from(fit.sizes), 0, (s, v) => s + v),
+      Array.reduce(globalThis.Array.from(fit.sizes), 0, (total, variance) => total + variance),
       150,
     );
   });
@@ -79,11 +84,15 @@ describe("Cluster.ckmeans", () => {
 
   it("is optimal against the exhaustive recurrence", () => {
     const source = seeded(11);
-    Array.forEach(Array.range(1, 6), (k) => {
-      const xs = Array.makeBy(60, (i) => (i % 3) * 4 + source.nextDouble() ** 2 * 5);
-      const fit = Cluster.ckmeans(xs, k);
-      const total = Array.reduce(globalThis.Array.from(fit.withinSumOfSquares), 0, (s, v) => s + v);
-      assertClose([total], [bruteForce(xs, k)], 1e-10, `k = ${k}`);
+    Array.forEach(Array.range(1, 6), (component) => {
+      const xs = Array.makeBy(60, (row) => (row % 3) * 4 + source.nextDouble() ** 2 * 5);
+      const fit = Cluster.ckmeans(xs, component);
+      const total = Array.reduce(
+        globalThis.Array.from(fit.withinSumOfSquares),
+        0,
+        (result, variance) => result + variance,
+      );
+      assertClose([total], [bruteForce(xs, component)], 1e-10, `k = ${component}`);
     });
   });
 
@@ -97,10 +106,12 @@ describe("Cluster.ckmeans", () => {
 describe("Cluster.gaussianMixture", () => {
   // The fixture holds scikit-learn's covariances expanded to full matrices, whatever their form.
   const { gmm } = sklearn;
-  const start = (d: number) => ({
+  const start = (dimensions: number) => ({
     weights: gmm.weights,
     means: Linalg.fromRows(gmm.means),
-    covariances: Array.makeBy(3, () => Linalg.diagonal(Array.makeBy(d, () => 1 / gmm.precision))),
+    covariances: Array.makeBy(3, () =>
+      Linalg.diagonal(Array.makeBy(dimensions, () => 1 / gmm.precision)),
+    ),
   });
 
   Array.forEach(["full", "tied", "diag", "spherical"] as const, (type) =>
@@ -117,7 +128,7 @@ describe("Cluster.gaussianMixture", () => {
       assertClose(fit.weights, expected.weights, 1e-6, "weights");
       assertClose(fit.means.data, expected.means.flat(), 1e-6, "means");
       assertClose(
-        fit.covariances.flatMap((c) => globalThis.Array.from(c.data)),
+        fit.covariances.flatMap((covariance) => globalThis.Array.from(covariance.data)),
         expected.covariances.flat(2),
         1e-6,
         "covariances",

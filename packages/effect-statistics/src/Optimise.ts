@@ -198,8 +198,8 @@ const settle = <A extends Stopped, B>(
       );
 
 /**
- * The minimum of `f` on `[lower, upper]` by Brent's method: golden-section
- * search sped up by parabolic interpolation. Finds a local minimum; `f` need
+ * The minimum of `transform` on `[lower, upper]` by Brent's method: golden-section
+ * search sped up by parabolic interpolation. Finds a local minimum; `transform` need
  * not be differentiable.
  *
  * @example
@@ -214,7 +214,7 @@ const settle = <A extends Stopped, B>(
  * @since 0.2.0
  */
 export const brentMinimum = (
-  f: (x: number) => number,
+  transform: (x: number) => number,
   lower: number,
   upper: number,
   options: Options = {},
@@ -222,13 +222,13 @@ export const brentMinimum = (
   settle(
     "brentMinimum",
     Kernel.brentMinimum(
-      f,
+      transform,
       Math.min(lower, upper),
       Math.max(lower, upper),
       options.tolerance ?? 1.4901161193847656e-8,
       options.maxIterations ?? 500,
     ),
-    ({ iterations, value, x }) => ({ x, value, iterations }),
+    ({ iterations, value, x: amount }) => ({ x: amount, value, iterations }),
   );
 
 /**
@@ -249,19 +249,24 @@ export const brentMinimum = (
  * @since 0.2.0
  */
 export const nelderMead = (
-  f: (x: Float64Array) => number,
+  transform: (x: Float64Array) => number,
   start: ArrayLike<number>,
   options: Options = {},
 ): Result.Result<Minimum, NotConvergedError> =>
   settle(
     "nelderMead",
     Kernel.nelderMead(
-      f,
+      transform,
       Float64Array.from(start),
       options.tolerance ?? 1e-8,
       options.maxIterations ?? 200 * Math.max(1, start.length),
     ),
-    ({ evaluations, iterations, value, x }) => ({ x, value, iterations, evaluations }),
+    ({ evaluations, iterations, value, x: design }) => ({
+      x: design,
+      value,
+      iterations,
+      evaluations,
+    }),
   );
 
 /**
@@ -293,8 +298,8 @@ export const lbfgs = (
   settle(
     "lbfgs",
     Kernel.lbfgs(objective, Float64Array.from(start), settings(options), options.memory ?? 10),
-    ({ evaluations, gradient, iterations, value, x }) => ({
-      x,
+    ({ evaluations, gradient, iterations, value, x: design }) => ({
+      x: design,
       value,
       gradient,
       iterations,
@@ -332,15 +337,15 @@ export const newton = (
   start: ArrayLike<number>,
   options: GradientOptions = {},
 ): Result.Result<NewtonMinimum, NotConvergedError> => {
-  const n = start.length;
+  const count = start.length;
   const outcome = Kernel.newton(objective, Float64Array.from(start), settings(options));
   return Result.map(
-    settle("newton", outcome, (o) => o),
-    ({ evaluations, gradient, hessian, iterations, value, x }) => ({
-      x,
+    settle("newton", outcome, (value) => value),
+    ({ evaluations, gradient, hessian, iterations, value, x: design }) => ({
+      x: design,
       value,
       gradient,
-      hessian: Linalg.make(n, n, hessian),
+      hessian: Linalg.make(count, count, hessian),
       iterations,
       evaluations,
     }),
@@ -363,10 +368,15 @@ export const newton = (
  * @since 0.2.0
  */
 export const numericalGradient = (
-  f: (x: Float64Array) => number,
-  x: ArrayLike<number>,
+  transform: (x: Float64Array) => number,
+  design: ArrayLike<number>,
 ): Float64Array => {
-  return Kernel.centralDifference(f, x, 6.0554544523933395e-6, new Float64Array(x.length));
+  return Kernel.centralDifference(
+    transform,
+    design,
+    6.0554544523933395e-6,
+    new Float64Array(design.length),
+  );
 };
 
 /**
@@ -385,25 +395,25 @@ export const numericalGradient = (
  * @since 0.2.0
  */
 export const numericalHessian = (
-  f: (x: Float64Array) => number,
-  x: ArrayLike<number>,
+  transform: (x: Float64Array) => number,
+  design: ArrayLike<number>,
 ): Linalg.Matrix => {
-  const n = x.length;
-  const point = Float64Array.from(x);
-  const h = new Float64Array(n * n);
-  Array.from(point, (xi, j) => {
+  const count = design.length;
+  const point = Float64Array.from(design);
+  const hessian = new Float64Array(count * count);
+  Array.from(point, (xi, innerIndex) => {
     const step = 1.220703125e-4 * Math.max(1, Math.abs(xi));
-    point[j] = xi + step;
-    const up = numericalGradient(f, point);
-    point[j] = xi - step;
-    const down = numericalGradient(f, point);
-    point[j] = xi;
-    return Array.from(up, (u, i) => {
-      const d = (u - (down[i] ?? 0)) / (2 * step) / 2;
-      h[i * n + j] = (h[i * n + j] ?? 0) + d;
-      h[j * n + i] = (h[j * n + i] ?? 0) + d;
-      return d;
+    point[innerIndex] = xi + step;
+    const up = numericalGradient(transform, point);
+    point[innerIndex] = xi - step;
+    const down = numericalGradient(transform, point);
+    point[innerIndex] = xi;
+    return Array.from(up, (index, row) => {
+      const quotient = (index - (down[row] ?? 0)) / (2 * step) / 2;
+      hessian[row * count + innerIndex] = (hessian[row * count + innerIndex] ?? 0) + quotient;
+      hessian[innerIndex * count + row] = (hessian[innerIndex * count + row] ?? 0) + quotient;
+      return quotient;
     });
   });
-  return Linalg.make(n, n, h);
+  return Linalg.make(count, count, hessian);
 };

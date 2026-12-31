@@ -54,46 +54,49 @@ export interface Fit {
 }
 
 const flatten = (rows: ReadonlyArray<ArrayLike<number>>) => {
-  const k = rows[0]?.length ?? 0;
-  if (k === 0 || rows.some((r) => r.length !== k))
+  const length = rows[0]?.length ?? 0;
+  if (length === 0 || rows.some((row) => row.length !== length))
     throw new RangeError("Var: rows must share one positive length");
   return Linalg.fromRows(rows);
 };
 
-const summarise = (series: Linalg.Matrix, e: Kernel.Estimate): Fit => {
-  const { k, nobs, p } = e;
-  const m = 1 + k * p;
-  const dfResid = nobs - m;
-  const ld = Kernel.logDeterminant(e.sigmaMle, k);
-  const free = p * k * k + k;
-  const sigma = e.sigmaMle.map((v) => (v * nobs) / dfResid);
+const summarise = (series: Linalg.Matrix, estimate: Kernel.Estimate): Fit => {
+  const { k: count, nobs, p: parameters } = estimate;
+  const sum = 1 + count * parameters;
+  const dfResid = nobs - sum;
+  const ld = Kernel.logDeterminant(estimate.sigmaMle, count);
+  const free = parameters * count * count + count;
+  const sigma = estimate.sigmaMle.map((sigmaMleEntry) => (sigmaMleEntry * nobs) / dfResid);
   return {
-    k,
-    lags: p,
+    k: count,
+    lags: parameters,
     observations: nobs,
-    intercept: e.b.slice(0, k),
-    coefficients: Array.from({ length: p }, (_, l) =>
-      Linalg.make(k, k, Kernel.lagMatrix(e, l + 1)),
+    intercept: estimate.b.slice(0, count),
+    coefficients: Array.from({ length: parameters }, (_, index) =>
+      Linalg.make(count, count, Kernel.lagMatrix(estimate, index + 1)),
     ),
     standardErrors: Linalg.make(
-      m,
-      k,
-      Float64Array.from({ length: m * k }, (_, i) => {
-        const a = Math.floor(i / k);
-        const j = i % k;
-        return Math.sqrt((sigma[j * k + j] ?? 0) * (e.zzInverse[a * m + a] ?? 0));
+      sum,
+      count,
+      Float64Array.from({ length: sum * count }, (_, row) => {
+        const whole = Math.floor(row / count);
+        const remainder = row % count;
+        return Math.sqrt(
+          (sigma[remainder * count + remainder] ?? 0) *
+            (estimate.zzInverse[whole * sum + whole] ?? 0),
+        );
       }),
     ),
-    sigma: Linalg.make(k, k, sigma),
-    sigmaMle: Linalg.make(k, k, e.sigmaMle),
-    residuals: Linalg.make(nobs, k, e.residuals),
-    logLikelihood: -((k * nobs) / 2) * (1 + Math.log(2 * Math.PI)) - (nobs / 2) * ld,
+    sigma: Linalg.make(count, count, sigma),
+    sigmaMle: Linalg.make(count, count, estimate.sigmaMle),
+    residuals: Linalg.make(nobs, count, estimate.residuals),
+    logLikelihood: -((count * nobs) / 2) * (1 + Math.log(2 * Math.PI)) - (nobs / 2) * ld,
     aic: ld + (2 / nobs) * free,
     bic: ld + (Math.log(nobs) / nobs) * free,
     hqic: ld + ((2 * Math.log(Math.log(nobs))) / nobs) * free,
-    fpe: ((nobs + m) / dfResid) ** k * Math.exp(ld),
+    fpe: ((nobs + sum) / dfResid) ** count * Math.exp(ld),
     series,
-    estimate: e,
+    estimate,
   };
 };
 
@@ -117,8 +120,8 @@ export const fit = (rows: ReadonlyArray<ArrayLike<number>>, lags: number): Optio
   const series = flatten(rows);
   if (!(Number.isInteger(lags) && lags >= 1))
     throw new RangeError("Var.fit: lags must be a positive integer");
-  return Option.map(Kernel.estimate(series.data, series.rows, series.cols, lags, 0), (e) =>
-    summarise(series, e),
+  return Option.map(Kernel.estimate(series.data, series.rows, series.cols, lags, 0), (estimate) =>
+    summarise(series, estimate),
   );
 };
 
@@ -153,14 +156,17 @@ export interface Selection {
  */
 export const selectOrder = (rows: ReadonlyArray<ArrayLike<number>>, maxLags: number): Selection => {
   const series = flatten(rows);
-  const scores = Array.from({ length: maxLags + 1 }, (_, p) =>
-    Option.match(Kernel.estimate(series.data, series.rows, series.cols, p, maxLags - p), {
+  const scores = Array.from({ length: maxLags + 1 }, (_, index) =>
+    Option.match(Kernel.estimate(series.data, series.rows, series.cols, index, maxLags - index), {
       onNone: () => ({ aic: Infinity, bic: Infinity, hqic: Infinity, fpe: Infinity }),
-      onSome: (e) => summarise(series, e),
+      onSome: (estimate) => summarise(series, estimate),
     }),
   );
   const best = (key: keyof Selection) =>
-    scores.reduce((b, s, p) => (s[key] < (scores[b]?.[key] ?? Infinity) ? p : b), 0);
+    scores.reduce(
+      (total, score, index) => (score[key] < (scores[total]?.[key] ?? Infinity) ? index : total),
+      0,
+    );
   return { aic: best("aic"), bic: best("bic"), hqic: best("hqic"), fpe: best("fpe") };
 };
 
@@ -205,7 +211,7 @@ export const forecastCovariance = (fitted: Fit, horizon: number): Array<Linalg.M
     fitted.sigma.data,
     fitted.k,
     horizon,
-  ).map((c) => Linalg.make(fitted.k, fitted.k, c));
+  ).map((coefficients) => Linalg.make(fitted.k, fitted.k, coefficients));
 
 /**
  * Impulse responses `Φ₀ … Φₕ`: entry `(i, j)` of `Φₕ` is variable `i`'s
@@ -231,14 +237,14 @@ export const impulseResponse = (
   options: { readonly orthogonal?: boolean } = {},
 ): Array<Linalg.Matrix> => {
   const phi = Kernel.movingAverage(fitted.estimate, horizon);
-  const k = fitted.k;
+  const fittedK = fitted.k;
   const shaped = options.orthogonal
     ? Option.getOrElse(
-        Option.map(Option.getSuccess(Linalg.cholesky(fitted.sigma)), (c) =>
-          Kernel.orthogonalise(phi, c.lower.data, k),
+        Option.map(Option.getSuccess(Linalg.cholesky(fitted.sigma)), (cholesky) =>
+          Kernel.orthogonalise(phi, cholesky.lower.data, fittedK),
         ),
-        () => phi.map((f) => f.map(() => Number.NaN)),
+        () => phi.map((frequencies) => frequencies.map(() => Number.NaN)),
       )
     : phi;
-  return shaped.map((f) => Linalg.make(k, k, f));
+  return shaped.map((frequencies) => Linalg.make(fittedK, fittedK, frequencies));
 };

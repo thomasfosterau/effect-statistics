@@ -18,11 +18,11 @@ const assertRelative = (
   tolerance: number,
   label: string,
 ) =>
-  Array.forEach(expected, (e, i) =>
+  Array.forEach(expected, (exponent, index) =>
     assert.isAtMost(
-      Math.abs((actual[i] ?? Number.NaN) - e),
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]: ${actual[i]} vs ${e}`,
+      Math.abs((actual[index] ?? Number.NaN) - exponent),
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]: ${actual[index]} vs ${exponent}`,
     ),
   );
 
@@ -69,14 +69,14 @@ const assertMatchesR = (fit: Glm.Fit, expected: Case) => {
 
 describe("Glm", () => {
   it("weighted least squares matches R's glm and sandwich", () => {
-    const { weights, y } = fixtures.wls;
-    assertMatchesR(assertSuccess(Glm.fit(design, y, { weights, tolerance })), fixtures.wls);
+    const { weights, y: response } = fixtures.wls;
+    assertMatchesR(assertSuccess(Glm.fit(design, response, { weights, tolerance })), fixtures.wls);
   });
 
   it("binomial counts out of trials, with prior weights, match R", () => {
-    const { trials, weights, y } = fixtures.logitTrials;
+    const { trials, weights, y: response } = fixtures.logitTrials;
     const fit = assertSuccess(
-      Glm.fit(design, y, { family: "binomial", trials, weights, tolerance }),
+      Glm.fit(design, response, { family: "binomial", trials, weights, tolerance }),
     );
     assertMatchesR(fit, fixtures.logitTrials);
   });
@@ -92,8 +92,8 @@ describe("Glm", () => {
   });
 
   it("Poisson with an exposure offset matches R", () => {
-    const { offset, y } = fixtures.poisson;
-    const fit = assertSuccess(Glm.fit(design, y, { family: "poisson", offset, tolerance }));
+    const { offset, y: response } = fixtures.poisson;
+    const fit = assertSuccess(Glm.fit(design, response, { family: "poisson", offset, tolerance }));
     assertMatchesR(fit, fixtures.poisson);
     // Predicting with the same offset reproduces the fitted means.
     assertRelative(
@@ -112,12 +112,12 @@ describe("Glm", () => {
   });
 
   it("separation is a typed error, quasi-complete included", () => {
-    const x = Linalg.fromRows(Array.map([1, 2, 3, 4, 5, 6], (v) => [1, v]));
-    const complete = Glm.fit(x, [0, 0, 0, 1, 1, 1], { family: "binomial" });
+    const rows = Linalg.fromRows(Array.map([1, 2, 3, 4, 5, 6], (variance) => [1, variance]));
+    const complete = Glm.fit(rows, [0, 0, 0, 1, 1, 1], { family: "binomial" });
     assert.isTrue(Result.isFailure(complete));
     if (Result.isFailure(complete)) assert.strictEqual(complete.failure._tag, "SeparationError");
     // Ties at the boundary: x = 3 has both outcomes.
-    const xq = Linalg.fromRows(Array.map([1, 2, 3, 3, 4, 5], (v) => [1, v]));
+    const xq = Linalg.fromRows(Array.map([1, 2, 3, 3, 4, 5], (variance) => [1, variance]));
     const quasi = Glm.fit(xq, [0, 0, 0, 1, 1, 1], { family: "binomial" });
     assert.isTrue(Result.isFailure(quasi));
     // A Poisson group with only zero counts.
@@ -129,17 +129,17 @@ describe("Glm", () => {
     ]);
     assert.isTrue(Result.isFailure(Glm.fit(xp, [0, 0, 3, 5], { family: "poisson" })));
     // Overlapping data fits.
-    assert.isTrue(Result.isSuccess(Glm.fit(x, [0, 1, 0, 1, 0, 1], { family: "binomial" })));
+    assert.isTrue(Result.isSuccess(Glm.fit(rows, [0, 1, 0, 1, 0, 1], { family: "binomial" })));
   });
 
   it("a rank-deficient design is a singular-matrix failure", () => {
-    const x = Linalg.fromRows([
+    const rows = Linalg.fromRows([
       [1, 1, 2],
       [1, 2, 4],
       [1, 3, 6],
       [1, 4, 8],
     ]);
-    const fit = Glm.fit(x, [1, 2, 2, 3]);
+    const fit = Glm.fit(rows, [1, 2, 2, 3]);
     assert.isTrue(Result.isFailure(fit));
     if (Result.isFailure(fit)) assert.strictEqual(fit.failure._tag, "SingularMatrixError");
   });

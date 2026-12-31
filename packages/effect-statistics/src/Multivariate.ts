@@ -28,39 +28,48 @@ const require = (condition: boolean, operation: string, reason: string): void =>
 };
 
 /** Column means and, when `scale`, sample standard deviations. */
-const centring = (x: Linalg.Matrix, scale: boolean) => {
-  const { rows: n, cols: d } = x;
+const centring = (matrix: Linalg.Matrix, scale: boolean) => {
+  const { rows, cols } = matrix;
   const mean = Float64Array.from(
-    { length: d },
-    (_, j) => Array.reduce(Array.range(0, n - 1), 0, (s, i) => s + Linalg.get(x, i, j)) / n,
+    { length: cols },
+    (_, innerIndex) =>
+      Array.reduce(
+        Array.range(0, rows - 1),
+        0,
+        (total, row) => total + Linalg.get(matrix, row, innerIndex),
+      ) / rows,
   );
-  const sd = Float64Array.from({ length: d }, (_, j) =>
+  const sd = Float64Array.from({ length: cols }, (_, innerIndex) =>
     scale
       ? Math.sqrt(
           Array.reduce(
-            Array.range(0, n - 1),
+            Array.range(0, rows - 1),
             0,
-            (s, i) => s + (Linalg.get(x, i, j) - (mean[j] ?? 0)) ** 2,
+            (total, row) =>
+              total + (Linalg.get(matrix, row, innerIndex) - (mean[innerIndex] ?? 0)) ** 2,
           ) /
-            (n - 1),
+            (rows - 1),
         )
       : 1,
   );
   const centred = Linalg.make(
-    n,
-    d,
-    Float64Array.from(x.data, (v, k) => (v - (mean[k % d] ?? 0)) / (sd[k % d] ?? 1)),
+    rows,
+    cols,
+    Float64Array.from(
+      matrix.data,
+      (index, count) => (index - (mean[count % cols] ?? 0)) / (sd[count % cols] ?? 1),
+    ),
   );
   return { mean, sd, centred };
 };
 
 /** `XᵀX / (n − 1)`. */
-const crossProduct = (x: Linalg.Matrix): Linalg.Matrix => {
-  const product = Linalg.multiply(Linalg.transpose(x), x);
+const crossProduct = (matrix: Linalg.Matrix): Linalg.Matrix => {
+  const product = Linalg.multiply(Linalg.transpose(matrix), matrix);
   return Linalg.make(
     product.rows,
     product.cols,
-    Float64Array.from(product.data, (v) => v / (x.rows - 1)),
+    Float64Array.from(product.data, (index) => index / (matrix.rows - 1)),
   );
 };
 
@@ -119,35 +128,42 @@ export interface Pca {
  * @category principal components
  * @since 0.3.0
  */
-export const pca = (x: Linalg.Matrix, options: PcaOptions = {}): Pca => {
-  const { rows: n, cols: d } = x;
-  require(n >= 2, "pca", "needs at least two rows");
-  const k = options.components ?? Math.min(n, d);
-  require(Number.isInteger(k) &&
-    k >= 1 &&
-    k <= Math.min(n, d), "pca", `components must be 1 to ${Math.min(n, d)}`);
-  const { mean, sd, centred } = centring(x, options.scale ?? false);
+export const pca = (matrix: Linalg.Matrix, options: PcaOptions = {}): Pca => {
+  const { rows, cols } = matrix;
+  require(rows >= 2, "pca", "needs at least two rows");
+  const optionsComponents = options.components ?? Math.min(rows, cols);
+  require(Number.isInteger(optionsComponents) &&
+    optionsComponents >= 1 &&
+    optionsComponents <=
+      Math.min(rows, cols), "pca", `components must be 1 to ${Math.min(rows, cols)}`);
+  const { mean, sd, centred } = centring(matrix, options.scale ?? false);
   const eigen = Linalg.eigenSymmetric(crossProduct(centred));
   const all = Float64Array.from(eigen.values).reverse();
-  const total = Array.reduce(all, 0, (s, v) => s + Math.max(v, 0));
+  const total = Array.reduce(all, 0, (result, value) => result + Math.max(value, 0));
   const components = Linalg.make(
-    k,
-    d,
-    Float64Array.from({ length: k * d }, (_, at) => {
-      const column = d - 1 - Math.floor(at / d);
-      const axis = Array.makeBy(d, (j) => Linalg.get(eigen.vectors, j, column));
-      const largest = Array.reduce(axis, 0, (m, v) => (Math.abs(v) > Math.abs(m) ? v : m));
-      return Math.sign(largest || 1) * (axis[at % d] ?? 0);
+    optionsComponents,
+    cols,
+    Float64Array.from({ length: optionsComponents * cols }, (_, at) => {
+      const column = cols - 1 - Math.floor(at / cols);
+      const axis = Array.makeBy(cols, (innerIndex) =>
+        Linalg.get(eigen.vectors, innerIndex, column),
+      );
+      const largest = Array.reduce(axis, 0, (result, value) =>
+        Math.abs(value) > Math.abs(result) ? value : result,
+      );
+      return Math.sign(largest || 1) * (axis[at % cols] ?? 0);
     }),
   );
-  const variances = Float64Array.from(all.subarray(0, k), (v) => Math.max(v, 0));
+  const variances = Float64Array.from(all.subarray(0, optionsComponents), (index) =>
+    Math.max(index, 0),
+  );
   return {
     mean,
     scale: sd,
     components,
     variances,
-    proportions: Float64Array.from(variances, (v) => v / total),
-    singularValues: Float64Array.from(variances, (v) => Math.sqrt(v * (n - 1))),
+    proportions: Float64Array.from(variances, (index) => index / total),
+    singularValues: Float64Array.from(variances, (index) => Math.sqrt(index * (rows - 1))),
     scores: Linalg.multiply(centred, Linalg.transpose(components)),
   };
 };
@@ -218,37 +234,46 @@ export const factorAnalysisFromCovariance = (
   factors: number,
   options: FactorOptions = {},
 ): Result.Result<FactorModel, NotConvergedError | Linalg.SingularMatrixError> => {
-  const p = covariance.rows;
-  const q = factors;
-  require(covariance.cols === p, "factorAnalysis", "the covariance must be square");
-  const dof = ((p - q) ** 2 - p - q) / 2;
-  require(Number.isInteger(q) &&
-    q >= 1 &&
-    dof >= 0, "factorAnalysis", `${q} factors are too many for ${p} variables`);
-  const s = Float64Array.from(covariance.data, (v, at) => {
-    const a = Math.floor(at / p);
-    const b = at % p;
-    return v / Math.sqrt(Linalg.get(covariance, a, a) * Linalg.get(covariance, b, b));
+  const rows = covariance.rows;
+  const currentFactors = factors;
+  require(covariance.cols === rows, "factorAnalysis", "the covariance must be square");
+  const dof = ((rows - currentFactors) ** 2 - rows - currentFactors) / 2;
+  require(Number.isInteger(currentFactors) &&
+    currentFactors >= 1 &&
+    dof >= 0, "factorAnalysis", `${currentFactors} factors are too many for ${rows} variables`);
+  const singular = Float64Array.from(covariance.data, (index, at) => {
+    const whole = Math.floor(at / rows);
+    const remainder = at % rows;
+    return (
+      index /
+      Math.sqrt(Linalg.get(covariance, whole, whole) * Linalg.get(covariance, remainder, remainder))
+    );
   });
   const lower = options.lower ?? 0.005;
-  return Result.flatMap(Linalg.inverse(Linalg.make(p, p, s)), (inverse) => {
-    const toPsi = (t: Float64Array) =>
-      Float64Array.from(t, (v) => lower + (1 - lower) * Special.expit(v));
-    const start = Float64Array.from({ length: p }, (_, a) => {
-      const psi = (1 - (0.5 * q) / p) / Linalg.get(inverse, a, a);
-      const u = (Math.min(Math.max(psi, lower + 1e-6), 1 - 1e-6) - lower) / (1 - lower);
-      return Math.log(u / (1 - u));
+  return Result.flatMap(Linalg.inverse(Linalg.make(rows, rows, singular)), (inverse) => {
+    const toPsi = (target: Float64Array) =>
+      Float64Array.from(target, (index) => lower + (1 - lower) * Special.expit(index));
+    const start = Float64Array.from({ length: rows }, (_, index) => {
+      const psi = (1 - (0.5 * currentFactors) / rows) / Linalg.get(inverse, index, index);
+      const quotient = (Math.min(Math.max(psi, lower + 1e-6), 1 - 1e-6) - lower) / (1 - lower);
+      return Math.log(quotient / (1 - quotient));
     });
     const outcome = Optimise.lbfgs(
-      (t, g) => {
-        const psi = toPsi(t);
-        const at = Kernel.loadingsAt(s, p, q, psi);
-        const gradient = Kernel.discrepancyGradient(s, p, q, psi, at.loadings);
-        Array.forEach(Array.range(0, p - 1), (a) => {
-          const e = Special.expit(t[a] ?? 0);
-          g[a] = (gradient[a] ?? 0) * (1 - lower) * e * (1 - e);
+      (target, values) => {
+        const psi = toPsi(target);
+        const at = Kernel.loadingsAt(singular, rows, currentFactors, psi);
+        const gradient = Kernel.discrepancyGradient(
+          singular,
+          rows,
+          currentFactors,
+          psi,
+          at.loadings,
+        );
+        Array.forEach(Array.range(0, rows - 1), (amount) => {
+          const expitValue = Special.expit(target[amount] ?? 0);
+          values[amount] = (gradient[amount] ?? 0) * (1 - lower) * expitValue * (1 - expitValue);
         });
-        return Kernel.discrepancy(at.values, p, q);
+        return Kernel.discrepancy(at.values, rows, currentFactors);
       },
       start,
       {
@@ -269,15 +294,20 @@ export const factorAnalysisFromCovariance = (
       );
     }
     const uniquenesses = toPsi(outcome.x);
-    const fitted = Kernel.loadingsAt(s, p, q, uniquenesses);
+    const fitted = Kernel.loadingsAt(singular, rows, currentFactors, uniquenesses);
     const rotated =
       (options.rotation ?? "varimax") === "varimax"
-        ? Kernel.varimax(fitted.loadings, p, q)
+        ? Kernel.varimax(fitted.loadings, rows, currentFactors)
         : fitted.loadings;
-    const objective = Kernel.discrepancy(fitted.values, p, q);
-    const statistic = (observations - 1 - (2 * p + 5) / 6 - (2 * q) / 3) * objective;
+    const objective = Kernel.discrepancy(fitted.values, rows, currentFactors);
+    const statistic =
+      (observations - 1 - (2 * rows + 5) / 6 - (2 * currentFactors) / 3) * objective;
     return Result.succeed({
-      loadings: Linalg.make(p, q, Kernel.sortLoadings(rotated, p, q)),
+      loadings: Linalg.make(
+        rows,
+        currentFactors,
+        Kernel.sortLoadings(rotated, rows, currentFactors),
+      ),
       uniquenesses,
       objective,
       statistic,
@@ -288,7 +318,7 @@ export const factorAnalysisFromCovariance = (
 };
 
 /**
- * Maximum-likelihood factor analysis of the columns of `x`, as R's
+ * Maximum-likelihood factor analysis of the columns of `matrix`, as R's
  * `factanal(x, factors)`: `factorAnalysisFromCovariance` on their sample
  * covariance.
  *
@@ -311,14 +341,14 @@ export const factorAnalysisFromCovariance = (
  * @since 0.3.0
  */
 export const factorAnalysis = (
-  x: Linalg.Matrix,
+  matrix: Linalg.Matrix,
   factors: number,
   options: FactorOptions = {},
 ): Result.Result<FactorModel, NotConvergedError | Linalg.SingularMatrixError> => {
-  require(x.rows >= 2, "factorAnalysis", "needs at least two rows");
+  require(matrix.rows >= 2, "factorAnalysis", "needs at least two rows");
   return factorAnalysisFromCovariance(
-    crossProduct(centring(x, false).centred),
-    x.rows,
+    crossProduct(centring(matrix, false).centred),
+    matrix.rows,
     factors,
     options,
   );

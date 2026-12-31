@@ -103,7 +103,7 @@ const summarise = (dir: string): Record.ReadonlyRecord<string, Summary> => {
   );
   return Record.map(rounds, (timings) => {
     const medians = Array.sort(
-      Array.map(timings, (t) => t.median),
+      Array.map(timings, (timing) => timing.median),
       Order.Number,
     );
     const fastest = Array.headNonEmpty(medians);
@@ -137,7 +137,7 @@ const formatTime = (ms: number) =>
       ? `${ms.toFixed(2)} ms`
       : `${(ms * 1000).toFixed(1)} µs`;
 
-const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 const marker = (row: Row) =>
   Option.match(row.change, {
@@ -151,7 +151,7 @@ const marker = (row: Row) =>
 const cell = (summary: Option.Option<Summary>) =>
   Option.match(summary, {
     onNone: () => "–",
-    onSome: (s) => `${formatTime(s.median)} ±${percent(s.noise)}`,
+    onSome: (source) => `${formatTime(source.median)} ±${percent(source.noise)}`,
   });
 
 const tableOf = (rows: ReadonlyArray<Row>) => [
@@ -172,17 +172,20 @@ const head = summarise(headDir);
 const rows: ReadonlyArray<Row> = Array.map(
   Array.dedupeWith(
     [...Record.values(head), ...Record.values(base)],
-    (a, b) => keyOf(a) === keyOf(b),
+    (left, right) => keyOf(left) === keyOf(right),
   ),
   (summary) => {
-    const b = Record.get(base, keyOf(summary));
-    const h = Record.get(head, keyOf(summary));
+    const firstOption = Record.get(base, keyOf(summary));
+    const secondOption = Record.get(head, keyOf(summary));
     return {
       group: summary.group,
       name: summary.name,
-      base: b,
-      head: h,
-      change: Option.map(Option.all([b, h]), ([b, h]) => h.median / b.median - 1),
+      base: firstOption,
+      head: secondOption,
+      change: Option.map(
+        Option.all([firstOption, secondOption]),
+        ([other, h]) => h.median / other.median - 1,
+      ),
     };
   },
 );
@@ -191,7 +194,7 @@ const changed = Array.sort(
   Array.filter(rows, significant),
   Order.mapInput(Order.Number, (row: Row) => -Math.abs(Option.getOrElse(row.change, () => 0))),
 );
-const slower = Array.filter(changed, (row) => Option.exists(row.change, (c) => c > 0)).length;
+const slower = Array.filter(changed, (row) => Option.exists(row.change, (code) => code > 0)).length;
 const bar = `${(threshold * 100).toFixed(0)}%`;
 
 const lines = [

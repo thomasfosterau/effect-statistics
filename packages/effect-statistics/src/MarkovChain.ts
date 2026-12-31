@@ -20,19 +20,22 @@ import * as Result from "effect/Result";
 import type * as Distribution from "./Distribution.ts";
 import * as Linalg from "./Linalg.ts";
 
-const check = (p: Linalg.Matrix, operation: string) => {
-  const n = p.rows;
+const check = (matrix: Linalg.Matrix, operation: string) => {
+  const rows = matrix.rows;
   const stochastic =
-    p.cols === n &&
-    Array.from({ length: n }, (_, i) => {
-      const row = p.data.subarray(i * n, (i + 1) * n);
-      return row.every((v) => v >= 0) && Math.abs(row.reduce((s, v) => s + v, 0) - 1) < 1e-9;
+    matrix.cols === rows &&
+    Array.from({ length: rows }, (_, index) => {
+      const row = matrix.data.subarray(index * rows, (index + 1) * rows);
+      return (
+        row.every((value) => value >= 0) &&
+        Math.abs(row.reduce((total, value) => total + value, 0) - 1) < 1e-9
+      );
     }).every(Boolean);
   if (!stochastic)
     throw new RangeError(
       `MarkovChain.${operation}: needs a square matrix of non-negative rows summing to 1`,
     );
-  return n;
+  return rows;
 };
 
 /**
@@ -43,18 +46,20 @@ const check = (p: Linalg.Matrix, operation: string) => {
  * @since 0.3.0
  */
 export const stationary = (
-  p: Linalg.Matrix,
+  matrix: Linalg.Matrix,
 ): Result.Result<Float64Array, Linalg.SingularMatrixError> => {
-  const n = check(p, "stationary");
+  const count = check(matrix, "stationary");
   // (Pᵀ − I)·π = 0 with the last equation replaced by Σπ = 1.
-  const a = Float64Array.from({ length: n * n }, (_, e) => {
-    const i = Math.floor(e / n);
-    const j = e % n;
-    return i === n - 1 ? 1 : Linalg.get(p, j, i) - (i === j ? 1 : 0);
+  const values = Float64Array.from({ length: count * count }, (_, index) => {
+    const whole = Math.floor(index / count);
+    const remainder = index % count;
+    return whole === count - 1
+      ? 1
+      : Linalg.get(matrix, remainder, whole) - (whole === remainder ? 1 : 0);
   });
   return Linalg.solve(
-    Linalg.make(n, n, a),
-    Array.from({ length: n }, (_, i) => (i === n - 1 ? 1 : 0)),
+    Linalg.make(count, count, values),
+    Array.from({ length: count }, (_, row) => (row === count - 1 ? 1 : 0)),
   );
 };
 
@@ -64,19 +69,19 @@ export const stationary = (
  * @category analysis
  * @since 0.3.0
  */
-export const power = (p: Linalg.Matrix, steps: number): Linalg.Matrix => {
-  const n = check(p, "power");
+export const power = (matrix: Linalg.Matrix, steps: number): Linalg.Matrix => {
+  const count = check(matrix, "power");
   if (!(Number.isInteger(steps) && steps >= 0))
     throw new RangeError("MarkovChain.power: steps must be a non-negative integer");
-  const go = (base: Linalg.Matrix, k: number, acc: Linalg.Matrix): Linalg.Matrix =>
-    k === 0
+  const go = (base: Linalg.Matrix, position: number, acc: Linalg.Matrix): Linalg.Matrix =>
+    position === 0
       ? acc
       : go(
           Linalg.multiply(base, base),
-          Math.floor(k / 2),
-          k % 2 === 1 ? Linalg.multiply(acc, base) : acc,
+          Math.floor(position / 2),
+          position % 2 === 1 ? Linalg.multiply(acc, base) : acc,
         );
-  return go(p, steps, Linalg.identity(n));
+  return go(matrix, steps, Linalg.identity(count));
 };
 
 /**
@@ -88,36 +93,41 @@ export const power = (p: Linalg.Matrix, steps: number): Linalg.Matrix => {
  * @since 0.3.0
  */
 export const meanFirstPassage = (
-  p: Linalg.Matrix,
+  matrix: Linalg.Matrix,
 ): Result.Result<Linalg.Matrix, Linalg.SingularMatrixError> => {
-  const n = check(p, "meanFirstPassage");
-  return Result.flatMap(stationary(p), (pi) => {
-    const columns = Array.from({ length: n }, (_, j) => {
-      const others = Array.from({ length: n - 1 }, (_, k) => (k < j ? k : k + 1));
-      const q = Linalg.make(
-        n - 1,
-        n - 1,
-        Float64Array.from({ length: (n - 1) ** 2 }, (_, e) => {
-          const a = Math.floor(e / (n - 1));
-          const b = e % (n - 1);
-          return (a === b ? 1 : 0) - Linalg.get(p, others[a] ?? 0, others[b] ?? 0);
+  const count = check(matrix, "meanFirstPassage");
+  return Result.flatMap(stationary(matrix), (pi) => {
+    const columns = Array.from({ length: count }, (_, innerIndex) => {
+      const others = Array.from({ length: count - 1 }, (_, index) =>
+        index < innerIndex ? index : index + 1,
+      );
+      const linalg = Linalg.make(
+        count - 1,
+        count - 1,
+        Float64Array.from({ length: (count - 1) ** 2 }, (_, index) => {
+          const whole = Math.floor(index / (count - 1));
+          const remainder = index % (count - 1);
+          return (
+            (whole === remainder ? 1 : 0) -
+            Linalg.get(matrix, others[whole] ?? 0, others[remainder] ?? 0)
+          );
         }),
       );
-      return Result.map(Linalg.solve(q, new Float64Array(n - 1).fill(1)), (t) => ({
-        j,
+      return Result.map(Linalg.solve(linalg, new Float64Array(count - 1).fill(1)), (target) => ({
+        j: innerIndex,
         others,
-        t,
+        t: target,
       }));
     });
     return Result.map(Result.all(columns), (solved) => {
-      const m = new Float64Array(n * n);
-      solved.forEach(({ j, others, t }) => {
-        m[j * n + j] = 1 / (pi[j] ?? Number.NaN);
-        others.forEach((i, k) => {
-          m[i * n + j] = t[k] ?? Number.NaN;
+      const values = new Float64Array(count * count);
+      solved.forEach(({ j: column, others, t: target }) => {
+        values[column * count + column] = 1 / (pi[column] ?? Number.NaN);
+        others.forEach((other, index) => {
+          values[other * count + column] = target[index] ?? Number.NaN;
         });
       });
-      return Linalg.make(n, n, m);
+      return Linalg.make(count, count, values);
     });
   });
 };
@@ -161,29 +171,38 @@ export interface Absorbing {
  * @since 0.3.0
  */
 export const absorbing = (
-  p: Linalg.Matrix,
+  matrix: Linalg.Matrix,
 ): Result.Result<Absorbing, Linalg.SingularMatrixError> => {
-  const n = check(p, "absorbing");
-  const states = Array.from({ length: n }, (_, i) => i);
-  const sink = states.filter((i) => Linalg.get(p, i, i) === 1);
-  const transient = states.filter((i) => Linalg.get(p, i, i) !== 1);
-  const t = transient.length;
+  const count = check(matrix, "absorbing");
+  const states = Array.from({ length: count }, (_, row) => row);
+  const sink = states.filter((state) => Linalg.get(matrix, state, state) === 1);
+  const transient = states.filter((state) => Linalg.get(matrix, state, state) !== 1);
+  const length = transient.length;
   const pick = (rows: ReadonlyArray<number>, cols: ReadonlyArray<number>) =>
-    Float64Array.from({ length: rows.length * cols.length }, (_, e) =>
-      Linalg.get(p, rows[Math.floor(e / cols.length)] ?? 0, cols[e % cols.length] ?? 0),
+    Float64Array.from({ length: rows.length * cols.length }, (_, index) =>
+      Linalg.get(
+        matrix,
+        rows[Math.floor(index / cols.length)] ?? 0,
+        cols[index % cols.length] ?? 0,
+      ),
     );
-  const q = pick(transient, transient);
+  const pickResult = pick(transient, transient);
   const iMinusQ = Linalg.make(
-    t,
-    t,
-    q.map((v, e) => (Math.floor(e / t) === e % t ? 1 : 0) - v),
+    length,
+    length,
+    pickResult.map(
+      (value, index) => (Math.floor(index / length) === index % length ? 1 : 0) - value,
+    ),
   );
   return Result.map(Linalg.inverse(iMinusQ), (fundamental) => ({
     transient,
     absorbing: sink,
     fundamental,
-    absorption: Linalg.multiply(fundamental, Linalg.make(t, sink.length, pick(transient, sink))),
-    steps: Linalg.multiplyVector(fundamental, new Float64Array(t).fill(1)),
+    absorption: Linalg.multiply(
+      fundamental,
+      Linalg.make(length, sink.length, pick(transient, sink)),
+    ),
+    steps: Linalg.multiplyVector(fundamental, new Float64Array(length).fill(1)),
   }));
 };
 
@@ -205,23 +224,23 @@ export const absorbing = (
  */
 export const estimate = (sequence: ArrayLike<number>, states: number): Linalg.Matrix => {
   const counts = new Float64Array(states * states);
-  const valid = (x: number) => Number.isInteger(x) && x >= 0 && x < states;
+  const valid = (value: number) => Number.isInteger(value) && value >= 0 && value < states;
   if (!Array.from(sequence).every(valid))
     throw new RangeError(`MarkovChain.estimate: states must be integers in [0, ${states})`);
-  Array.from({ length: Math.max(0, sequence.length - 1) }, (_, t) => {
-    const from = sequence[t] ?? 0;
-    const to = sequence[t + 1] ?? 0;
+  Array.from({ length: Math.max(0, sequence.length - 1) }, (_, index) => {
+    const from = sequence[index] ?? 0;
+    const to = sequence[index + 1] ?? 0;
     counts[from * states + to] = (counts[from * states + to] ?? 0) + 1;
   });
-  const totals = Array.from({ length: states }, (_, i) =>
-    counts.subarray(i * states, (i + 1) * states).reduce((s, v) => s + v, 0),
+  const totals = Array.from({ length: states }, (_, row) =>
+    counts.subarray(row * states, (row + 1) * states).reduce((total, value) => total + value, 0),
   );
   return Linalg.make(
     states,
     states,
-    counts.map((c, e) => {
-      const total = totals[Math.floor(e / states)] ?? 0;
-      return total > 0 ? c / total : 0;
+    counts.map((count, index) => {
+      const total = totals[Math.floor(index / states)] ?? 0;
+      return total > 0 ? count / total : 0;
     }),
   );
 };
@@ -244,27 +263,27 @@ export const estimate = (sequence: ArrayLike<number>, states: number): Linalg.Ma
  * @since 0.3.0
  */
 export const simulate = (
-  p: Linalg.Matrix,
+  matrix: Linalg.Matrix,
   start: number,
   steps: number,
   source: Distribution.Source,
 ): Int32Array => {
-  const n = check(p, "simulate");
+  const count = check(matrix, "simulate");
   const path = new Int32Array(steps + 1);
   path[0] = start;
-  Array.from({ length: steps }, (_, t) => {
-    const row = p.data.subarray((path[t] ?? 0) * n, ((path[t] ?? 0) + 1) * n);
-    const u = source.nextDouble();
+  Array.from({ length: steps }, (_, index) => {
+    const row = matrix.data.subarray((path[index] ?? 0) * count, ((path[index] ?? 0) + 1) * count);
+    const drawn = source.nextDouble();
     const pick = row.reduce(
-      (acc, v, j) =>
+      (acc, value, column) =>
         acc.chosen >= 0
           ? acc
-          : acc.total + v > u
-            ? { total: acc.total + v, chosen: j }
-            : { total: acc.total + v, chosen: -1 },
+          : acc.total + value > drawn
+            ? { total: acc.total + value, chosen: column }
+            : { total: acc.total + value, chosen: -1 },
       { total: 0, chosen: -1 },
     ).chosen;
-    path[t + 1] = pick >= 0 ? pick : n - 1;
+    path[index + 1] = pick >= 0 ? pick : count - 1;
   });
   return path;
 };

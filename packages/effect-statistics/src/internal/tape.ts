@@ -28,95 +28,95 @@ export const make = (capacity = 256): Tape => ({
   edges: 0,
 });
 
-export const reset = (t: Tape): void => {
-  t.size = 0;
-  t.edges = 0;
+export const reset = (tape: Tape): void => {
+  tape.size = 0;
+  tape.edges = 0;
 };
 
-const grown = <A extends Float64Array | Int32Array>(a: A, next: A): A => {
-  next.set(a);
+const grown = <A extends Float64Array | Int32Array>(value: A, next: A): A => {
+  next.set(value);
   return next;
 };
 
 /** Makes room for one more node with `edges` edges, doubling whichever arrays are full. */
-const reserve = (t: Tape, edges: number): void => {
-  if (t.size + 1 >= t.values.length) {
-    const n = 2 * t.values.length;
-    t.values = grown(t.values, new Float64Array(n));
-    t.adjoints = new Float64Array(n);
-    t.starts = grown(t.starts, new Int32Array(n + 1));
+const reserve = (tape: Tape, edges: number): void => {
+  if (tape.size + 1 >= tape.values.length) {
+    const product = 2 * tape.values.length;
+    tape.values = grown(tape.values, new Float64Array(product));
+    tape.adjoints = new Float64Array(product);
+    tape.starts = grown(tape.starts, new Int32Array(product + 1));
   }
-  if (t.edges + edges > t.parents.length) {
-    const n = Math.max(t.edges + edges, 2 * t.parents.length);
-    t.parents = grown(t.parents, new Int32Array(n));
-    t.partials = grown(t.partials, new Float64Array(n));
+  if (tape.edges + edges > tape.parents.length) {
+    const largest = Math.max(tape.edges + edges, 2 * tape.parents.length);
+    tape.parents = grown(tape.parents, new Int32Array(largest));
+    tape.partials = grown(tape.partials, new Float64Array(largest));
   }
 };
 
-const close = (t: Tape, value: number): number => {
-  const i = t.size;
-  t.values[i] = value;
-  t.size = i + 1;
-  t.starts[t.size] = t.edges;
-  return i;
+const close = (tape: Tape, value: number): number => {
+  const size = tape.size;
+  tape.values[size] = value;
+  tape.size = size + 1;
+  tape.starts[tape.size] = tape.edges;
+  return size;
 };
 
-const edge = (t: Tape, parent: number, partial: number): void => {
-  t.parents[t.edges] = parent;
-  t.partials[t.edges] = partial;
-  t.edges += 1;
+const edge = (tape: Tape, parent: number, partial: number): void => {
+  tape.parents[tape.edges] = parent;
+  tape.partials[tape.edges] = partial;
+  tape.edges += 1;
 };
 
 /** A node with no parents: an input or a constant. */
-export const leaf = (t: Tape, value: number): number => {
-  reserve(t, 0);
-  t.starts[t.size] = t.edges;
-  return close(t, value);
+export const leaf = (tape: Tape, value: number): number => {
+  reserve(tape, 0);
+  tape.starts[tape.size] = tape.edges;
+  return close(tape, value);
 };
 
-export const unary = (t: Tape, value: number, a: number, da: number): number => {
-  reserve(t, 1);
-  t.starts[t.size] = t.edges;
-  edge(t, a, da);
-  return close(t, value);
+export const unary = (tape: Tape, value: number, amount: number, da: number): number => {
+  reserve(tape, 1);
+  tape.starts[tape.size] = tape.edges;
+  edge(tape, amount, da);
+  return close(tape, value);
 };
 
 export const binary = (
-  t: Tape,
+  tape: Tape,
   value: number,
-  a: number,
+  first: number,
   da: number,
-  b: number,
+  second: number,
   db: number,
 ): number => {
-  reserve(t, 2);
-  t.starts[t.size] = t.edges;
-  edge(t, a, da);
-  edge(t, b, db);
-  return close(t, value);
+  reserve(tape, 2);
+  tape.starts[tape.size] = tape.edges;
+  edge(tape, first, da);
+  edge(tape, second, db);
+  return close(tape, value);
 };
 
 /** A node over many parents, with `partial(k)` towards `parents[k]`. */
 export const nary = (
-  t: Tape,
+  tape: Tape,
   value: number,
   parents: ArrayLike<number>,
   partial: (k: number) => number,
 ): number => {
-  reserve(t, parents.length);
-  t.starts[t.size] = t.edges;
-  for (let k = 0; k < parents.length; k++) edge(t, parents[k]!, partial(k));
-  return close(t, value);
+  reserve(tape, parents.length);
+  tape.starts[tape.size] = tape.edges;
+  for (let inner = 0; inner < parents.length; inner++) edge(tape, parents[inner]!, partial(inner));
+  return close(tape, value);
 };
 
 /** Back-propagates from `output`: afterwards `adjoints[i]` is `∂output/∂node i`. */
-export const backward = (t: Tape, output: number): void => {
-  t.adjoints.fill(0, 0, t.size);
-  t.adjoints[output] = 1;
-  for (let i = output; i >= 0; i--) {
-    const g = t.adjoints[i]!;
-    if (g === 0) continue;
-    for (let e = t.starts[i]!; e < t.starts[i + 1]!; e++)
-      t.adjoints[t.parents[e]!]! += g * t.partials[e]!;
+export const backward = (tape: Tape, output: number): void => {
+  tape.adjoints.fill(0, 0, tape.size);
+  tape.adjoints[output] = 1;
+  for (let row = output; row >= 0; row--) {
+    const adjoint = tape.adjoints[row]!;
+    if (adjoint === 0) continue;
+    for (let index = tape.starts[row]!; index < tape.starts[row + 1]!; index++)
+      tape.adjoints[tape.parents[index]!]! += adjoint * tape.partials[index]!;
   }
 };

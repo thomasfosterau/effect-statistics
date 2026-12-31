@@ -32,28 +32,28 @@ export const toFloat64 = (values: ArrayLike<number>): Float64Array =>
  * pipeline, and indexing by `k << 2` lets V8 drop the bounds checks.
  */
 const shiftedSum = (xs: Float64Array, shift: number): number => {
-  let a = 0;
-  let b = 0;
-  let c = 0;
-  let d = 0;
+  let first = 0;
+  let second = 0;
+  let third = 0;
+  let dimensions = 0;
   const quads = xs.length >> 2;
-  for (let k = 0; k < quads; k++) {
-    const i = k << 2;
-    a += xs[i]! - shift;
-    b += xs[i + 1]! - shift;
-    c += xs[i + 2]! - shift;
-    d += xs[i + 3]! - shift;
+  for (let inner = 0; inner < quads; inner++) {
+    const shifted = inner << 2;
+    first += xs[shifted]! - shift;
+    second += xs[shifted + 1]! - shift;
+    third += xs[shifted + 2]! - shift;
+    dimensions += xs[shifted + 3]! - shift;
   }
-  for (let i = quads << 2; i < xs.length; i++) a += xs[i]! - shift;
-  return a + b + (c + d);
+  for (let row = quads << 2; row < xs.length; row++) first += xs[row]! - shift;
+  return first + second + (third + dimensions);
 };
 
 /** The mean, corrected by a second pass over the deviations from the first. */
 export const mean = (xs: Float64Array): number => {
-  const n = xs.length;
-  if (n === 0) return Number.NaN;
-  const first = shiftedSum(xs, 0) / n;
-  return first + shiftedSum(xs, first) / n;
+  const count = xs.length;
+  if (count === 0) return Number.NaN;
+  const first = shiftedSum(xs, 0) / count;
+  return first + shiftedSum(xs, first) / count;
 };
 
 /**
@@ -70,27 +70,27 @@ const powerSums = (xs: Float64Array, shift: number): readonly [number, number, n
   let t3 = 0;
   let t4 = 0;
   const pairs = xs.length >> 1;
-  for (let k = 0; k < pairs; k++) {
-    const i = k << 1;
-    const d = xs[i]! - shift;
-    const d2 = d * d;
-    s1 += d;
+  for (let inner = 0; inner < pairs; inner++) {
+    const shifted = inner << 1;
+    const firstDifference = xs[shifted]! - shift;
+    const d2 = firstDifference * firstDifference;
+    s1 += firstDifference;
     s2 += d2;
-    s3 += d2 * d;
+    s3 += d2 * firstDifference;
     s4 += d2 * d2;
-    const e = xs[i + 1]! - shift;
-    const e2 = e * e;
-    t1 += e;
+    const secondDifference = xs[shifted + 1]! - shift;
+    const e2 = secondDifference * secondDifference;
+    t1 += secondDifference;
     t2 += e2;
-    t3 += e2 * e;
+    t3 += e2 * secondDifference;
     t4 += e2 * e2;
   }
   if ((xs.length & 1) === 1) {
-    const d = xs[xs.length - 1]! - shift;
-    const d2 = d * d;
-    s1 += d;
+    const difference = xs[xs.length - 1]! - shift;
+    const d2 = difference * difference;
+    s1 += difference;
     s2 += d2;
-    s3 += d2 * d;
+    s3 += d2 * difference;
     s4 += d2 * d2;
   }
   return [s1 + t1, s2 + t2, s3 + t3, s4 + t4];
@@ -102,60 +102,60 @@ const powerSums = (xs: Float64Array, shift: number): readonly [number, number, n
  * expansion (δ is a rounding error, so nothing cancels).
  */
 const unweighted = (xs: Float64Array): Accumulated => {
-  const n = xs.length;
-  if (n === 0) {
+  const count = xs.length;
+  if (count === 0) {
     const nan = Number.NaN;
     return { count: 0, weight: 0, weight2: 0, mean: nan, m2: 0, m3: 0, m4: 0 };
   }
-  const shift = shiftedSum(xs, 0) / n;
+  const shift = shiftedSum(xs, 0) / count;
   const [s1, s2, s3, s4] = powerSums(xs, shift);
-  const delta = s1 / n;
+  const delta = s1 / count;
   const delta2 = delta * delta;
   return {
-    count: n,
-    weight: n,
-    weight2: n,
+    count,
+    weight: count,
+    weight2: count,
     mean: shift + delta,
     m2: s2 - s1 * delta,
-    m3: s3 - 3 * delta * s2 + 2 * n * delta2 * delta,
-    m4: s4 - 4 * delta * s3 + 6 * delta2 * s2 - 3 * n * delta2 * delta2,
+    m3: s3 - 3 * delta * s2 + 2 * count * delta2 * delta,
+    m4: s4 - 4 * delta * s3 + 6 * delta2 * s2 - 3 * count * delta2 * delta2,
   };
 };
 
 /** Weighted moments: the weighted mean, corrected by a second pass, then central sums. */
 // fallow-ignore-next-line complexity -- one pass per moment, skipping zero weights
 const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
-  const n = values.length;
+  const valuesLength = values.length;
   let count = 0;
   let weight = 0;
   let weight2 = 0;
   let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const w = weights[i]!;
-    if (w === 0) continue;
+  for (let row = 0; row < valuesLength; row++) {
+    const value = weights[row]!;
+    if (value === 0) continue;
     count++;
-    weight += w;
-    weight2 += w * w;
-    sum += w * values[i]!;
+    weight += value;
+    weight2 += value * value;
+    sum += value * values[row]!;
   }
   let mean = weight > 0 ? sum / weight : Number.NaN;
   let correction = 0;
-  for (let i = 0; i < n; i++) {
-    const w = weights[i]!;
-    if (w !== 0) correction += w * (values[i]! - mean);
+  for (let row = 0; row < valuesLength; row++) {
+    const value = weights[row]!;
+    if (value !== 0) correction += value * (values[row]! - mean);
   }
   if (weight > 0) mean += correction / weight;
   let m2 = 0;
   let m3 = 0;
   let m4 = 0;
-  for (let i = 0; i < n; i++) {
-    const w = weights[i]!;
-    if (w === 0) continue;
-    const d = values[i]! - mean;
-    const d2 = d * d;
-    m2 += w * d2;
-    m3 += w * d2 * d;
-    m4 += w * d2 * d2;
+  for (let row = 0; row < valuesLength; row++) {
+    const value = weights[row]!;
+    if (value === 0) continue;
+    const difference = values[row]! - mean;
+    const d2 = difference * difference;
+    m2 += value * d2;
+    m3 += value * d2 * difference;
+    m4 += value * d2 * d2;
   }
   return { count, weight, weight2, mean, m2, m3, m4 };
 };
@@ -167,31 +167,31 @@ export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number
     : weighted(toFloat64(values), toFloat64(weights));
 
 /** Combines two summaries (Pébay's pairwise formulas, with weights for counts). */
-export const combine = (a: Accumulated, b: Accumulated): Accumulated => {
-  if (a.weight === 0) return b;
-  if (b.weight === 0) return a;
-  const n = a.weight + b.weight;
-  const na = a.weight;
-  const nb = b.weight;
-  const delta = b.mean - a.mean;
+export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
+  if (left.weight === 0) return right;
+  if (right.weight === 0) return left;
+  const sum = left.weight + right.weight;
+  const na = left.weight;
+  const nb = right.weight;
+  const delta = right.mean - left.mean;
   const d2 = delta * delta;
-  const mean = a.mean + (delta * nb) / n;
-  const m2 = a.m2 + b.m2 + (d2 * na * nb) / n;
+  const mean = left.mean + (delta * nb) / sum;
+  const m2 = left.m2 + right.m2 + (d2 * na * nb) / sum;
   const m3 =
-    a.m3 +
-    b.m3 +
-    (d2 * delta * na * nb * (na - nb)) / (n * n) +
-    (3 * delta * (na * b.m2 - nb * a.m2)) / n;
+    left.m3 +
+    right.m3 +
+    (d2 * delta * na * nb * (na - nb)) / (sum * sum) +
+    (3 * delta * (na * right.m2 - nb * left.m2)) / sum;
   const m4 =
-    a.m4 +
-    b.m4 +
-    (d2 * d2 * na * nb * (na * na - na * nb + nb * nb)) / (n * n * n) +
-    (6 * d2 * (na * na * b.m2 + nb * nb * a.m2)) / (n * n) +
-    (4 * delta * (na * b.m3 - nb * a.m3)) / n;
+    left.m4 +
+    right.m4 +
+    (d2 * d2 * na * nb * (na * na - na * nb + nb * nb)) / (sum * sum * sum) +
+    (6 * d2 * (na * na * right.m2 + nb * nb * left.m2)) / (sum * sum) +
+    (4 * delta * (na * right.m3 - nb * left.m3)) / sum;
   return {
-    count: a.count + b.count,
-    weight: n,
-    weight2: a.weight2 + b.weight2,
+    count: left.count + right.count,
+    weight: sum,
+    weight2: left.weight2 + right.weight2,
     mean,
     m2,
     m3,
@@ -200,10 +200,10 @@ export const combine = (a: Accumulated, b: Accumulated): Accumulated => {
 };
 
 /** Swaps `xs[i]` and `xs[j]`. */
-const swap = (xs: Float64Array, i: number, j: number): void => {
-  const t = xs[i]!;
-  xs[i] = xs[j]!;
-  xs[j] = t;
+const swap = (xs: Float64Array, row: number, column: number): void => {
+  const point = xs[row]!;
+  xs[row] = xs[column]!;
+  xs[column] = point;
 };
 
 /**
@@ -213,76 +213,79 @@ const swap = (xs: Float64Array, i: number, j: number): void => {
  * partitions that follow shrink fast, about `n + min(k, n − k)` comparisons).
  */
 // fallow-ignore-next-line complexity -- Floyd–Rivest SELECT, kept as one loop
-const select = (xs: Float64Array, k: number, leftIn = 0, rightIn = xs.length - 1): number => {
+const select = (xs: Float64Array, count: number, leftIn = 0, rightIn = xs.length - 1): number => {
   let left = leftIn;
   let right = rightIn;
   while (right > left) {
     if (right - left > 600) {
-      const n = right - left + 1;
-      const m = k - left + 1;
-      const z = Math.log(n);
-      const s = 0.5 * Math.exp((2 * z) / 3);
-      const sd = 0.5 * Math.sqrt((z * s * (n - s)) / n) * (m - n / 2 < 0 ? -1 : 1);
+      const firstSum = right - left + 1;
+      const secondSum = count - left + 1;
+      const logarithm = Math.log(firstSum);
+      const product = 0.5 * Math.exp((2 * logarithm) / 3);
+      const sd =
+        0.5 *
+        Math.sqrt((logarithm * product * (firstSum - product)) / firstSum) *
+        (secondSum - firstSum / 2 < 0 ? -1 : 1);
       select(
         xs,
-        k,
-        Math.max(left, Math.floor(k - (m * s) / n + sd)),
-        Math.min(right, Math.floor(k + ((n - m) * s) / n + sd)),
+        count,
+        Math.max(left, Math.floor(count - (secondSum * product) / firstSum + sd)),
+        Math.min(right, Math.floor(count + ((firstSum - secondSum) * product) / firstSum + sd)),
       );
     }
-    const pivot = xs[k]!;
-    let i = left;
-    let j = right;
-    swap(xs, left, k);
+    const pivot = xs[count]!;
+    let currentLeft = left;
+    let currentRight = right;
+    swap(xs, left, count);
     if (xs[right]! > pivot) swap(xs, left, right);
-    while (i < j) {
-      swap(xs, i, j);
-      i++;
-      j--;
-      while (xs[i]! < pivot) i++;
-      while (xs[j]! > pivot) j--;
+    while (currentLeft < currentRight) {
+      swap(xs, currentLeft, currentRight);
+      currentLeft++;
+      currentRight--;
+      while (xs[currentLeft]! < pivot) currentLeft++;
+      while (xs[currentRight]! > pivot) currentRight--;
     }
-    if (xs[left] === pivot) swap(xs, left, j);
+    if (xs[left] === pivot) swap(xs, left, currentRight);
     else {
-      j++;
-      swap(xs, j, right);
+      currentRight++;
+      swap(xs, currentRight, right);
     }
-    if (j <= k) left = j + 1;
-    if (k <= j) right = j - 1;
+    if (currentRight <= count) left = currentRight + 1;
+    if (count <= currentRight) right = currentRight - 1;
   }
-  return xs[k]!;
+  return xs[count]!;
 };
 
 /** The smallest value in `xs[from..]`. */
 const minFrom = (xs: Float64Array, from: number, to: number): number => {
   let min = Infinity;
-  for (let i = from; i <= to; i++) if (xs[i]! < min) min = xs[i]!;
+  for (let row = from; row <= to; row++) if (xs[row]! < min) min = xs[row]!;
   return min;
 };
 
 /** Hyndman and Fan's `m` for the continuous types 4–9. */
-const offset = (type: number, p: number): number =>
+const offset = (type: number, parameters: number): number =>
   type === 5
     ? 0.5
     : type === 6
-      ? p
+      ? parameters
       : type === 7
-        ? 1 - p
+        ? 1 - parameters
         : type === 8
-          ? (p + 1) / 3
+          ? (parameters + 1) / 3
           : type === 9
-            ? p / 4 + 3 / 8
+            ? parameters / 4 + 3 / 8
             : 0;
 
 /** The 1-based order statistic `j` and interpolation weight `γ` of Hyndman and Fan's type. */
 // fallow-ignore-next-line complexity -- one branch per Hyndman–Fan type
-const position = (type: number, n: number, p: number): readonly [number, number] => {
-  const m = type === 3 ? -0.5 : type <= 2 ? 0 : offset(type, p);
-  const np = n * p + m;
+const position = (type: number, count: number, parameters: number): readonly [number, number] => {
+  const offsetValue = type === 3 ? -0.5 : type <= 2 ? 0 : offset(type, parameters);
+  const np = count * parameters + offsetValue;
   // Guard against rounding just below an integer, as R does.
-  const j = Math.floor(np + 4 * Number.EPSILON * Math.max(1, Math.abs(np)));
-  const g = np - j;
-  const exact = Math.abs(g) < 4 * Number.EPSILON * Math.max(1, Math.abs(np));
+  const whole = Math.floor(np + 4 * Number.EPSILON * Math.max(1, Math.abs(np)));
+  const difference = np - whole;
+  const exact = Math.abs(difference) < 4 * Number.EPSILON * Math.max(1, Math.abs(np));
   // Types 1–3 step between order statistics; 4–9 interpolate.
   const gamma =
     type === 1
@@ -294,18 +297,18 @@ const position = (type: number, n: number, p: number): readonly [number, number]
           ? 0.5
           : 1
         : type === 3
-          ? exact && j % 2 === 0
+          ? exact && whole % 2 === 0
             ? 0
             : 1
           : exact
             ? 0
-            : g;
-  return [j, gamma];
+            : difference;
+  return [whole, gamma];
 };
 
 /** Check before selection or sorting because comparisons with NaN cannot order the sample. */
 export const hasNaN = (values: ArrayLike<number>): boolean => {
-  for (let i = 0; i < values.length; i++) if (Number.isNaN(values[i])) return true;
+  for (let row = 0; row < values.length; row++) if (Number.isNaN(values[row])) return true;
   return false;
 };
 
@@ -313,17 +316,17 @@ export const hasNaN = (values: ArrayLike<number>): boolean => {
  * The `p` quantile of `xs` (modified in place) by Hyndman and Fan's `type`,
  * selecting the two order statistics it needs rather than sorting.
  */
-export const quantileInPlace = (xs: Float64Array, p: number, type: number): number => {
-  const n = xs.length;
-  if (n === 0 || hasNaN(xs)) return Number.NaN;
-  const [j, gamma] = position(type, n, p);
+export const quantileInPlace = (xs: Float64Array, parameters: number, type: number): number => {
+  const count = xs.length;
+  if (count === 0 || hasNaN(xs)) return Number.NaN;
+  const [column, gamma] = position(type, count, parameters);
   // Order statistics are 1-based; clamp to the sample.
-  const lower = Math.min(n, Math.max(1, j)) - 1;
-  const upper = Math.min(n, Math.max(1, j + 1)) - 1;
-  const a = select(xs, lower);
-  if (gamma === 0 || upper === lower) return a;
-  const b = upper === lower + 1 ? minFrom(xs, upper, n - 1) : select(xs, upper);
-  return gamma === 1 ? b : a + gamma * (b - a);
+  const lower = Math.min(count, Math.max(1, column)) - 1;
+  const upper = Math.min(count, Math.max(1, column + 1)) - 1;
+  const selectValue = select(xs, lower);
+  if (gamma === 0 || upper === lower) return selectValue;
+  const minFromValue = upper === lower + 1 ? minFrom(xs, upper, count - 1) : select(xs, upper);
+  return gamma === 1 ? minFromValue : selectValue + gamma * (minFromValue - selectValue);
 };
 
 /**
@@ -334,12 +337,12 @@ export const quantileInPlace = (xs: Float64Array, p: number, type: number): numb
 const selectRanks = (xs: Float64Array, ranks: Int32Array): void => {
   let from = 0;
   let previous = -1;
-  for (const k of ranks) {
+  for (const rank of ranks) {
     // The next rank up is the minimum of what lies above, a single scan.
-    if (k === previous + 1 && previous >= 0) swap(xs, k, minIndex(xs, k, xs.length - 1));
-    else if (k !== previous) select(xs, k, from, xs.length - 1);
-    from = k + 1;
-    previous = k;
+    if (rank === previous + 1 && previous >= 0) swap(xs, rank, minIndex(xs, rank, xs.length - 1));
+    else if (rank !== previous) select(xs, rank, from, xs.length - 1);
+    from = rank + 1;
+    previous = rank;
   }
 };
 
@@ -349,25 +352,25 @@ export const quantilesInPlace = (
   ps: ArrayLike<number>,
   type: number,
 ): Float64Array => {
-  const n = xs.length;
-  const m = ps.length;
-  const out = new Float64Array(m);
-  if (n === 0 || hasNaN(xs)) return out.fill(Number.NaN);
+  const firstCount = xs.length;
+  const secondCount = ps.length;
+  const out = new Float64Array(secondCount);
+  if (firstCount === 0 || hasNaN(xs)) return out.fill(Number.NaN);
   // Lower ranks in [0, m), upper in [m, 2m).
-  const ranks = new Int32Array(2 * m);
-  const gammas = new Float64Array(m);
-  for (let q = 0; q < m; q++) {
-    const [j, gamma] = position(type, n, ps[q]!);
-    ranks[q] = Math.min(n, Math.max(1, j)) - 1;
-    ranks[m + q] = Math.min(n, Math.max(1, j + 1)) - 1;
-    gammas[q] = gamma;
+  const ranks = new Int32Array(2 * secondCount);
+  const gammas = new Float64Array(secondCount);
+  for (let value = 0; value < secondCount; value++) {
+    const [column, gamma] = position(type, firstCount, ps[value]!);
+    ranks[value] = Math.min(firstCount, Math.max(1, column)) - 1;
+    ranks[secondCount + value] = Math.min(firstCount, Math.max(1, column + 1)) - 1;
+    gammas[value] = gamma;
   }
   selectRanks(xs, ranks.slice().sort());
-  for (let q = 0; q < m; q++) {
-    const a = xs[ranks[q]!]!;
-    const b = xs[ranks[m + q]!]!;
-    const gamma = gammas[q]!;
-    out[q] = gamma === 0 ? a : gamma === 1 ? b : a + gamma * (b - a);
+  for (let value = 0; value < secondCount; value++) {
+    const first = xs[ranks[value]!]!;
+    const second = xs[ranks[secondCount + value]!]!;
+    const gamma = gammas[value]!;
+    out[value] = gamma === 0 ? first : gamma === 1 ? second : first + gamma * (second - first);
   }
   return out;
 };
@@ -375,24 +378,32 @@ export const quantilesInPlace = (
 /** The index of the smallest value in `xs[from..to]`. */
 const minIndex = (xs: Float64Array, from: number, to: number): number => {
   let at = from;
-  for (let i = from + 1; i <= to; i++) if (xs[i]! < xs[at]!) at = i;
+  for (let row = from + 1; row <= to; row++) if (xs[row]! < xs[at]!) at = row;
   return at;
 };
 
 /** The quantile of an already sorted array. */
-export const quantileSorted = (sorted: ArrayLike<number>, p: number, type: number): number => {
-  const n = sorted.length;
-  if (n === 0) return Number.NaN;
-  const [j, gamma] = position(type, n, p);
-  const a = sorted[Math.min(n, Math.max(1, j)) - 1]!;
-  const b = sorted[Math.min(n, Math.max(1, j + 1)) - 1]!;
-  return gamma === 0 ? a : gamma === 1 ? b : a + gamma * (b - a);
+export const quantileSorted = (
+  sorted: ArrayLike<number>,
+  parameters: number,
+  type: number,
+): number => {
+  const count = sorted.length;
+  if (count === 0) return Number.NaN;
+  const [column, gamma] = position(type, count, parameters);
+  const firstSortedEntry = sorted[Math.min(count, Math.max(1, column)) - 1]!;
+  const secondSortedEntry = sorted[Math.min(count, Math.max(1, column + 1)) - 1]!;
+  return gamma === 0
+    ? firstSortedEntry
+    : gamma === 1
+      ? secondSortedEntry
+      : firstSortedEntry + gamma * (secondSortedEntry - firstSortedEntry);
 };
 
 /** Indices that sort `values` ascending (stable). */
 export const argsort = (values: ArrayLike<number>): Uint32Array => {
-  const order = Array.from({ length: values.length }, (_, i) => i);
-  order.sort((i, j) => values[i]! - values[j]! || i - j);
+  const order = Array.from({ length: values.length }, (_, row) => row);
+  order.sort((row, right) => values[row]! - values[right]! || row - right);
   return Uint32Array.from(order);
 };
 
@@ -402,17 +413,17 @@ export const weightedQuantile = (
   weights: ArrayLike<number>,
   order: Uint32Array,
   total: number,
-  p: number,
+  parameters: number,
 ): number => {
-  const target = p * total;
+  const target = parameters * total;
   let cumulative = 0;
   let last = Number.NaN;
-  for (let k = 0; k < order.length; k++) {
-    const i = order[k]!;
-    const w = weights[i]!;
-    if (w === 0) continue;
-    cumulative += w;
-    last = values[i]!;
+  for (let inner = 0; inner < order.length; inner++) {
+    const orderEntry = order[inner]!;
+    const weight = weights[orderEntry]!;
+    if (weight === 0) continue;
+    cumulative += weight;
+    last = values[orderEntry]!;
     if (cumulative >= target * (1 - 1e-15)) return last;
   }
   return last;
@@ -431,15 +442,15 @@ export const histogram = (
   const hi = edges[bins]!;
   const uniform = isUniform(edges);
   const width = (hi - lo) / bins;
-  for (let i = 0; i < values.length; i++) {
-    const x = values[i]!;
-    if (!(x >= lo && x <= hi)) continue;
-    let b = uniform ? Math.floor((x - lo) / width) : upperBound(edges, x) - 1;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row]!;
+    if (!(value >= lo && value <= hi)) continue;
+    let whole = uniform ? Math.floor((value - lo) / width) : upperBound(edges, value) - 1;
     // Correct rounding at the edges, and close the last bin.
-    if (b >= bins) b = bins - 1;
-    if (uniform && b > 0 && x < edges[b]!) b--;
-    if (uniform && b < bins - 1 && x >= edges[b + 1]!) b++;
-    counts[b]! += weights === undefined ? 1 : weights[i]!;
+    if (whole >= bins) whole = bins - 1;
+    if (uniform && whole > 0 && value < edges[whole]!) whole--;
+    if (uniform && whole < bins - 1 && value >= edges[whole + 1]!) whole++;
+    counts[whole]! += weights === undefined ? 1 : weights[row]!;
   }
   return counts;
 };
@@ -447,20 +458,23 @@ export const histogram = (
 const isUniform = (edges: Float64Array): boolean => {
   const bins = edges.length - 1;
   const width = (edges[bins]! - edges[0]!) / bins;
-  for (let i = 1; i < bins; i++) {
-    if (Math.abs(edges[i]! - (edges[0]! + i * width)) > 1e-12 * Math.max(1, Math.abs(width) * bins))
+  for (let row = 1; row < bins; row++) {
+    if (
+      Math.abs(edges[row]! - (edges[0]! + row * width)) >
+      1e-12 * Math.max(1, Math.abs(width) * bins)
+    )
       return false;
   }
   return true;
 };
 
 /** The first index in sorted `xs` whose value is greater than `x`. */
-export const upperBound = (xs: ArrayLike<number>, x: number): number => {
+export const upperBound = (xs: ArrayLike<number>, value: number): number => {
   let lo = 0;
   let hi = xs.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (xs[mid]! <= x) lo = mid + 1;
+    if (xs[mid]! <= value) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -477,24 +491,24 @@ export interface Lorenz {
  * Unweighted values sort natively, without an index permutation.
  */
 export const lorenz = (values: ArrayLike<number>, weights?: ArrayLike<number>): Lorenz => {
-  const n = values.length;
+  const count = values.length;
   const sorted = weights === undefined ? Float64Array.from(values).sort() : undefined;
   const order = sorted === undefined ? argsort(values) : undefined;
-  const population = new Float64Array(n + 1);
-  const share = new Float64Array(n + 1);
-  let w = 0;
+  const population = new Float64Array(count + 1);
+  const share = new Float64Array(count + 1);
+  let weight = 0;
   let total = 0;
-  for (let k = 0; k < n; k++) {
-    const i = order === undefined ? k : order[k]!;
-    const wi = weights === undefined ? 1 : weights[i]!;
-    w += wi;
-    total += wi * (sorted === undefined ? values[i]! : sorted[k]!);
-    population[k + 1] = w;
-    share[k + 1] = total;
+  for (let inner = 0; inner < count; inner++) {
+    const orderEntry = order === undefined ? inner : order[inner]!;
+    const wi = weights === undefined ? 1 : weights[orderEntry]!;
+    weight += wi;
+    total += wi * (sorted === undefined ? values[orderEntry]! : sorted[inner]!);
+    population[inner + 1] = weight;
+    share[inner + 1] = total;
   }
-  for (let k = 1; k <= n; k++) {
-    population[k]! /= w;
-    share[k]! /= total;
+  for (let inner = 1; inner <= count; inner++) {
+    population[inner]! /= weight;
+    share[inner]! /= total;
   }
   return { population, share };
 };
@@ -503,10 +517,10 @@ export const lorenz = (values: ArrayLike<number>, weights?: ArrayLike<number>): 
 export const extent = (values: ArrayLike<number>): readonly [number, number] => {
   let lo = Infinity;
   let hi = -Infinity;
-  for (let i = 0; i < values.length; i++) {
-    const x = values[i]!;
-    if (x < lo) lo = x;
-    if (x > hi) hi = x;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row]!;
+    if (value < lo) lo = value;
+    if (value > hi) hi = value;
   }
   return [lo, hi];
 };
@@ -514,9 +528,10 @@ export const extent = (values: ArrayLike<number>): readonly [number, number] => 
 /** `1 − Σ (Pₖ − Pₖ₋₁)(Lₖ + Lₖ₋₁)`: twice the area between the Lorenz curve and equality. */
 export const gini = (curve: Lorenz): number => {
   let area = 0;
-  for (let k = 1; k < curve.population.length; k++) {
+  for (let inner = 1; inner < curve.population.length; inner++) {
     area +=
-      (curve.population[k]! - curve.population[k - 1]!) * (curve.share[k]! + curve.share[k - 1]!);
+      (curve.population[inner]! - curve.population[inner - 1]!) *
+      (curve.share[inner]! + curve.share[inner - 1]!);
   }
   return 1 - area;
 };
@@ -551,19 +566,19 @@ const weightedGroupSums = (
   values?: ArrayLike<number>,
 ): void => {
   const xs = values === undefined ? undefined : toFloat64(values);
-  for (let i = 0; i < keys.length; i++) {
-    const g = keys[i]!;
-    if (!(g >= 0 && g < totals.length)) continue;
-    const w = weights[i]!;
-    totals[g]! += w;
-    if (xs !== undefined) sums[g]! += w * xs[i]!;
+  for (let row = 0; row < keys.length; row++) {
+    const key = keys[row]!;
+    if (!(key >= 0 && key < totals.length)) continue;
+    const weight = weights[row]!;
+    totals[key]! += weight;
+    if (xs !== undefined) sums[key]! += weight * xs[row]!;
   }
 };
 
 const groupCounts = (keys: ArrayLike<number>, totals: Float64Array): void => {
-  for (let i = 0; i < keys.length; i++) {
-    const g = keys[i]!;
-    if (g >= 0 && g < totals.length) totals[g]!++;
+  for (let row = 0; row < keys.length; row++) {
+    const key = keys[row]!;
+    if (key >= 0 && key < totals.length) totals[key]!++;
   }
 };
 
@@ -573,11 +588,11 @@ const unweightedGroupSums = (
   sums: Float64Array,
   totals: Float64Array,
 ): void => {
-  for (let i = 0; i < keys.length; i++) {
-    const g = keys[i]!;
-    if (!(g >= 0 && g < totals.length)) continue;
-    totals[g]!++;
-    sums[g]! += xs[i]!;
+  for (let row = 0; row < keys.length; row++) {
+    const key = keys[row]!;
+    if (!(key >= 0 && key < totals.length)) continue;
+    totals[key]!++;
+    sums[key]! += xs[row]!;
   }
 };
 
@@ -594,16 +609,16 @@ export const byGroup = (
   groups: number,
 ): Grouped => {
   const starts = new Int32Array(groups + 1);
-  for (let i = 0; i < keys.length; i++) {
-    const g = keys[i]!;
-    if (g >= 0 && g < groups) starts[g + 1]!++;
+  for (let row = 0; row < keys.length; row++) {
+    const key = keys[row]!;
+    if (key >= 0 && key < groups) starts[key + 1]!++;
   }
-  for (let g = 0; g < groups; g++) starts[g + 1]! += starts[g]!;
+  for (let group = 0; group < groups; group++) starts[group + 1]! += starts[group]!;
   const cursor = starts.slice(0, groups);
   const sorted = new Float64Array(starts[groups]!);
-  for (let i = 0; i < keys.length; i++) {
-    const g = keys[i]!;
-    if (g >= 0 && g < groups) sorted[cursor[g]!++] = values[i]!;
+  for (let row = 0; row < keys.length; row++) {
+    const key = keys[row]!;
+    if (key >= 0 && key < groups) sorted[cursor[key]!++] = values[row]!;
   }
   return { sorted, starts };
 };

@@ -22,107 +22,123 @@ export interface Solution {
   readonly converged: boolean;
 }
 
-const check = (r: number, tau: number) => (r >= 0 ? tau * r : (tau - 1) * r);
+const check = (ratio: number, tau: number) => (ratio >= 0 ? tau * ratio : (tau - 1) * ratio);
 
 /** `β` with `X_h β = y_h`, and the LU of `X_h`. */
-const solveBasis = (x: Float64Array, y: ArrayLike<number>, p: number, basis: Int32Array) => {
-  const a = new Float64Array(p * p);
-  for (let r = 0; r < p; r++) for (let c = 0; c < p; c++) a[r * p + c] = x[basis[r]! * p + c]!;
-  const f = Linalg.lu(a, p);
-  if (f.singular) return Option.none();
+const solveBasis = (
+  design: Float64Array,
+  responses: ArrayLike<number>,
+  parameters: number,
+  basis: Int32Array,
+) => {
+  const matrix = new Float64Array(parameters * parameters);
+  for (let row = 0; row < parameters; row++)
+    for (let column = 0; column < parameters; column++)
+      matrix[row * parameters + column] = design[basis[row]! * parameters + column]!;
+  const field = Linalg.lu(matrix, parameters);
+  if (field.singular) return Option.none();
   const beta = Linalg.luSolve(
-    f,
-    Float64Array.from(basis, (i) => y[i]!),
+    field,
+    Float64Array.from(basis, (row) => responses[row]!),
     1,
-    new Float64Array(p),
+    new Float64Array(parameters),
   );
-  return Option.some({ f, beta, a });
+  return Option.some({ f: field, beta, a: matrix });
 };
 
 /** A starting basis: greedily the observations nearest the fit `start`, skipping any that add no rank. */
 // fallow-ignore-next-line complexity -- Gram–Schmidt inline, to stay allocation-light
 export const initialBasis = (
-  x: Float64Array,
-  n: number,
-  p: number,
+  design: Float64Array,
+  count: number,
+  parameters: number,
   residuals: Float64Array,
 ): Option.Option<Int32Array> => {
-  const order = Array.from({ length: n }, (_, i) => i);
-  order.sort((a, b) => Math.abs(residuals[a]!) - Math.abs(residuals[b]!) || a - b);
+  const order = Array.from({ length: count }, (_, row) => row);
+  order.sort(
+    (left, right) => Math.abs(residuals[left]!) - Math.abs(residuals[right]!) || left - right,
+  );
   const chosen: Array<number> = [];
-  const q: Array<Float64Array> = [];
-  for (const i of order) {
-    if (chosen.length === p) break;
-    const v = Float64Array.from(x.subarray(i * p, (i + 1) * p));
-    for (const u of q) {
-      let d = 0;
-      for (let c = 0; c < p; c++) d += u[c]! * v[c]!;
-      for (let c = 0; c < p; c++) v[c] = v[c]! - d * u[c]!;
+  const orthogonal: Array<Float64Array> = [];
+  for (const row of order) {
+    if (chosen.length === parameters) break;
+    const vector = Float64Array.from(design.subarray(row * parameters, (row + 1) * parameters));
+    for (const upper of orthogonal) {
+      let dimensions = 0;
+      for (let column = 0; column < parameters; column++)
+        dimensions += upper[column]! * vector[column]!;
+      for (let column = 0; column < parameters; column++)
+        vector[column] = vector[column]! - dimensions * upper[column]!;
     }
     let norm = 0;
-    for (let c = 0; c < p; c++) norm += v[c]! * v[c]!;
+    for (let column = 0; column < parameters; column++) norm += vector[column]! * vector[column]!;
     norm = Math.sqrt(norm);
     if (norm < 1e-8) continue;
-    q.push(v.map((c) => c / norm));
-    chosen.push(i);
+    orthogonal.push(vector.map((code) => code / norm));
+    chosen.push(row);
   }
-  return chosen.length === p ? Option.some(Int32Array.from(chosen)) : Option.none();
+  return chosen.length === parameters ? Option.some(Int32Array.from(chosen)) : Option.none();
 };
 
 /** Basis exchange from `start` to the `tau` regression quantile. */
 // fallow-ignore-next-line complexity -- the simplex step: optimality test, direction, line search, pivot
 export const solve = (
-  x: Float64Array,
-  y: ArrayLike<number>,
-  n: number,
-  p: number,
+  design: Float64Array,
+  responses: ArrayLike<number>,
+  count: number,
+  parameters: number,
   tau: number,
   start: Int32Array,
   maxIterations: number,
 ): Option.Option<Solution> => {
   const basis = Int32Array.from(start);
-  const inBasis = new Uint8Array(n);
-  for (const i of basis) inBasis[i] = 1;
-  const residuals = new Float64Array(n);
-  const directions = new Float64Array(n);
+  const inBasis = new Uint8Array(count);
+  for (const row of basis) inBasis[row] = 1;
+  const residuals = new Float64Array(count);
+  const directions = new Float64Array(count);
   // The side a zero residual is on: where it left the basis, else above. This keeps degenerate pivots consistent.
-  const side = new Int8Array(n).fill(1);
-  const above = (i: number) => residuals[i]! > EPS || (residuals[i]! >= -EPS && side[i]! > 0);
+  const side = new Int8Array(count).fill(1);
+  const above = (row: number) =>
+    residuals[row]! > EPS || (residuals[row]! >= -EPS && side[row]! > 0);
   for (let iteration = 0; iteration < maxIterations; iteration++) {
-    const solved = solveBasis(x, y, p, basis);
+    const solved = solveBasis(design, responses, parameters, basis);
     if (Option.isNone(solved)) return Option.none();
-    const { f, beta, a } = solved.value;
-    const g = new Float64Array(p);
+    const { f: field, beta, a: matrix } = solved.value;
+    const gradient = new Float64Array(parameters);
     let objective = 0;
-    for (let i = 0; i < n; i++) {
+    for (let row = 0; row < count; row++) {
       let fit = 0;
-      for (let c = 0; c < p; c++) fit += x[i * p + c]! * beta[c]!;
-      residuals[i] = y[i]! - fit;
-      objective += check(residuals[i]!, tau);
-      if (inBasis[i]) continue;
-      const psi = above(i) ? tau : tau - 1;
-      for (let c = 0; c < p; c++) g[c] = g[c]! + psi * x[i * p + c]!;
+      for (let column = 0; column < parameters; column++)
+        fit += design[row * parameters + column]! * beta[column]!;
+      residuals[row] = responses[row]! - fit;
+      objective += check(residuals[row]!, tau);
+      if (inBasis[row]) continue;
+      const psi = above(row) ? tau : tau - 1;
+      for (let column = 0; column < parameters; column++)
+        gradient[column] = gradient[column]! + psi * design[row * parameters + column]!;
     }
     // d solves X_hᵀ d = −g: the basis observations' subgradients.
-    const at = new Float64Array(p * p);
-    for (let r = 0; r < p; r++) for (let c = 0; c < p; c++) at[r * p + c] = a[c * p + r]!;
-    const ft = Linalg.lu(at, p);
-    const d = Linalg.luSolve(
+    const at = new Float64Array(parameters * parameters);
+    for (let row = 0; row < parameters; row++)
+      for (let column = 0; column < parameters; column++)
+        at[row * parameters + column] = matrix[column * parameters + row]!;
+    const ft = Linalg.lu(at, parameters);
+    const luSolveResult = Linalg.luSolve(
       ft,
-      g.map((v) => -v),
+      gradient.map((value) => -value),
       1,
-      new Float64Array(p),
+      new Float64Array(parameters),
     );
     let worst = -1;
     let violation = EPS;
     let sign = 0;
     // Bland's rule (the violating observation with the smallest index) so degenerate vertices can't cycle.
-    for (let j = 0; j < p; j++) {
-      const over = d[j]! - tau;
-      const under = tau - 1 - d[j]!;
+    for (let column = 0; column < parameters; column++) {
+      const over = luSolveResult[column]! - tau;
+      const under = tau - 1 - luSolveResult[column]!;
       if (Math.max(over, under) <= EPS) continue;
-      if (worst >= 0 && basis[j]! > basis[worst]!) continue;
-      worst = j;
+      if (worst >= 0 && basis[column]! > basis[worst]!) continue;
+      worst = column;
       violation = Math.max(over, under);
       sign = over > under ? 1 : -1;
     }
@@ -135,26 +151,27 @@ export const solve = (
         converged: true,
       });
     // Move so the leaving observation's residual becomes `sign · t`, the other basis residuals staying zero.
-    const e = new Float64Array(p);
-    e[worst] = -sign;
-    const delta = Linalg.luSolve(f, e, 1, new Float64Array(p));
+    const elements = new Float64Array(parameters);
+    elements[worst] = -sign;
+    const delta = Linalg.luSolve(field, elements, 1, new Float64Array(parameters));
     const breaks: Array<number> = [];
-    for (let i = 0; i < n; i++) {
-      if (inBasis[i]) continue;
+    for (let row = 0; row < count; row++) {
+      if (inBasis[row]) continue;
       let xd = 0;
-      for (let c = 0; c < p; c++) xd += x[i * p + c]! * delta[c]!;
-      directions[i] = xd;
-      if (above(i) ? xd > EPS : xd < -EPS) breaks.push(i);
+      for (let column = 0; column < parameters; column++)
+        xd += design[row * parameters + column]! * delta[column]!;
+      directions[row] = xd;
+      if (above(row) ? xd > EPS : xd < -EPS) breaks.push(row);
     }
-    const ratio = (i: number) => Math.max(0, residuals[i]! / directions[i]!);
-    breaks.sort((s, t) => ratio(s) - ratio(t) || s - t);
+    const ratio = (row: number) => Math.max(0, residuals[row]! / directions[row]!);
+    breaks.sort((left, right) => ratio(left) - ratio(right) || left - right);
     // The objective's slope along the move starts at −violation and rises at each residual crossing zero.
     let slope = -violation;
     let entering = -1;
-    for (const i of breaks) {
-      slope += Math.abs(directions[i]!);
+    for (const row of breaks) {
+      slope += Math.abs(directions[row]!);
       if (slope >= 0) {
-        entering = i;
+        entering = row;
         break;
       }
     }

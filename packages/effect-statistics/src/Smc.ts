@@ -93,10 +93,10 @@ export interface Tempered {
  * @since 0.3.0
  */
 export const tempered = (model: TemperedModel, options: TemperedOptions): Tempered => {
-  const d = options.parameters.length;
+  const length = options.parameters.length;
   const particles = options.particles ?? 2000;
   const run = Kernel.tempered(
-    { d, ...model },
+    { d: length, ...model },
     {
       particles,
       threshold: options.threshold ?? 0.5,

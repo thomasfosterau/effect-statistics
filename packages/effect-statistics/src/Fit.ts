@@ -59,9 +59,10 @@ export class FitError extends Schema.TaggedError<FitError, { readonly brand: uni
 type Fitting = Result.Result<Fitted, FitError | Optimise.NotConvergedError>;
 
 const values = (xs: ArrayLike<number>) => globalThis.Array.from(xs);
-const mean = (xs: ReadonlyArray<number>) => Array.reduce(xs, 0, (s, x) => s + x) / xs.length;
-const centralMoment = (xs: ReadonlyArray<number>, m: number, k: number) =>
-  Array.reduce(xs, 0, (s, x) => s + (x - m) ** k) / xs.length;
+const mean = (xs: ReadonlyArray<number>) =>
+  Array.reduce(xs, 0, (total, value) => total + value) / xs.length;
+const centralMoment = (xs: ReadonlyArray<number>, size: number, count: number) =>
+  Array.reduce(xs, 0, (total, value) => total + (value - size) ** count) / xs.length;
 
 const fitted = (
   distribution: Distribution.Univariate,
@@ -70,7 +71,7 @@ const fitted = (
 ): Fitted => ({
   distribution,
   parameters,
-  logLikelihood: Array.reduce(xs, 0, (s, x) => s + distribution.logDensity(x)),
+  logLikelihood: Array.reduce(xs, 0, (total, value) => total + distribution.logDensity(value)),
 });
 
 /** The data, after checking there are at least `least` values, each satisfying `ok`. */
@@ -91,9 +92,9 @@ const checked = (
   return Result.succeed(xs);
 };
 
-const isFinite = (x: number) => Number.isFinite(x);
-const isPositive = (x: number) => Number.isFinite(x) && x > 0;
-const isCount = (x: number) => Number.isSafeInteger(x) && x >= 0;
+const isFinite = (value: number) => Number.isFinite(value);
+const isPositive = (value: number) => Number.isFinite(value) && value > 0;
+const isCount = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
 /**
  * The normal's maximum-likelihood fit: the mean and the standard deviation
@@ -111,9 +112,9 @@ const isCount = (x: number) => Number.isSafeInteger(x) && x >= 0;
  */
 export const normal = (data: ArrayLike<number>): Fitting =>
   Result.map(checked("Normal", data, 2, isFinite, "finite"), (xs) => {
-    const m = mean(xs);
-    const sd = Math.sqrt(centralMoment(xs, m, 2));
-    return fitted(Distribution.normal(m, sd), { mean: m, sd }, xs);
+    const meanValue = mean(xs);
+    const sd = Math.sqrt(centralMoment(xs, meanValue, 2));
+    return fitted(Distribution.normal(meanValue, sd), { mean: meanValue, sd }, xs);
   });
 
 /**
@@ -152,7 +153,13 @@ export const lognormal = (data: ArrayLike<number>): Fitting =>
  */
 export const exponential = (data: ArrayLike<number>): Fitting =>
   Result.map(
-    checked("Exponential", data, 1, (x) => Number.isFinite(x) && x >= 0, "non-negative"),
+    checked(
+      "Exponential",
+      data,
+      1,
+      (value) => Number.isFinite(value) && value >= 0,
+      "non-negative",
+    ),
     (xs) => {
       const rate = 1 / mean(xs);
       return fitted(Distribution.exponential(rate), { rate }, xs);
@@ -198,7 +205,7 @@ export const uniform = (data: ArrayLike<number>): Fitting =>
 export const pareto = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Pareto", data, 2, isPositive, "positive"), (xs) => {
     const scale = Math.min(...xs);
-    const spread = Array.reduce(xs, 0, (s, x) => s + Math.log(x / scale));
+    const spread = Array.reduce(xs, 0, (total, value) => total + Math.log(value / scale));
     return spread > 0
       ? Result.succeed(
           fitted(
@@ -245,10 +252,16 @@ export const poisson = (data: ArrayLike<number>): Fitting =>
  */
 export const binomial = (data: ArrayLike<number>, trials: number): Fitting =>
   Result.map(
-    checked("Binomial", data, 1, (x) => isCount(x) && x <= trials, `a count up to ${trials}`),
+    checked(
+      "Binomial",
+      data,
+      1,
+      (value) => isCount(value) && value <= trials,
+      `a count up to ${trials}`,
+    ),
     (xs) => {
-      const p = mean(xs) / trials;
-      return fitted(Distribution.binomial(trials, p), { n: trials, p }, xs);
+      const quotient = mean(xs) / trials;
+      return fitted(Distribution.binomial(trials, quotient), { n: trials, p: quotient }, xs);
     },
   );
 
@@ -258,7 +271,7 @@ export const binomial = (data: ArrayLike<number>, trials: number): Fitting =>
  */
 const logNewton = (
   start: ReadonlyArray<number>,
-  f: (theta: ReadonlyArray<number>) => {
+  transform: (theta: ReadonlyArray<number>) => {
     readonly value: number;
     readonly gradient: ReadonlyArray<number>;
     readonly hessian: ReadonlyArray<ReadonlyArray<number>>;
@@ -266,15 +279,15 @@ const logNewton = (
 ) =>
   Result.map(
     Optimise.newton(
-      (u, gradient, hessian) => {
-        const theta = Array.map(globalThis.Array.from(u), Math.exp);
-        const { gradient: g, hessian: h, value } = f(theta);
-        const k = theta.length;
-        Array.forEach(theta, (ti, i) => {
-          gradient[i] = ti * (g[i] ?? 0);
-          Array.forEach(theta, (tj, j) => {
-            const diagonal = i === j ? ti * (g[i] ?? 0) : 0;
-            hessian[i * k + j] = ti * tj * (h[i]?.[j] ?? 0) + diagonal;
+      (upper, gradient, hessian) => {
+        const theta = Array.map(globalThis.Array.from(upper), Math.exp);
+        const { gradient: group, hessian: step, value } = transform(theta);
+        const length = theta.length;
+        Array.forEach(theta, (ti, index) => {
+          gradient[index] = ti * (group[index] ?? 0);
+          Array.forEach(theta, (tj, column) => {
+            const diagonal = index === column ? ti * (group[index] ?? 0) : 0;
+            hessian[index * length + column] = ti * tj * (step[index]?.[column] ?? 0) + diagonal;
           });
         });
         return value;
@@ -282,7 +295,7 @@ const logNewton = (
       Array.map(start, Math.log),
       { gradientTolerance: 1e-12, maxIterations: 200 },
     ),
-    (m) => Array.map(globalThis.Array.from(m.x), Math.exp),
+    (newtonMinimum) => Array.map(globalThis.Array.from(newtonMinimum.x), Math.exp),
   );
 
 /**
@@ -301,22 +314,33 @@ const logNewton = (
  */
 export const gamma = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Gamma", data, 2, isPositive, "positive"), (xs): Fitting => {
-    const m = mean(xs);
-    const logMean = Math.log(m);
+    const meanValue = mean(xs);
+    const logMean = Math.log(meanValue);
     const meanLog = mean(Array.map(xs, Math.log));
-    const s = logMean - meanLog;
-    if (!(s > 0)) {
+    const difference = logMean - meanLog;
+    if (!(difference > 0)) {
       return Result.fail(new FitError({ family: "Gamma", reason: "every value is the same" }));
     }
-    const start = (3 - s + Math.sqrt((s - 3) ** 2 + 24 * s)) / (12 * s);
+    const start =
+      (3 - difference + Math.sqrt((difference - 3) ** 2 + 24 * difference)) / (12 * difference);
     return Result.map(
-      logNewton([start], ([k = 1]) => ({
-        value: -(k * Math.log(k) - k * logMean - Special.logGamma(k) + (k - 1) * meanLog - k),
-        gradient: [-(Math.log(k) - logMean - Special.digamma(k) + meanLog)],
-        hessian: [[-(1 / k - Special.trigamma(k))]],
+      logNewton([start], ([key = 1]) => ({
+        value: -(
+          key * Math.log(key) -
+          key * logMean -
+          Special.logGamma(key) +
+          (key - 1) * meanLog -
+          key
+        ),
+        gradient: [-(Math.log(key) - logMean - Special.digamma(key) + meanLog)],
+        hessian: [[-(1 / key - Special.trigamma(key))]],
       })),
       ([shape = 1]) =>
-        fitted(Distribution.gamma(shape, m / shape), { shape, scale: m / shape }, xs),
+        fitted(
+          Distribution.gamma(shape, meanValue / shape),
+          { shape, scale: meanValue / shape },
+          xs,
+        ),
     );
   });
 
@@ -338,23 +362,27 @@ export const beta = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(betaMoments(data), (start) => {
     const xs = values(data);
     const l1 = mean(Array.map(xs, Math.log));
-    const l2 = mean(Array.map(xs, (x) => Math.log1p(-x)));
+    const l2 = mean(Array.map(xs, (value) => Math.log1p(-value)));
     return Result.map(
-      logNewton([start.parameters["a"] ?? 1, start.parameters["b"] ?? 1], ([a = 1, b = 1]) => {
-        const both = Special.trigamma(a + b);
-        return {
-          value: -((a - 1) * l1 + (b - 1) * l2 - Special.logBeta(a, b)),
-          gradient: [
-            -l1 + Special.digamma(a) - Special.digamma(a + b),
-            -l2 + Special.digamma(b) - Special.digamma(a + b),
-          ],
-          hessian: [
-            [Special.trigamma(a) - both, -both],
-            [-both, Special.trigamma(b) - both],
-          ],
-        };
-      }),
-      ([a = 1, b = 1]) => fitted(Distribution.beta(a, b), { a, b }, xs),
+      logNewton(
+        [start.parameters["a"] ?? 1, start.parameters["b"] ?? 1],
+        ([first = 1, second = 1]) => {
+          const both = Special.trigamma(first + second);
+          return {
+            value: -((first - 1) * l1 + (second - 1) * l2 - Special.logBeta(first, second)),
+            gradient: [
+              -l1 + Special.digamma(first) - Special.digamma(first + second),
+              -l2 + Special.digamma(second) - Special.digamma(first + second),
+            ],
+            hessian: [
+              [Special.trigamma(first) - both, -both],
+              [-both, Special.trigamma(second) - both],
+            ],
+          };
+        },
+      ),
+      ([first = 1, second = 1]) =>
+        fitted(Distribution.beta(first, second), { a: first, b: second }, xs),
     );
   });
 
@@ -386,15 +414,17 @@ export const maximumLikelihood = (
 ): Result.Result<Fitted, Optimise.NotConvergedError> => {
   const xs = values(data);
   const negative = (theta: Float64Array) => {
-    const ll = Array.reduce(xs, 0, (s, x) => s + build(theta).logDensity(x));
+    const ll = Array.reduce(xs, 0, (total, value) => total + build(theta).logDensity(value));
     return Number.isFinite(ll) ? -ll / xs.length : Number.POSITIVE_INFINITY;
   };
   return Result.map(
     Optimise.nelderMead(negative, start, { tolerance: 1e-12, maxIterations: 4000 }),
-    (m) =>
+    (minimum) =>
       fitted(
-        build(m.x),
-        Record.fromEntries(globalThis.Array.from(m.x, (v, i) => [String(i), v] as const)),
+        build(minimum.x),
+        Record.fromEntries(
+          globalThis.Array.from(minimum.x, (index, row) => [String(row), index] as const),
+        ),
         xs,
       ),
   );
@@ -402,8 +432,10 @@ export const maximumLikelihood = (
 
 const median = (xs: ReadonlyArray<number>) => {
   const sorted = Array.sort(xs, Order.Number);
-  const n = sorted.length;
-  return ((sorted[Math.floor((n - 1) / 2)] ?? 0) + (sorted[Math.ceil((n - 1) / 2)] ?? 0)) / 2;
+  const count = sorted.length;
+  return (
+    ((sorted[Math.floor((count - 1) / 2)] ?? 0) + (sorted[Math.ceil((count - 1) / 2)] ?? 0)) / 2
+  );
 };
 
 /**
@@ -423,7 +455,7 @@ const median = (xs: ReadonlyArray<number>) => {
 export const studentT = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("StudentT", data, 3, isFinite, "finite"), (xs) => {
     const location = median(xs);
-    const mad = 1.4826 * median(Array.map(xs, (x) => Math.abs(x - location)));
+    const mad = 1.4826 * median(Array.map(xs, (value) => Math.abs(value - location)));
     return Result.map(
       maximumLikelihood(
         xs,
@@ -431,10 +463,10 @@ export const studentT = (data: ArrayLike<number>): Fitting =>
           Distribution.studentT(Math.exp(logDf), loc, Math.exp(logScale)),
         [Math.log(5), location, Math.log(mad > 0 ? mad : 1)],
       ),
-      (f) => {
-        const df = Math.exp(f.parameters["0"] ?? 0);
-        const scale = Math.exp(f.parameters["2"] ?? 0);
-        return { ...f, parameters: { df, location: f.parameters["1"] ?? 0, scale } };
+      (field) => {
+        const df = Math.exp(field.parameters["0"] ?? 0);
+        const scale = Math.exp(field.parameters["2"] ?? 0);
+        return { ...field, parameters: { df, location: field.parameters["1"] ?? 0, scale } };
       },
     );
   });
@@ -458,26 +490,30 @@ export const studentT = (data: ArrayLike<number>): Fitting =>
  */
 export const negativeBinomial = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("NegativeBinomial", data, 2, isCount, "a count"), (xs): Fitting => {
-    const m = mean(xs);
-    if (!(centralMoment(xs, m, 2) > m)) {
+    const meanValue = mean(xs);
+    if (!(centralMoment(xs, meanValue, 2) > meanValue)) {
       return Result.fail(
         new FitError({ family: "NegativeBinomial", reason: "the data are not over-dispersed" }),
       );
     }
     const profile = (logR: number) => {
-      const r = Math.exp(logR);
-      const p = r / (r + m);
+      const ratio = Math.exp(logR);
+      const quotient = ratio / (ratio + meanValue);
       return -Array.reduce(
         xs,
         0,
-        (s, x) =>
-          s + Special.logGamma(x + r) - Special.logGamma(r) + r * Math.log(p) + x * Math.log1p(-p),
+        (total, value) =>
+          total +
+          Special.logGamma(value + ratio) -
+          Special.logGamma(ratio) +
+          ratio * Math.log(quotient) +
+          value * Math.log1p(-quotient),
       );
     };
     return Result.map(Optimise.brentMinimum(profile, -15, 15, { tolerance: 1e-12 }), (min) => {
-      const r = Math.exp(min.x);
-      const p = r / (r + m);
-      return fitted(Distribution.negativeBinomial(r, p), { r, p }, xs);
+      const ratio = Math.exp(min.x);
+      const quotient = ratio / (ratio + meanValue);
+      return fitted(Distribution.negativeBinomial(ratio, quotient), { r: ratio, p: quotient }, xs);
     });
   });
 
@@ -497,11 +533,21 @@ export const negativeBinomial = (data: ArrayLike<number>): Fitting =>
  */
 export const gammaMoments = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Gamma", data, 2, isPositive, "positive"), (xs) => {
-    const m = mean(xs);
-    const v = centralMoment(xs, m, 2);
-    return v > 0
+    const meanValue = mean(xs);
+    const centralMomentValue = centralMoment(xs, meanValue, 2);
+    return centralMomentValue > 0
       ? Result.succeed(
-          fitted(Distribution.gamma((m * m) / v, v / m), { shape: (m * m) / v, scale: v / m }, xs),
+          fitted(
+            Distribution.gamma(
+              (meanValue * meanValue) / centralMomentValue,
+              centralMomentValue / meanValue,
+            ),
+            {
+              shape: (meanValue * meanValue) / centralMomentValue,
+              scale: centralMomentValue / meanValue,
+            },
+            xs,
+          ),
         )
       : Result.fail(new FitError({ family: "Gamma", reason: "every value is the same" }));
   });
@@ -522,18 +568,24 @@ export const gammaMoments = (data: ArrayLike<number>): Fitting =>
  */
 export const betaMoments = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(
-    checked("Beta", data, 2, (x) => x > 0 && x < 1, "strictly between 0 and 1"),
+    checked("Beta", data, 2, (value) => value > 0 && value < 1, "strictly between 0 and 1"),
     (xs) => {
-      const m = mean(xs);
-      const v = centralMoment(xs, m, 2);
-      const common = (m * (1 - m)) / v - 1;
-      if (!(v > 0 && common > 0)) {
+      const meanValue = mean(xs);
+      const centralMomentValue = centralMoment(xs, meanValue, 2);
+      const common = (meanValue * (1 - meanValue)) / centralMomentValue - 1;
+      if (!(centralMomentValue > 0 && common > 0)) {
         return Result.fail(
           new FitError({ family: "Beta", reason: "the variance is too large for a beta" }),
         );
       }
-      const a = m * common;
-      const b = (1 - m) * common;
-      return Result.succeed(fitted(Distribution.beta(a, b), { a, b }, xs));
+      const firstProduct = meanValue * common;
+      const secondProduct = (1 - meanValue) * common;
+      return Result.succeed(
+        fitted(
+          Distribution.beta(firstProduct, secondProduct),
+          { a: firstProduct, b: secondProduct },
+          xs,
+        ),
+      );
     },
   );

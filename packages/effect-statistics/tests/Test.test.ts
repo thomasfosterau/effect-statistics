@@ -5,8 +5,8 @@ import * as Scoring from "../src/Scoring.ts";
 import * as Test from "../src/Test.ts";
 import fixtures from "./fixtures/tests.json" with { type: "json" };
 
-const toNumber = (v: number | string): number =>
-  v === "Inf" ? Infinity : v === "-Inf" ? -Infinity : Number(v);
+const toNumber = (innerValue: number | string): number =>
+  innerValue === "Inf" ? Infinity : innerValue === "-Inf" ? -Infinity : Number(innerValue);
 
 const assertRelative = (actual: number, expected: number, tolerance: number, label: string) =>
   Number.isFinite(expected)
@@ -22,19 +22,19 @@ const assertTTest = (
     assertRelative(actual[key], toNumber(expected[key]), 1e-10, `${label} ${key}`),
   );
 
-const { post, pre, ttests, x, y } = fixtures;
+const { post, pre, ttests, x: value, y: response } = fixtures;
 
 describe("Test", () => {
   it("t-tests match R's t.test", () => {
-    assertTTest(Test.tTest(x, { mu: 0.5 }), ttests.one, "one-sample");
+    assertTTest(Test.tTest(value, { mu: 0.5 }), ttests.one, "one-sample");
     assertTTest(
-      Test.tTest(x, { mu: 0.5, alternative: "less", level: 0.9 }),
+      Test.tTest(value, { mu: 0.5, alternative: "less", level: 0.9 }),
       ttests.oneLess,
       "one-sided",
     );
-    assertTTest(Test.twoSampleTTest(x, y), ttests.welch, "Welch");
+    assertTTest(Test.twoSampleTTest(value, response), ttests.welch, "Welch");
     assertTTest(
-      Test.twoSampleTTest(x, y, { equalVariance: true, alternative: "greater" }),
+      Test.twoSampleTTest(value, response, { equalVariance: true, alternative: "greater" }),
       ttests.pooled,
       "pooled",
     );
@@ -73,7 +73,7 @@ describe("Test", () => {
       assertRelative(actual.pValue, expected.pValue, 1e-8, `${label} p`);
     };
     check(
-      Test.kolmogorovSmirnov(x, Distribution.normal(1, 2).cdf),
+      Test.kolmogorovSmirnov(value, Distribution.normal(1, 2).cdf),
       fixtures.ks1,
       true,
       "one-sample exact",
@@ -84,7 +84,7 @@ describe("Test", () => {
       false,
       "one-sample limit",
     );
-    check(Test.kolmogorovSmirnovTwoSample(x, y), fixtures.ks2, true, "two-sample exact");
+    check(Test.kolmogorovSmirnovTwoSample(value, response), fixtures.ks2, true, "two-sample exact");
     check(
       Test.kolmogorovSmirnovTwoSample(fixtures.ks2big.a, fixtures.ks2big.b),
       fixtures.ks2big,
@@ -94,27 +94,27 @@ describe("Test", () => {
   });
 
   it("Wilson and Clopper–Pearson intervals match prop.test and binom.test, at the edges too", () =>
-    Array.forEach(fixtures.props, (p) => {
-      const label = `${p.x}/${p.n}`;
-      const wilson = Test.wilson(p.x, p.n);
-      const corrected = Test.wilson(p.x, p.n, { level: 0.9, correct: true });
-      const exact = Test.clopperPearson(p.x, p.n);
-      assertRelative(wilson.lower, p.wilson[0] ?? 0, 1e-12, `${label} Wilson lower`);
-      assertRelative(wilson.upper, p.wilson[1] ?? 0, 1e-12, `${label} Wilson upper`);
+    Array.forEach(fixtures.props, (prop) => {
+      const label = `${prop.x}/${prop.n}`;
+      const wilson = Test.wilson(prop.x, prop.n);
+      const corrected = Test.wilson(prop.x, prop.n, { level: 0.9, correct: true });
+      const exact = Test.clopperPearson(prop.x, prop.n);
+      assertRelative(wilson.lower, prop.wilson[0] ?? 0, 1e-12, `${label} Wilson lower`);
+      assertRelative(wilson.upper, prop.wilson[1] ?? 0, 1e-12, `${label} Wilson upper`);
       assertRelative(
         corrected.lower,
-        p.wilsonCorrected90[0] ?? 0,
+        prop.wilsonCorrected90[0] ?? 0,
         1e-12,
         `${label} corrected lower`,
       );
       assertRelative(
         corrected.upper,
-        p.wilsonCorrected90[1] ?? 0,
+        prop.wilsonCorrected90[1] ?? 0,
         1e-12,
         `${label} corrected upper`,
       );
-      assertRelative(exact.lower, p.clopperPearson[0] ?? 0, 1e-9, `${label} CP lower`);
-      assertRelative(exact.upper, p.clopperPearson[1] ?? 0, 1e-9, `${label} CP upper`);
+      assertRelative(exact.lower, prop.clopperPearson[0] ?? 0, 1e-9, `${label} CP lower`);
+      assertRelative(exact.upper, prop.clopperPearson[1] ?? 0, 1e-9, `${label} CP upper`);
     }));
 });
 
@@ -128,12 +128,16 @@ describe("Scoring", () => {
   });
 
   it("CRPS in closed form for the normal, and from draws", () => {
-    Array.forEach(scores.crpsNormal, (expected, i) =>
+    Array.forEach(scores.crpsNormal, (expected, index) =>
       assertRelative(
-        Scoring.crpsNormal(scores.mean[i] ?? 0, scores.sd[i] ?? 1, scores.observed[i] ?? 0),
+        Scoring.crpsNormal(
+          scores.mean[index] ?? 0,
+          scores.sd[index] ?? 1,
+          scores.observed[index] ?? 0,
+        ),
         expected,
         1e-13,
-        `normal ${i}`,
+        `normal ${index}`,
       ),
     );
     assertRelative(
@@ -143,8 +147,8 @@ describe("Scoring", () => {
       "draws",
     );
     // Many draws from the normal approach its closed form.
-    const quantiles = Array.makeBy(4000, (i) =>
-      Distribution.normal(1, 2).quantile((i + 0.5) / 4000),
+    const quantiles = Array.makeBy(4000, (row) =>
+      Distribution.normal(1, 2).quantile((row + 0.5) / 4000),
     );
     assert.closeTo(Scoring.crpsDraws(quantiles, 0.3), Scoring.crpsNormal(1, 2, 0.3), 1e-3);
   });
@@ -154,7 +158,7 @@ describe("Scoring", () => {
     assert.strictEqual(Scoring.intervalScore(46, 54, 55, 0.1), 28);
     const table = Scoring.calibration([0.05, 0.1, 0.55, 0.95, 1], [0, 1, 1, 1, 1], 4);
     assert.deepStrictEqual(
-      Array.map(table, (b) => b.count),
+      Array.map(table, (calibrationBin) => calibrationBin.count),
       [2, 0, 1, 2],
     );
     assert.strictEqual(table[0]?.observedRate, 0.5);

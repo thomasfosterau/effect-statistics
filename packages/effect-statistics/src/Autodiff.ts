@@ -113,97 +113,136 @@ const TWO_OVER_SQRT_PI = 1.1283791670955126;
  * @since 0.3.0
  */
 export const make = (): Tape => {
-  const t = Tapes.make();
-  const v = (i: Var) => t.values[i] ?? Number.NaN;
-  const leaf = (x: number) => asVar(Tapes.leaf(t, x));
-  const unary = (a: Var, value: number, da: number) => asVar(Tapes.unary(t, value, a, da));
-  const binary = (a: Var, b: Var, value: number, da: number, db: number) =>
-    asVar(Tapes.binary(t, value, a, da, b, db));
+  const tapes = Tapes.make();
+  const callback = (item: Var) => tapes.values[item] ?? Number.NaN;
+  const leaf = (value: number) => asVar(Tapes.leaf(tapes, value));
+  const unary = (innerVar: Var, value: number, da: number) =>
+    asVar(Tapes.unary(tapes, value, innerVar, da));
+  const binary = (firstVar: Var, secondVar: Var, value: number, da: number, db: number) =>
+    asVar(Tapes.binary(tapes, value, firstVar, da, secondVar, db));
   return {
     variable: leaf,
     constant: leaf,
-    value: v,
-    reset: () => Tapes.reset(t),
+    value: callback,
+    reset: () => Tapes.reset(tapes),
     gradient: (output, inputs, out = new Float64Array(inputs.length)) => {
-      Tapes.backward(t, output);
-      inputs.forEach((input, k) => {
-        out[k] = t.adjoints[input] ?? Number.NaN;
+      Tapes.backward(tapes, output);
+      inputs.forEach((input, index) => {
+        out[index] = tapes.adjoints[input] ?? Number.NaN;
       });
       return out;
     },
-    add: (a, b) => binary(a, b, v(a) + v(b), 1, 1),
-    sub: (a, b) => binary(a, b, v(a) - v(b), 1, -1),
-    mul: (a, b) => binary(a, b, v(a) * v(b), v(b), v(a)),
-    div: (a, b) => binary(a, b, v(a) / v(b), 1 / v(b), -v(a) / (v(b) * v(b))),
-    pow: (a, b) => {
-      const y = v(a) ** v(b);
-      return binary(a, b, y, v(b) * v(a) ** (v(b) - 1), y * Math.log(v(a)));
-    },
-    addConstant: (a, c) => unary(a, v(a) + c, 1),
-    scale: (a, c) => unary(a, c * v(a), c),
-    powConstant: (a, c) => unary(a, v(a) ** c, c === 0 ? 0 : c * v(a) ** (c - 1)),
-    neg: (a) => unary(a, -v(a), -1),
-    exp: (a) => {
-      const y = Math.exp(v(a));
-      return unary(a, y, y);
-    },
-    log: (a) => unary(a, Math.log(v(a)), 1 / v(a)),
-    log1p: (a) => unary(a, Math.log1p(v(a)), 1 / (1 + v(a))),
-    expm1: (a) => unary(a, Math.expm1(v(a)), Math.exp(v(a))),
-    sqrt: (a) => {
-      const y = Math.sqrt(v(a));
-      return unary(a, y, 0.5 / y);
-    },
-    square: (a) => unary(a, v(a) * v(a), 2 * v(a)),
-    sin: (a) => unary(a, Math.sin(v(a)), Math.cos(v(a))),
-    cos: (a) => unary(a, Math.cos(v(a)), -Math.sin(v(a))),
-    tanh: (a) => {
-      const y = Math.tanh(v(a));
-      return unary(a, y, 1 - y * y);
-    },
-    abs: (a) => unary(a, Math.abs(v(a)), Math.sign(v(a))),
-    expit: (a) => {
-      const y = Kernel.expit(v(a));
-      return unary(a, y, y * (1 - y));
-    },
-    log1pExp: (a) => unary(a, Kernel.log1pExp(v(a)), Kernel.expit(v(a))),
-    logGamma: (a) => unary(a, Kernel.logGamma(v(a)), Kernel.digamma(v(a))),
-    digamma: (a) => unary(a, Kernel.digamma(v(a)), Kernel.trigamma(v(a))),
-    logBeta: (a, b) => {
-      const both = Kernel.digamma(v(a) + v(b));
+    add: (left, right) => binary(left, right, callback(left) + callback(right), 1, 1),
+    sub: (left, right) => binary(left, right, callback(left) - callback(right), 1, -1),
+    mul: (left, right) =>
+      binary(left, right, callback(left) * callback(right), callback(right), callback(left)),
+    div: (left, right) =>
+      binary(
+        left,
+        right,
+        callback(left) / callback(right),
+        1 / callback(right),
+        -callback(left) / (callback(right) * callback(right)),
+      ),
+    pow: (left, right) => {
+      const power = callback(left) ** callback(right);
       return binary(
-        a,
-        b,
-        Kernel.logBeta(v(a), v(b)),
-        Kernel.digamma(v(a)) - both,
-        Kernel.digamma(v(b)) - both,
+        left,
+        right,
+        power,
+        callback(right) * callback(left) ** (callback(right) - 1),
+        power * Math.log(callback(left)),
       );
     },
-    erf: (a) => unary(a, Kernel.erf(v(a)), TWO_OVER_SQRT_PI * Math.exp(-v(a) * v(a))),
-    normalCdf: (a) =>
-      unary(a, Kernel.normalCdf(v(a)), Math.exp(-0.5 * v(a) * v(a) - Kernel.LN_SQRT_2PI)),
+    addConstant: (first, third) => unary(first, callback(first) + third, 1),
+    scale: (first, third) => unary(first, third * callback(first), third),
+    powConstant: (first, third) =>
+      unary(
+        first,
+        callback(first) ** third,
+        third === 0 ? 0 : third * callback(first) ** (third - 1),
+      ),
+    neg: (value) => unary(value, -callback(value), -1),
+    exp: (value) => {
+      const exponential = Math.exp(callback(value));
+      return unary(value, exponential, exponential);
+    },
+    log: (value) => unary(value, Math.log(callback(value)), 1 / callback(value)),
+    log1p: (value) => unary(value, Math.log1p(callback(value)), 1 / (1 + callback(value))),
+    expm1: (value) => unary(value, Math.expm1(callback(value)), Math.exp(callback(value))),
+    sqrt: (value) => {
+      const root = Math.sqrt(callback(value));
+      return unary(value, root, 0.5 / root);
+    },
+    square: (value) => unary(value, callback(value) * callback(value), 2 * callback(value)),
+    sin: (value) => unary(value, Math.sin(callback(value)), Math.cos(callback(value))),
+    cos: (value) => unary(value, Math.cos(callback(value)), -Math.sin(callback(value))),
+    tanh: (value) => {
+      const response = Math.tanh(callback(value));
+      return unary(value, response, 1 - response * response);
+    },
+    abs: (value) => unary(value, Math.abs(callback(value)), Math.sign(callback(value))),
+    expit: (value) => {
+      const response = Kernel.expit(callback(value));
+      return unary(value, response, response * (1 - response));
+    },
+    log1pExp: (value) =>
+      unary(value, Kernel.log1pExp(callback(value)), Kernel.expit(callback(value))),
+    logGamma: (value) =>
+      unary(value, Kernel.logGamma(callback(value)), Kernel.digamma(callback(value))),
+    digamma: (value) =>
+      unary(value, Kernel.digamma(callback(value)), Kernel.trigamma(callback(value))),
+    logBeta: (left, right) => {
+      const both = Kernel.digamma(callback(left) + callback(right));
+      return binary(
+        left,
+        right,
+        Kernel.logBeta(callback(left), callback(right)),
+        Kernel.digamma(callback(left)) - both,
+        Kernel.digamma(callback(right)) - both,
+      );
+    },
+    erf: (value) =>
+      unary(
+        value,
+        Kernel.erf(callback(value)),
+        TWO_OVER_SQRT_PI * Math.exp(-callback(value) * callback(value)),
+      ),
+    normalCdf: (value) =>
+      unary(
+        value,
+        Kernel.normalCdf(callback(value)),
+        Math.exp(-0.5 * callback(value) * callback(value) - Kernel.LN_SQRT_2PI),
+      ),
     sum: (xs) =>
       asVar(
         Tapes.nary(
-          t,
-          xs.reduce((s, x) => s + v(x), 0),
+          tapes,
+          xs.reduce((total, item) => total + callback(item), 0),
           xs,
           () => 1,
         ),
       ),
     dot: (xs, ys) => {
       const parents = [...xs, ...ys];
-      const n = xs.length;
-      const value = xs.reduce((s, x, k) => s + v(x) * v(ys[k] ?? asVar(-1)), 0);
+      const count = xs.length;
+      const value = xs.reduce(
+        (total, item, index) => total + callback(item) * callback(ys[index] ?? asVar(-1)),
+        0,
+      );
       // ∂/∂xₖ = yₖ and ∂/∂yₖ = xₖ.
       return asVar(
-        Tapes.nary(t, value, parents, (k) => v(parents[k < n ? k + n : k - n] ?? asVar(-1))),
+        Tapes.nary(tapes, value, parents, (position) =>
+          callback(parents[position < count ? position + count : position - count] ?? asVar(-1)),
+        ),
       );
     },
     logSumExp: (xs) => {
-      const values = xs.map(v);
+      const values = xs.map(callback);
       const total = Kernel.logSumExp(values);
-      return asVar(Tapes.nary(t, total, xs, (k) => Math.exp((values[k] ?? Number.NaN) - total)));
+      return asVar(
+        Tapes.nary(tapes, total, xs, (count) => Math.exp((values[count] ?? Number.NaN) - total)),
+      );
     },
   };
 };
@@ -220,7 +259,7 @@ export interface Gradient {
 }
 
 /**
- * `f` and its gradient at `at`: `f` receives a fresh tape and one input per
+ * `transform` and its gradient at `at`: `transform` receives a fresh tape and one input per
  * coordinate, and returns its output.
  *
  * @example
@@ -234,18 +273,18 @@ export interface Gradient {
  * @since 0.3.0
  */
 export const gradient = (
-  f: (t: Tape, inputs: ReadonlyArray<Var>) => Var,
+  transform: (t: Tape, inputs: ReadonlyArray<Var>) => Var,
   at: ArrayLike<number>,
 ): Gradient => {
-  const t = make();
-  const inputs = Array.from(at, (x) => t.variable(x));
-  const output = f(t, inputs);
-  return { value: t.value(output), gradient: t.gradient(output, inputs) };
+  const tape = make();
+  const inputs = Array.from(at, (index) => tape.variable(index));
+  const output = transform(tape, inputs);
+  return { value: tape.value(output), gradient: tape.gradient(output, inputs) };
 };
 
 /**
  * An `Optimise.Objective` from a recorded function, for `Optimise.lbfgs`:
- * each call replays `f` on one reused tape, so repeated evaluations allocate
+ * each call replays `transform` on one reused tape, so repeated evaluations allocate
  * nothing once the tape has grown.
  *
  * @example
@@ -265,21 +304,23 @@ export const gradient = (
  * @category differentiation
  * @since 0.3.0
  */
-export const objective = (f: (t: Tape, inputs: ReadonlyArray<Var>) => Var): Optimise.Objective => {
-  const t = make();
-  return (x, out) => {
-    t.reset();
-    const inputs = Array.from(x, (xi) => t.variable(xi));
-    const output = f(t, inputs);
-    t.gradient(output, inputs, out);
-    return t.value(output);
+export const objective = (
+  transform: (t: Tape, inputs: ReadonlyArray<Var>) => Var,
+): Optimise.Objective => {
+  const tape = make();
+  return (design, out) => {
+    tape.reset();
+    const inputs = Array.from(design, (xi) => tape.variable(xi));
+    const output = transform(tape, inputs);
+    tape.gradient(output, inputs, out);
+    return tape.value(output);
   };
 };
 
 const LN_PI = Math.log(Math.PI);
 
 /**
- * The normal log density at `x` with mean `mean` and standard deviation `sd`.
+ * The normal log density at `item` with mean `mean` and standard deviation `sd`.
  *
  * @example
  * ```ts
@@ -292,9 +333,12 @@ const LN_PI = Math.log(Math.PI);
  * @category log densities
  * @since 0.3.0
  */
-export const normalLogDensity = (t: Tape, x: Var, mean: Var, sd: Var): Var => {
-  const z = t.div(t.sub(x, mean), sd);
-  return t.addConstant(t.sub(t.scale(t.square(z), -0.5), t.log(sd)), -Kernel.LN_SQRT_2PI);
+export const normalLogDensity = (tape: Tape, item: Var, mean: Var, sd: Var): Var => {
+  const divResult = tape.div(tape.sub(item, mean), sd);
+  return tape.addConstant(
+    tape.sub(tape.scale(tape.square(divResult), -0.5), tape.log(sd)),
+    -Kernel.LN_SQRT_2PI,
+  );
 };
 
 /**
@@ -311,9 +355,9 @@ export const normalLogDensity = (t: Tape, x: Var, mean: Var, sd: Var): Var => {
  * @category log densities
  * @since 0.3.0
  */
-export const lognormalLogDensity = (t: Tape, x: Var, mu: Var, sigma: Var): Var => {
-  const logX = t.log(x);
-  return t.sub(normalLogDensity(t, logX, mu, sigma), logX);
+export const lognormalLogDensity = (tape: Tape, item: Var, mu: Var, sigma: Var): Var => {
+  const logX = tape.log(item);
+  return tape.sub(normalLogDensity(tape, logX, mu, sigma), logX);
 };
 
 /**
@@ -329,8 +373,8 @@ export const lognormalLogDensity = (t: Tape, x: Var, mu: Var, sigma: Var): Var =
  * @category log densities
  * @since 0.3.0
  */
-export const exponentialLogDensity = (t: Tape, x: Var, rate: Var): Var =>
-  t.sub(t.log(rate), t.mul(rate, x));
+export const exponentialLogDensity = (tape: Tape, item: Var, rate: Var): Var =>
+  tape.sub(tape.log(rate), tape.mul(rate, item));
 
 /**
  * The uniform log density on `[lower, upper]`, for `x` inside it.
@@ -345,8 +389,8 @@ export const exponentialLogDensity = (t: Tape, x: Var, rate: Var): Var =>
  * @category log densities
  * @since 0.3.0
  */
-export const uniformLogDensity = (t: Tape, _x: Var, lower: Var, upper: Var): Var =>
-  t.neg(t.log(t.sub(upper, lower)));
+export const uniformLogDensity = (tape: Tape, _x: Var, lower: Var, upper: Var): Var =>
+  tape.neg(tape.log(tape.sub(upper, lower)));
 
 /**
  * The gamma log density at `x > 0` with shape `shape` and scale `scale`.
@@ -361,14 +405,14 @@ export const uniformLogDensity = (t: Tape, _x: Var, lower: Var, upper: Var): Var
  * @category log densities
  * @since 0.3.0
  */
-export const gammaLogDensity = (t: Tape, x: Var, shape: Var, scale: Var): Var =>
-  t.sub(
-    t.sub(t.mul(t.addConstant(shape, -1), t.log(x)), t.div(x, scale)),
-    t.add(t.logGamma(shape), t.mul(shape, t.log(scale))),
+export const gammaLogDensity = (tape: Tape, item: Var, shape: Var, scale: Var): Var =>
+  tape.sub(
+    tape.sub(tape.mul(tape.addConstant(shape, -1), tape.log(item)), tape.div(item, scale)),
+    tape.add(tape.logGamma(shape), tape.mul(shape, tape.log(scale))),
   );
 
 /**
- * The beta log density at `x ∈ (0, 1)` with shapes `a` and `b`.
+ * The beta log density at `x ∈ (0, 1)` with shapes `secondVar` and `thirdVar`.
  *
  * @example
  * ```ts
@@ -380,14 +424,17 @@ export const gammaLogDensity = (t: Tape, x: Var, shape: Var, scale: Var): Var =>
  * @category log densities
  * @since 0.3.0
  */
-export const betaLogDensity = (t: Tape, x: Var, a: Var, b: Var): Var =>
-  t.sub(
-    t.add(t.mul(t.addConstant(a, -1), t.log(x)), t.mul(t.addConstant(b, -1), t.log1p(t.neg(x)))),
-    t.logBeta(a, b),
+export const betaLogDensity = (tape: Tape, firstVar: Var, secondVar: Var, thirdVar: Var): Var =>
+  tape.sub(
+    tape.add(
+      tape.mul(tape.addConstant(secondVar, -1), tape.log(firstVar)),
+      tape.mul(tape.addConstant(thirdVar, -1), tape.log1p(tape.neg(firstVar))),
+    ),
+    tape.logBeta(secondVar, thirdVar),
   );
 
 /**
- * Student's t log density at `x` with `df` degrees of freedom, location
+ * Student's t log density at `item` with `df` degrees of freedom, location
  * `location` and scale `scale`.
  *
  * @example
@@ -400,15 +447,24 @@ export const betaLogDensity = (t: Tape, x: Var, a: Var, b: Var): Var =>
  * @category log densities
  * @since 0.3.0
  */
-export const studentTLogDensity = (t: Tape, x: Var, df: Var, location: Var, scale: Var): Var => {
-  const z = t.div(t.sub(x, location), scale);
-  const half = t.scale(df, 0.5);
-  const normaliser = t.sub(
-    t.logGamma(t.addConstant(half, 0.5)),
-    t.add(t.logGamma(half), t.scale(t.addConstant(t.log(df), LN_PI), 0.5)),
+export const studentTLogDensity = (
+  tape: Tape,
+  item: Var,
+  df: Var,
+  location: Var,
+  scale: Var,
+): Var => {
+  const divResult = tape.div(tape.sub(item, location), scale);
+  const half = tape.scale(df, 0.5);
+  const normaliser = tape.sub(
+    tape.logGamma(tape.addConstant(half, 0.5)),
+    tape.add(tape.logGamma(half), tape.scale(tape.addConstant(tape.log(df), LN_PI), 0.5)),
   );
-  const kernel = t.mul(t.addConstant(half, 0.5), t.log1p(t.div(t.square(z), df)));
-  return t.sub(t.sub(normaliser, t.log(scale)), kernel);
+  const kernel = tape.mul(
+    tape.addConstant(half, 0.5),
+    tape.log1p(tape.div(tape.square(divResult), df)),
+  );
+  return tape.sub(tape.sub(normaliser, tape.log(scale)), kernel);
 };
 
 /**
@@ -424,11 +480,14 @@ export const studentTLogDensity = (t: Tape, x: Var, df: Var, location: Var, scal
  * @category log densities
  * @since 0.3.0
  */
-export const paretoLogDensity = (t: Tape, x: Var, shape: Var, scale: Var): Var =>
-  t.sub(t.add(t.log(shape), t.mul(shape, t.log(scale))), t.mul(t.addConstant(shape, 1), t.log(x)));
+export const paretoLogDensity = (tape: Tape, item: Var, shape: Var, scale: Var): Var =>
+  tape.sub(
+    tape.add(tape.log(shape), tape.mul(shape, tape.log(scale))),
+    tape.mul(tape.addConstant(shape, 1), tape.log(item)),
+  );
 
 /**
- * The Poisson log mass at the count `k` with rate `lambda`.
+ * The Poisson log mass at the count `count` with rate `lambda`.
  *
  * @example
  * ```ts
@@ -440,11 +499,14 @@ export const paretoLogDensity = (t: Tape, x: Var, shape: Var, scale: Var): Var =
  * @category log densities
  * @since 0.3.0
  */
-export const poissonLogDensity = (t: Tape, k: number, lambda: Var): Var =>
-  t.addConstant(t.sub(t.scale(t.log(lambda), k), lambda), -Kernel.logGamma(k + 1));
+export const poissonLogDensity = (tape: Tape, count: number, lambda: Var): Var =>
+  tape.addConstant(
+    tape.sub(tape.scale(tape.log(lambda), count), lambda),
+    -Kernel.logGamma(count + 1),
+  );
 
 /**
- * The binomial log mass at `k` successes in `n` trials of probability `p`.
+ * The binomial log mass at `firstCount` successes in `secondCount` trials of probability `part`.
  *
  * @example
  * ```ts
@@ -456,10 +518,18 @@ export const poissonLogDensity = (t: Tape, k: number, lambda: Var): Var =>
  * @category log densities
  * @since 0.3.0
  */
-export const binomialLogDensity = (t: Tape, k: number, n: number, p: Var): Var =>
-  t.addConstant(
-    t.add(t.scale(t.log(p), k), t.scale(t.log1p(t.neg(p)), n - k)),
-    Kernel.logChoose(n, k),
+export const binomialLogDensity = (
+  tape: Tape,
+  firstCount: number,
+  secondCount: number,
+  part: Var,
+): Var =>
+  tape.addConstant(
+    tape.add(
+      tape.scale(tape.log(part), firstCount),
+      tape.scale(tape.log1p(tape.neg(part)), secondCount - firstCount),
+    ),
+    Kernel.logChoose(secondCount, firstCount),
   );
 
 /**
@@ -476,12 +546,12 @@ export const binomialLogDensity = (t: Tape, k: number, n: number, p: Var): Var =
  * @category log densities
  * @since 0.3.0
  */
-export const bernoulliLogitLogDensity = (t: Tape, y: 0 | 1, eta: Var): Var =>
-  t.neg(t.log1pExp(y === 1 ? t.neg(eta) : eta));
+export const bernoulliLogitLogDensity = (tape: Tape, response: 0 | 1, eta: Var): Var =>
+  tape.neg(tape.log1pExp(response === 1 ? tape.neg(eta) : eta));
 
 /**
- * The negative binomial log mass at `k` failures before the `r`-th success,
- * with success probability `p`.
+ * The negative binomial log mass at `count` failures before the `firstVar`-th success,
+ * with success probability `secondVar`.
  *
  * @example
  * ```ts
@@ -493,17 +563,25 @@ export const bernoulliLogitLogDensity = (t: Tape, y: 0 | 1, eta: Var): Var =>
  * @category log densities
  * @since 0.3.0
  */
-export const negativeBinomialLogDensity = (t: Tape, k: number, r: Var, p: Var): Var =>
-  t.addConstant(
-    t.add(
-      t.sub(t.logGamma(t.addConstant(r, k)), t.logGamma(r)),
-      t.add(t.mul(r, t.log(p)), t.scale(t.log1p(t.neg(p)), k)),
+export const negativeBinomialLogDensity = (
+  tape: Tape,
+  count: number,
+  firstVar: Var,
+  secondVar: Var,
+): Var =>
+  tape.addConstant(
+    tape.add(
+      tape.sub(tape.logGamma(tape.addConstant(firstVar, count)), tape.logGamma(firstVar)),
+      tape.add(
+        tape.mul(firstVar, tape.log(secondVar)),
+        tape.scale(tape.log1p(tape.neg(secondVar)), count),
+      ),
     ),
-    -Kernel.logGamma(k + 1),
+    -Kernel.logGamma(count + 1),
   );
 
 /**
- * The categorical log mass of category `k` under unnormalised log-weights
+ * The categorical log mass of category `count` under unnormalised log-weights
  * `logits` (a softmax).
  *
  * @example
@@ -516,11 +594,14 @@ export const negativeBinomialLogDensity = (t: Tape, k: number, r: Var, p: Var): 
  * @category log densities
  * @since 0.3.0
  */
-export const categoricalLogitLogDensity = (t: Tape, k: number, logits: ReadonlyArray<Var>): Var =>
-  t.sub(logits[k] ?? t.constant(Number.NaN), t.logSumExp(logits));
+export const categoricalLogitLogDensity = (
+  tape: Tape,
+  count: number,
+  logits: ReadonlyArray<Var>,
+): Var => tape.sub(logits[count] ?? tape.constant(Number.NaN), tape.logSumExp(logits));
 
 /**
- * The Dirichlet log density at the probability vector `x` with
+ * The Dirichlet log density at the probability vector `vars` with
  * concentrations `alpha`.
  *
  * @example
@@ -535,19 +616,24 @@ export const categoricalLogitLogDensity = (t: Tape, k: number, logits: ReadonlyA
  * @since 0.3.0
  */
 export const dirichletLogDensity = (
-  t: Tape,
-  x: ReadonlyArray<Var>,
+  tape: Tape,
+  vars: ReadonlyArray<Var>,
   alpha: ReadonlyArray<Var>,
 ): Var => {
-  const normaliser = t.sub(t.logGamma(t.sum(alpha)), t.sum(alpha.map((a) => t.logGamma(a))));
-  const kernel = t.sum(
-    alpha.map((a, i) => t.mul(t.addConstant(a, -1), t.log(x[i] ?? t.constant(Number.NaN)))),
+  const normaliser = tape.sub(
+    tape.logGamma(tape.sum(alpha)),
+    tape.sum(alpha.map((value) => tape.logGamma(value))),
   );
-  return t.add(normaliser, kernel);
+  const kernel = tape.sum(
+    alpha.map((value, index) =>
+      tape.mul(tape.addConstant(value, -1), tape.log(vars[index] ?? tape.constant(Number.NaN))),
+    ),
+  );
+  return tape.add(normaliser, kernel);
 };
 
 /**
- * The multivariate normal log density at `x` with mean `mean` and covariance
+ * The multivariate normal log density at `vars` with mean `mean` and covariance
  * `L·Lᵀ`, given the lower Cholesky factor `L` as rows (only the lower
  * triangle is read): the parameterisation HMC samples, since any `L` with a
  * positive diagonal is valid.
@@ -566,25 +652,25 @@ export const dirichletLogDensity = (
  * @since 0.3.0
  */
 export const multivariateNormalCholeskyLogDensity = (
-  t: Tape,
-  x: ReadonlyArray<Var>,
+  tape: Tape,
+  vars: ReadonlyArray<Var>,
   mean: ReadonlyArray<Var>,
   lower: ReadonlyArray<ReadonlyArray<Var>>,
 ): Var => {
-  const nan = t.constant(Number.NaN);
-  const at = (i: number, j: number) => lower[i]?.[j] ?? nan;
+  const nan = tape.constant(Number.NaN);
+  const at = (row: number, right: number) => lower[row]?.[right] ?? nan;
   // Forward substitution on the tape: z = L⁻¹(x − μ).
-  const z = x.reduce<Array<Var>>((solved, xi, i) => {
-    const residual = t.sub(xi, mean[i] ?? nan);
-    const known = t.dot(
+  const scores = vars.reduce<Array<Var>>((solved, xi, index) => {
+    const residual = tape.sub(xi, mean[index] ?? nan);
+    const known = tape.dot(
       solved,
-      solved.map((_, j) => at(i, j)),
+      solved.map((_, column) => at(index, column)),
     );
-    return [...solved, t.div(t.sub(residual, known), at(i, i))];
+    return [...solved, tape.div(tape.sub(residual, known), at(index, index))];
   }, []);
-  const logDeterminant = t.sum(x.map((_, i) => t.log(at(i, i))));
-  return t.addConstant(
-    t.sub(t.scale(t.dot(z, z), -0.5), logDeterminant),
-    -x.length * Kernel.LN_SQRT_2PI,
+  const logDeterminant = tape.sum(vars.map((_, index) => tape.log(at(index, index))));
+  return tape.addConstant(
+    tape.sub(tape.scale(tape.dot(scores, scores), -0.5), logDeterminant),
+    -vars.length * Kernel.LN_SQRT_2PI,
   );
 };

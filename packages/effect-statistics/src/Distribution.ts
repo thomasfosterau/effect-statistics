@@ -194,15 +194,15 @@ const require = (ok: boolean, distribution: string, reason: string): void => {
   if (!ok) throw new ParameterError({ distribution, reason });
 };
 
-const isPositive = (x: number) => Number.isFinite(x) && x > 0;
-const isProbability = (p: number) => p >= 0 && p <= 1;
-const isCount = (n: number) => Number.isSafeInteger(n) && n >= 0;
+const isPositive = (value: number) => Number.isFinite(value) && value > 0;
+const isProbability = (probability: number) => probability >= 0 && probability <= 1;
+const isCount = (count: number) => Number.isSafeInteger(count) && count >= 0;
 
-/** `NaN` unless `p` is a probability. */
+/** `NaN` unless `probability` is a probability. */
 const guard =
-  (f: (p: number) => number) =>
-  (p: number): number =>
-    isProbability(p) ? f(p) : Number.NaN;
+  (transform: (p: number) => number) =>
+  (probability: number): number =>
+    isProbability(probability) ? transform(probability) : Number.NaN;
 
 interface Spec {
   readonly tag: string;
@@ -226,33 +226,50 @@ interface Spec {
 
 const univariate = (spec: Spec): Univariate => {
   const [lower, upper] = spec.support;
-  const survival = spec.survival ?? ((x: number) => 1 - spec.cdf(x));
+  const survival = spec.survival ?? ((value: number) => 1 - spec.cdf(value));
   const sd = Math.sqrt(spec.variance);
   // A discrete search starts at the normal approximation's guess.
-  const guess = (p: number) =>
+  const guess = (probability: number) =>
     Number.isFinite(spec.mean) && Number.isFinite(sd)
-      ? spec.mean + sd * Special.normalQuantile(p)
+      ? spec.mean + sd * Special.normalQuantile(probability)
       : lower;
-  const discreteSearch = (holds: (k: number) => boolean, p: number) =>
-    Search.smallestInteger(holds, guess(p), lower, upper);
+  const discreteSearch = (holds: (k: number) => boolean, probability: number) =>
+    Search.smallestInteger(holds, guess(probability), lower, upper);
   const fuzz = 1 - 64 * Number.EPSILON;
   const quantile =
     spec.quantile ??
     (spec.discrete
-      ? (p: number) =>
-          p === 0 ? lower : p === 1 ? upper : discreteSearch((k) => spec.cdf(k) >= p * fuzz, p)
-      : (p: number) =>
-          p === 0 ? lower : p === 1 ? upper : Search.crossing(spec.cdf, p, lower, upper));
+      ? (probability: number) =>
+          probability === 0
+            ? lower
+            : probability === 1
+              ? upper
+              : discreteSearch(
+                  (component) => spec.cdf(component) >= probability * fuzz,
+                  probability,
+                )
+      : (probability: number) =>
+          probability === 0
+            ? lower
+            : probability === 1
+              ? upper
+              : Search.crossing(spec.cdf, probability, lower, upper));
   const inverseSurvival =
     spec.inverseSurvival ??
     (spec.discrete
-      ? (q: number) =>
-          q === 1 ? lower : q === 0 ? upper : discreteSearch((k) => survival(k) <= q / fuzz, 1 - q)
-      : (q: number) => quantile(1 - q));
+      ? (value: number) =>
+          value === 1
+            ? lower
+            : value === 0
+              ? upper
+              : discreteSearch((component) => survival(component) <= value / fuzz, 1 - value)
+      : (value: number) => quantile(1 - value));
   const logDensity = spec.discrete
-    ? (x: number) =>
-        Number.isInteger(x) && x >= lower && x <= upper ? spec.logDensity(x) : -Infinity
-    : (x: number) => (x >= lower && x <= upper ? spec.logDensity(x) : -Infinity);
+    ? (value: number) =>
+        Number.isInteger(value) && value >= lower && value <= upper
+          ? spec.logDensity(value)
+          : -Infinity
+    : (value: number) => (value >= lower && value <= upper ? spec.logDensity(value) : -Infinity);
   const described = {
     discrete: spec.discrete,
     mean: spec.mean,
@@ -291,24 +308,24 @@ const univariate = (spec: Spec): Univariate => {
       else Sampling.fillWith(out, () => spec.sample(source));
       return out;
     },
-    logDensity: (x) => (Number.isNaN(x) ? Number.NaN : logDensity(x)),
-    density: (x) => (Number.isNaN(x) ? Number.NaN : Math.exp(logDensity(x))),
-    cdf: (x) =>
-      Number.isNaN(x)
+    logDensity: (value) => (Number.isNaN(value) ? Number.NaN : logDensity(value)),
+    density: (value) => (Number.isNaN(value) ? Number.NaN : Math.exp(logDensity(value))),
+    cdf: (value) =>
+      Number.isNaN(value)
         ? Number.NaN
-        : x < lower
+        : value < lower
           ? 0
-          : x >= upper
+          : value >= upper
             ? 1
-            : spec.cdf(spec.discrete ? Math.floor(x) : x),
-    survival: (x) =>
-      Number.isNaN(x)
+            : spec.cdf(spec.discrete ? Math.floor(value) : value),
+    survival: (value) =>
+      Number.isNaN(value)
         ? Number.NaN
-        : x < lower
+        : value < lower
           ? 1
-          : x >= upper
+          : value >= upper
             ? 0
-            : survival(spec.discrete ? Math.floor(x) : x),
+            : survival(spec.discrete ? Math.floor(value) : value),
     quantile: guard(quantile),
     inverseSurvival: guard(inverseSurvival),
   };
@@ -340,7 +357,7 @@ export const normal = (mean = 0, sd = 1): Univariate => {
   require(Number.isFinite(mean), "Normal", `mean must be finite, got ${mean}`);
   require(Number.isFinite(sd) && sd >= 0, "Normal", `sd must be finite and >= 0, got ${sd}`);
   const logSd = Math.log(sd);
-  const d = univariate({
+  const univariateResult = univariate({
     tag: "Normal",
     discrete: false,
     support: [-Infinity, Infinity],
@@ -353,17 +370,17 @@ export const normal = (mean = 0, sd = 1): Univariate => {
     entropy: 0.5 + Special.LN_SQRT_2PI + logSd,
     sample: (source) => mean + sd * Sampling.standardNormal(source),
     fill: (source, out) => Sampling.fillNormal(source, out, mean, sd),
-    logDensity: (x) => {
-      const z = (x - mean) / sd;
-      return -0.5 * z * z - logSd - Special.LN_SQRT_2PI;
+    logDensity: (value) => {
+      const quotient = (value - mean) / sd;
+      return -0.5 * quotient * quotient - logSd - Special.LN_SQRT_2PI;
     },
-    cdf: (x) => Special.normalCdf((x - mean) / sd),
-    survival: (x) => Special.normalCdf((mean - x) / sd),
-    quantile: (p) => mean + sd * Special.normalQuantile(p),
-    inverseSurvival: (q) => mean + sd * Special.normalQuantileUpper(q),
+    cdf: (value) => Special.normalCdf((value - mean) / sd),
+    survival: (value) => Special.normalCdf((mean - value) / sd),
+    quantile: (probability) => mean + sd * Special.normalQuantile(probability),
+    inverseSurvival: (quantile) => mean + sd * Special.normalQuantileUpper(quantile),
   });
-  normals.add(d);
-  return d;
+  normals.add(univariateResult);
+  return univariateResult;
 };
 
 /**
@@ -405,11 +422,12 @@ export const lognormal = (mu = 0, sigma = 1): Univariate => {
       Sampling.fillNormal(source, out, mu, sigma);
       Sampling.mapInPlace(out, Math.exp);
     },
-    logDensity: (x) => (x === 0 ? -Infinity : base.logDensity(Math.log(x)) - Math.log(x)),
-    cdf: (x) => (x === 0 ? 0 : base.cdf(Math.log(x))),
-    survival: (x) => (x === 0 ? 1 : base.survival(Math.log(x))),
-    quantile: (p) => Math.exp(base.quantile(p)),
-    inverseSurvival: (q) => Math.exp(base.inverseSurvival(q)),
+    logDensity: (value) =>
+      value === 0 ? -Infinity : base.logDensity(Math.log(value)) - Math.log(value),
+    cdf: (value) => (value === 0 ? 0 : base.cdf(Math.log(value))),
+    survival: (value) => (value === 0 ? 1 : base.survival(Math.log(value))),
+    quantile: (probability) => Math.exp(base.quantile(probability)),
+    inverseSurvival: (quantile) => Math.exp(base.inverseSurvival(quantile)),
   });
 };
 
@@ -446,10 +464,10 @@ export const uniform = (lower = 0, upper = 1): Univariate => {
     entropy: Math.log(width),
     sample: (source) => lower + width * source.nextDouble(),
     logDensity: () => -Math.log(width),
-    cdf: (x) => (x - lower) / width,
-    survival: (x) => (upper - x) / width,
-    quantile: (p) => lower + width * p,
-    inverseSurvival: (q) => upper - width * q,
+    cdf: (value) => (value - lower) / width,
+    survival: (value) => (upper - value) / width,
+    quantile: (probability) => lower + width * probability,
+    inverseSurvival: (quantile) => upper - width * quantile,
   });
 };
 
@@ -484,11 +502,11 @@ export const exponential = (rate = 1): Univariate => {
     kurtosis: 6,
     entropy: 1 - Math.log(rate),
     sample: (source) => -Math.log(1 - source.nextDouble()) / rate,
-    logDensity: (x) => logRate - rate * x,
-    cdf: (x) => -Math.expm1(-rate * x),
-    survival: (x) => Math.exp(-rate * x),
-    quantile: (p) => -Math.log1p(-p) / rate,
-    inverseSurvival: (q) => -Math.log(q) / rate,
+    logDensity: (value) => logRate - rate * value,
+    cdf: (value) => -Math.expm1(-rate * value),
+    survival: (value) => Math.exp(-rate * value),
+    quantile: (probability) => -Math.log1p(-probability) / rate,
+    inverseSurvival: (quantile) => -Math.log(quantile) / rate,
   });
 };
 
@@ -516,12 +534,12 @@ export const gamma = (shape: number, scale = 1): Univariate => {
 };
 
 /** The standard gamma's log density at `y`, in Loader's form as R's `dgamma`. */
-const logStandardGamma = (shape: number, y: number): number => {
-  if (y === 0) return shape < 1 ? Infinity : shape === 1 ? 0 : -Infinity;
+const logStandardGamma = (shape: number, response: number): number => {
+  if (response === 0) return shape < 1 ? Infinity : shape === 1 ? 0 : -Infinity;
   // A Poisson mass with the roles swapped.
   return shape < 1
-    ? Special.logPoissonRaw(shape, y) + Math.log(shape / y)
-    : Special.logPoissonRaw(shape - 1, y);
+    ? Special.logPoissonRaw(shape, response) + Math.log(shape / response)
+    : Special.logPoissonRaw(shape - 1, response);
 };
 
 const gammaSpec = (tag: string, shape: number, scale: number): Spec => {
@@ -537,24 +555,24 @@ const gammaSpec = (tag: string, shape: number, scale: number): Spec => {
     kurtosis: 6 / shape,
     entropy: shape + logScale + Special.logGamma(shape) + (1 - shape) * Special.digamma(shape),
     sample: (source) => scale * Sampling.standardGamma(source, shape),
-    logDensity: (x) => logStandardGamma(shape, x / scale) - logScale,
-    cdf: (x) => Special.gammaP(shape, x / scale),
-    survival: (x) => Special.gammaQ(shape, x / scale),
-    quantile: (p) => scale * Special.gammaPInverse(shape, p),
-    inverseSurvival: (q) => scale * Special.gammaPInverse(shape, 1 - q, q),
+    logDensity: (value) => logStandardGamma(shape, value / scale) - logScale,
+    cdf: (value) => Special.gammaP(shape, value / scale),
+    survival: (value) => Special.gammaQ(shape, value / scale),
+    quantile: (probability) => scale * Special.gammaPInverse(shape, probability),
+    inverseSurvival: (quantile) => scale * Special.gammaPInverse(shape, 1 - quantile, quantile),
   };
 };
 
 /** The beta's mode: `NaN` where it is not unique (a = b = 1, or both below 1). */
-const betaMode = (a: number, b: number): number => {
-  if (a > 1 && b > 1) return (a - 1) / (a + b - 2);
-  const left = a <= 1 && b >= 1;
-  const right = a >= 1 && b <= 1;
+const betaMode = (first: number, second: number): number => {
+  if (first > 1 && second > 1) return (first - 1) / (first + second - 2);
+  const left = first <= 1 && second >= 1;
+  const right = first >= 1 && second <= 1;
   return left === right ? Number.NaN : left ? 0 : 1;
 };
 
 /**
- * The beta distribution on `[0, 1]` with shapes `a` and `b`. Jöhnk's method
+ * The beta distribution on `[0, 1]` with shapes `left` and `right`. Jöhnk's method
  * when both are at most 1, a ratio of gammas otherwise. Its CDF is the
  * regularised incomplete beta function.
  *
@@ -570,38 +588,40 @@ const betaMode = (a: number, b: number): number => {
  * @category constructors
  * @since 0.1.0
  */
-export const beta = (a: number, b: number): Univariate => {
-  require(isPositive(a), "Beta", `a must be finite and > 0, got ${a}`);
-  require(isPositive(b), "Beta", `b must be finite and > 0, got ${b}`);
-  const s = a + b;
-  const lnBeta = Special.logBeta(a, b);
-  const logNormaliser = Math.log(s - 1);
+export const beta = (left: number, right: number): Univariate => {
+  require(isPositive(left), "Beta", `a must be finite and > 0, got ${left}`);
+  require(isPositive(right), "Beta", `b must be finite and > 0, got ${right}`);
+  const sum = left + right;
+  const lnBeta = Special.logBeta(left, right);
+  const logNormaliser = Math.log(sum - 1);
   return univariate({
     tag: "Beta",
     discrete: false,
     support: [0, 1],
-    mean: a / s,
-    variance: (a * b) / (s * s * (s + 1)),
-    mode: betaMode(a, b),
-    skewness: (2 * (b - a) * Math.sqrt(s + 1)) / ((s + 2) * Math.sqrt(a * b)),
-    kurtosis: (6 * ((a - b) ** 2 * (s + 1) - a * b * (s + 2))) / (a * b * (s + 2) * (s + 3)),
+    mean: left / sum,
+    variance: (left * right) / (sum * sum * (sum + 1)),
+    mode: betaMode(left, right),
+    skewness: (2 * (right - left) * Math.sqrt(sum + 1)) / ((sum + 2) * Math.sqrt(left * right)),
+    kurtosis:
+      (6 * ((left - right) ** 2 * (sum + 1) - left * right * (sum + 2))) /
+      (left * right * (sum + 2) * (sum + 3)),
     entropy:
       lnBeta -
-      (a - 1) * Special.digamma(a) -
-      (b - 1) * Special.digamma(b) +
-      (s - 2) * Special.digamma(s),
-    sample: (source) => Sampling.beta(source, a, b),
-    logDensity: (x) => {
-      if (x === 0) return a < 1 ? Infinity : a === 1 ? Math.log(b) : -Infinity;
-      if (x === 1) return b < 1 ? Infinity : b === 1 ? Math.log(a) : -Infinity;
-      return a <= 2 || b <= 2
-        ? (a - 1) * Math.log(x) + (b - 1) * Math.log1p(-x) - lnBeta
-        : logNormaliser + Special.logBinomialRaw(a - 1, s - 2, x, 1 - x);
+      (left - 1) * Special.digamma(left) -
+      (right - 1) * Special.digamma(right) +
+      (sum - 2) * Special.digamma(sum),
+    sample: (source) => Sampling.beta(source, left, right),
+    logDensity: (value) => {
+      if (value === 0) return left < 1 ? Infinity : left === 1 ? Math.log(right) : -Infinity;
+      if (value === 1) return right < 1 ? Infinity : right === 1 ? Math.log(left) : -Infinity;
+      return left <= 2 || right <= 2
+        ? (left - 1) * Math.log(value) + (right - 1) * Math.log1p(-value) - lnBeta
+        : logNormaliser + Special.logBinomialRaw(left - 1, sum - 2, value, 1 - value);
     },
-    cdf: (x) => Special.betaI(a, b, x),
-    survival: (x) => Special.betaIComplement(a, b, x),
-    quantile: (p) => Special.betaIInverse(a, b, p),
-    inverseSurvival: (q) => Special.betaIInverse(a, b, 1 - q, q),
+    cdf: (value) => Special.betaI(left, right, value),
+    survival: (value) => Special.betaIComplement(left, right, value),
+    quantile: (probability) => Special.betaIInverse(left, right, probability),
+    inverseSurvival: (quantile) => Special.betaIInverse(left, right, 1 - quantile, quantile),
   });
 };
 
@@ -638,32 +658,34 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
       : Special.logGamma(half + 0.5) - Special.logGamma(half);
   const logNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI) - Math.log(scale);
   /** `P(T > t)` for the standard t, `t ≥ 0`. */
-  const upperTail = (t: number): number => {
-    const t2 = t * t;
+  const upperTail = (statistic: number): number => {
+    const t2 = statistic * statistic;
     return t2 < df
       ? 0.5 * Special.betaIComplement(0.5, half, t2 / (df + t2), df / (df + t2))
       : 0.5 * Special.betaI(half, 0.5, df / (df + t2), t2 / (df + t2));
   };
   const standardLogNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI);
   /** The standard `t > 0` with `P(T > t) = r` by inverting the incomplete beta function. */
-  const upperQuantileByBeta = (r: number): number => {
-    if (r > 0.25) {
-      const y = Special.betaIInverse(0.5, half, 1 - 2 * r, 2 * r);
-      return Math.sqrt((df * y) / (1 - y));
+  const upperQuantileByBeta = (correlation: number): number => {
+    if (correlation > 0.25) {
+      const response = Special.betaIInverse(0.5, half, 1 - 2 * correlation, 2 * correlation);
+      return Math.sqrt((df * response) / (1 - response));
     }
-    const x = Special.betaIInverse(half, 0.5, 2 * r, 1 - 2 * r);
-    return Math.sqrt((df * (1 - x)) / x);
+    const value = Special.betaIInverse(half, 0.5, 2 * correlation, 1 - 2 * correlation);
+    return Math.sqrt((df * (1 - value)) / value);
   };
   /** The standard `t > 0` with `P(T > t) = r`, for `r ≤ ½`. */
-  const upperQuantile = (r: number): number => {
-    if (r === 0.5) return 0;
-    if (r === 0) return Infinity;
-    const closed = Special.studentTUpperQuantileClosed(df, r);
-    const t =
+  const upperQuantile = (correlation: number): number => {
+    if (correlation === 0.5) return 0;
+    if (correlation === 0) return Infinity;
+    const closed = Special.studentTUpperQuantileClosed(df, correlation);
+    const studentTUpperQuantileValue =
       Number.isNaN(closed) && df >= 3
-        ? Special.studentTUpperQuantile(df, r, standardLogNormaliser, upperTail)
+        ? Special.studentTUpperQuantile(df, correlation, standardLogNormaliser, upperTail)
         : closed;
-    return t >= 0 ? t : upperQuantileByBeta(r);
+    return studentTUpperQuantileValue >= 0
+      ? studentTUpperQuantileValue
+      : upperQuantileByBeta(correlation);
   };
   return univariate({
     tag: "StudentT",
@@ -683,20 +705,23 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
       location +
       (scale * Sampling.standardNormal(source)) /
         Math.sqrt((2 * Sampling.standardGamma(source, half)) / df),
-    logDensity: (x) => {
-      const z = (x - location) / scale;
-      return logNormaliser - ((df + 1) / 2) * Math.log1p((z * z) / df);
+    logDensity: (value) => {
+      const quotient = (value - location) / scale;
+      return logNormaliser - ((df + 1) / 2) * Math.log1p((quotient * quotient) / df);
     },
-    cdf: (x) => {
-      const z = (x - location) / scale;
-      return z < 0 ? upperTail(-z) : 1 - upperTail(z);
+    cdf: (value) => {
+      const quotient = (value - location) / scale;
+      return quotient < 0 ? upperTail(-quotient) : 1 - upperTail(quotient);
     },
-    survival: (x) => {
-      const z = (x - location) / scale;
-      return z > 0 ? upperTail(z) : 1 - upperTail(-z);
+    survival: (value) => {
+      const quotient = (value - location) / scale;
+      return quotient > 0 ? upperTail(quotient) : 1 - upperTail(-quotient);
     },
-    quantile: (p) => location + scale * (p < 0.5 ? -upperQuantile(p) : upperQuantile(1 - p)),
-    inverseSurvival: (q) => location + scale * (q < 0.5 ? upperQuantile(q) : -upperQuantile(1 - q)),
+    quantile: (probability) =>
+      location +
+      scale * (probability < 0.5 ? -upperQuantile(probability) : upperQuantile(1 - probability)),
+    inverseSurvival: (quantile) =>
+      location + scale * (quantile < 0.5 ? upperQuantile(quantile) : -upperQuantile(1 - quantile)),
   });
 };
 
@@ -737,22 +762,22 @@ export const pareto = (shape: number, scale = 1): Univariate => {
         : Number.NaN,
     entropy: Math.log(scale / shape) + 1 / shape + 1,
     sample: (source) => scale * (1 - source.nextDouble()) ** (-1 / shape),
-    logDensity: (x) => logNormaliser - (shape + 1) * Math.log(x),
-    cdf: (x) => -Math.expm1(shape * Math.log(scale / x)),
-    survival: (x) => (scale / x) ** shape,
-    quantile: (p) => scale * Math.exp(-Math.log1p(-p) / shape),
-    inverseSurvival: (q) => scale * q ** (-1 / shape),
+    logDensity: (value) => logNormaliser - (shape + 1) * Math.log(value),
+    cdf: (value) => -Math.expm1(shape * Math.log(scale / value)),
+    survival: (value) => (scale / value) ** shape,
+    quantile: (probability) => scale * Math.exp(-Math.log1p(-probability) / shape),
+    inverseSurvival: (quantile) => scale * quantile ** (-1 / shape),
   });
 };
 
 /**
- * The binomial distribution: successes in `n` trials of probability `p`.
+ * The binomial distribution: successes in `count` trials of probability `probability`.
  * Sampled by inversion when `n · min(p, 1 − p) < 30`, else by
  * Kachitvichyanukul and Schmeiser's BTPE (as NumPy and R do): exact, and
- * constant time per draw whatever `n`. The mass function
- * uses Loader's saddle-point form, accurate for any `n`.
+ * constant time per draw whatever `count`. The mass function
+ * uses Loader's saddle-point form, accurate for any `count`.
  *
- * Throws a `ParameterError` unless `n` is a non-negative safe integer and `p`
+ * Throws a `ParameterError` unless `count` is a non-negative safe integer and `probability`
  * is in `[0, 1]`.
  *
  * @example
@@ -767,22 +792,25 @@ export const pareto = (shape: number, scale = 1): Univariate => {
  * @category constructors
  * @since 0.1.0
  */
-export const binomial = (n: number, p: number): Univariate => {
-  require(isCount(n), "Binomial", `n must be a non-negative safe integer, got ${n}`);
-  require(isProbability(p), "Binomial", `p must be in [0, 1], got ${p}`);
-  const draw = Sampling.binomialSampler(n, p);
+export const binomial = (count: number, probability: number): Univariate => {
+  require(isCount(count), "Binomial", `n must be a non-negative safe integer, got ${count}`);
+  require(isProbability(probability), "Binomial", `p must be in [0, 1], got ${probability}`);
+  const draw = Sampling.binomialSampler(count, probability);
   return univariate({
     tag: "Binomial",
     discrete: true,
-    support: [0, n],
-    mean: n * p,
-    variance: n * p * (1 - p),
-    skewness: (1 - 2 * p) / Math.sqrt(n * p * (1 - p)),
-    kurtosis: (1 - 6 * p * (1 - p)) / (n * p * (1 - p)),
+    support: [0, count],
+    mean: count * probability,
+    variance: count * probability * (1 - probability),
+    skewness: (1 - 2 * probability) / Math.sqrt(count * probability * (1 - probability)),
+    kurtosis: (1 - 6 * probability * (1 - probability)) / (count * probability * (1 - probability)),
     sample: draw,
-    logDensity: (k) => Special.logBinomialRaw(k, n, p, 1 - p),
-    cdf: (k) => Special.betaI(n - k, k + 1, 1 - p, p),
-    survival: (k) => Special.betaI(k + 1, n - k, p, 1 - p),
+    logDensity: (component) =>
+      Special.logBinomialRaw(component, count, probability, 1 - probability),
+    cdf: (component) =>
+      Special.betaI(count - component, component + 1, 1 - probability, probability),
+    survival: (component) =>
+      Special.betaI(component + 1, count - component, probability, 1 - probability),
   });
 };
 
@@ -815,19 +843,19 @@ export const poisson = (lambda: number): Univariate => {
     skewness: 1 / Math.sqrt(lambda),
     kurtosis: 1 / lambda,
     sample: (source) => Sampling.poisson(source, lambda),
-    logDensity: (k) => Special.logPoissonRaw(k, lambda),
-    cdf: (k) => Special.gammaQ(k + 1, lambda),
-    survival: (k) => Special.gammaP(k + 1, lambda),
+    logDensity: (component) => Special.logPoissonRaw(component, lambda),
+    cdf: (component) => Special.gammaQ(component + 1, lambda),
+    survival: (component) => Special.gammaP(component + 1, lambda),
   });
 };
 
 /**
  * The negative binomial distribution: failures before the `r`th success in
- * trials of probability `p` (SciPy's `nbinom`). `r` may be any positive real,
+ * trials of probability `probability` (SciPy's `nbinom`). `correlation` may be any positive real,
  * making it the gamma–Poisson mixture it is sampled as: an over-dispersed
  * count.
  *
- * Throws a `ParameterError` unless `r` is finite and positive and `p` is in
+ * Throws a `ParameterError` unless `correlation` is finite and positive and `probability` is in
  * `(0, 1]`.
  *
  * @example
@@ -842,25 +870,36 @@ export const poisson = (lambda: number): Univariate => {
  * @category constructors
  * @since 0.2.0
  */
-export const negativeBinomial = (r: number, p: number): Univariate => {
-  require(isPositive(r), "NegativeBinomial", `r must be finite and > 0, got ${r}`);
-  require(p > 0 && p <= 1, "NegativeBinomial", `p must be in (0, 1], got ${p}`);
-  const q = 1 - p;
+export const negativeBinomial = (correlation: number, probability: number): Univariate => {
+  require(isPositive(
+    correlation,
+  ), "NegativeBinomial", `r must be finite and > 0, got ${correlation}`);
+  require(probability > 0 &&
+    probability <= 1, "NegativeBinomial", `p must be in (0, 1], got ${probability}`);
+  const difference = 1 - probability;
   return univariate({
     tag: "NegativeBinomial",
     discrete: true,
-    support: [0, p === 1 ? 0 : Infinity],
-    mean: (r * q) / p,
-    variance: (r * q) / (p * p),
-    skewness: (2 - p) / Math.sqrt(r * q),
-    kurtosis: 6 / r + (p * p) / (r * q),
+    support: [0, probability === 1 ? 0 : Infinity],
+    mean: (correlation * difference) / probability,
+    variance: (correlation * difference) / (probability * probability),
+    skewness: (2 - probability) / Math.sqrt(correlation * difference),
+    kurtosis: 6 / correlation + (probability * probability) / (correlation * difference),
     sample: (source) =>
-      p === 1 ? 0 : Sampling.poisson(source, Sampling.standardGamma(source, r) * (q / p)),
+      probability === 1
+        ? 0
+        : Sampling.poisson(
+            source,
+            Sampling.standardGamma(source, correlation) * (difference / probability),
+          ),
     // As R's dnbinom: r / (r + k) times a binomial mass.
-    logDensity: (k) =>
-      k === 0 ? r * Math.log(p) : Math.log(r / (r + k)) + Special.logBinomialRaw(r, r + k, p, q),
-    cdf: (k) => Special.betaI(r, k + 1, p, q),
-    survival: (k) => Special.betaI(k + 1, r, q, p),
+    logDensity: (component) =>
+      component === 0
+        ? correlation * Math.log(probability)
+        : Math.log(correlation / (correlation + component)) +
+          Special.logBinomialRaw(correlation, correlation + component, probability, difference),
+    cdf: (component) => Special.betaI(correlation, component + 1, probability, difference),
+    survival: (component) => Special.betaI(component + 1, correlation, difference, probability),
   });
 };
 
@@ -901,20 +940,22 @@ export const hypergeometric = (
   const failures = population - successes;
   const lo = Math.max(0, draws - failures);
   const hi = Math.min(draws, successes);
-  const p = population === 0 ? 0 : draws / population;
+  const quotient = population === 0 ? 0 : draws / population;
   // As R's dhyper: a ratio of binomial masses with p = draws / population.
-  const logMass = (k: number) =>
-    Special.logBinomialRaw(k, successes, p, 1 - p) +
-    Special.logBinomialRaw(draws - k, failures, p, 1 - p) -
-    Special.logBinomialRaw(draws, population, p, 1 - p);
+  const logMass = (component: number) =>
+    Special.logBinomialRaw(component, successes, quotient, 1 - quotient) +
+    Special.logBinomialRaw(draws - component, failures, quotient, 1 - quotient) -
+    Special.logBinomialRaw(draws, population, quotient, 1 - quotient);
   const mode = Math.min(
     hi,
     Math.max(lo, Math.floor(((draws + 1) * (successes + 1)) / (population + 2))),
   );
-  const lowerSum = (k: number) => Search.massBetween(logMass, lo, k);
-  const upperSum = (k: number) => Search.massBetween(logMass, k + 1, hi);
-  const cdf = (k: number) => (k - lo <= hi - k ? lowerSum(k) : 1 - upperSum(k));
-  const survival = (k: number) => (k - lo <= hi - k ? 1 - lowerSum(k) : upperSum(k));
+  const lowerSum = (component: number) => Search.massBetween(logMass, lo, component);
+  const upperSum = (component: number) => Search.massBetween(logMass, component + 1, hi);
+  const cdf = (component: number) =>
+    component - lo <= hi - component ? lowerSum(component) : 1 - upperSum(component);
+  const survival = (component: number) =>
+    component - lo <= hi - component ? 1 - lowerSum(component) : upperSum(component);
   const table: Discrete.Hypergeometric = {
     population,
     successes,
@@ -925,13 +966,17 @@ export const hypergeometric = (
     massAtMode: Math.exp(logMass(mode)),
     cdfAtMode: cdf(mode),
   };
-  const n = population;
+  const currentPopulation = population;
   return univariate({
     tag: "Hypergeometric",
     discrete: true,
     support: [lo, hi],
-    mean: n === 0 ? 0 : (draws * successes) / n,
-    variance: n <= 1 ? 0 : (draws * successes * failures * (n - draws)) / (n * n * (n - 1)),
+    mean: currentPopulation === 0 ? 0 : (draws * successes) / currentPopulation,
+    variance:
+      currentPopulation <= 1
+        ? 0
+        : (draws * successes * failures * (currentPopulation - draws)) /
+          (currentPopulation * currentPopulation * (currentPopulation - 1)),
     sample: (source) => Discrete.hypergeometric(source, table),
     logDensity: logMass,
     cdf,
@@ -943,20 +988,23 @@ const EULER = 0.5772156649015329;
 const APERY = 1.2020569031595942;
 
 /** `ln(1 + ξw) / ξ`, which is `w` at `ξ = 0`. */
-const log1pOver = (xi: number, w: number): number => (xi === 0 ? w : Math.log1p(xi * w) / xi);
+const log1pOver = (xi: number, weight: number): number =>
+  xi === 0 ? weight : Math.log1p(xi * weight) / xi;
 
 /** `(e^{ξv} − 1) / ξ`, which is `v` at `ξ = 0`. */
-const expm1Over = (xi: number, v: number): number => (xi === 0 ? v : Math.expm1(xi * v) / xi);
+const expm1Over = (xi: number, variance: number): number =>
+  xi === 0 ? variance : Math.expm1(xi * variance) / xi;
 
 /** `Γ(1 + k·t)` for `k = 1 … 4`: the raw moments of the Weibull and GEV. */
-const gammaPowers = (t: number) => [1, 2, 3, 4].map((k) => Math.exp(Special.logGamma(1 + k * t)));
+const gammaPowers = (statistic: number) =>
+  [1, 2, 3, 4].map((component) => Math.exp(Special.logGamma(1 + component * statistic)));
 
 /** Skewness and excess kurtosis from the first four raw moments `m`. */
 const standardised = ([m1 = 0, m2 = 0, m3 = 0, m4 = 0]: ReadonlyArray<number>) => {
-  const v = m2 - m1 * m1;
+  const difference = m2 - m1 * m1;
   return {
-    skewness: (m3 - 3 * m1 * m2 + 2 * m1 ** 3) / v ** 1.5,
-    kurtosis: (m4 - 4 * m1 * m3 + 6 * m1 * m1 * m2 - 3 * m1 ** 4) / (v * v) - 3,
+    skewness: (m3 - 3 * m1 * m2 + 2 * m1 ** 3) / difference ** 1.5,
+    kurtosis: (m4 - 4 * m1 * m3 + 6 * m1 * m1 * m2 - 3 * m1 ** 4) / (difference * difference) - 3,
   };
 };
 
@@ -979,9 +1027,9 @@ const standardised = ([m1 = 0, m2 = 0, m3 = 0, m4 = 0]: ReadonlyArray<number>) =
 export const weibull = (shape: number, scale = 1): Univariate => {
   require(isPositive(shape), "Weibull", `shape must be finite and > 0, got ${shape}`);
   require(isPositive(scale), "Weibull", `scale must be finite and > 0, got ${scale}`);
-  const g = gammaPowers(1 / shape);
-  const [g1 = 0, g2 = 0] = g;
-  const power = (x: number) => (x / scale) ** shape;
+  const gammaPowersValue = gammaPowers(1 / shape);
+  const [g1 = 0, g2 = 0] = gammaPowersValue;
+  const power = (value: number) => (value / scale) ** shape;
   return univariate({
     tag: "Weibull",
     discrete: false,
@@ -990,21 +1038,21 @@ export const weibull = (shape: number, scale = 1): Univariate => {
     variance: scale * scale * (g2 - g1 * g1),
     median: scale * Math.LN2 ** (1 / shape),
     mode: shape > 1 ? scale * ((shape - 1) / shape) ** (1 / shape) : 0,
-    ...standardised(g),
+    ...standardised(gammaPowersValue),
     entropy: EULER * (1 - 1 / shape) + Math.log(scale / shape) + 1,
     sample: (source) => scale * (-Math.log(1 - source.nextDouble())) ** (1 / shape),
-    logDensity: (x) =>
-      x === 0
+    logDensity: (value) =>
+      value === 0
         ? shape < 1
           ? Infinity
           : shape === 1
             ? -Math.log(scale)
             : -Infinity
-        : Math.log(shape / scale) + (shape - 1) * Math.log(x / scale) - power(x),
-    cdf: (x) => -Math.expm1(-power(x)),
-    survival: (x) => Math.exp(-power(x)),
-    quantile: (p) => scale * (-Math.log1p(-p)) ** (1 / shape),
-    inverseSurvival: (q) => scale * (-Math.log(q)) ** (1 / shape),
+        : Math.log(shape / scale) + (shape - 1) * Math.log(value / scale) - power(value),
+    cdf: (value) => -Math.expm1(-power(value)),
+    survival: (value) => Math.exp(-power(value)),
+    quantile: (probability) => scale * (-Math.log1p(-probability)) ** (1 / shape),
+    inverseSurvival: (quantile) => scale * (-Math.log(quantile)) ** (1 / shape),
   });
 };
 
@@ -1014,8 +1062,8 @@ const requireLocationScale = (tag: string, location: number, scale: number): voi
 };
 
 const gumbelSpec = (tag: string, location: number, scale: number): Spec => {
-  const z = (x: number) => (x - location) / scale;
-  const quantile = (p: number) => location - scale * Math.log(-Math.log(p));
+  const callback = (value: number) => (value - location) / scale;
+  const quantile = (probability: number) => location - scale * Math.log(-Math.log(probability));
   return {
     tag,
     discrete: false,
@@ -1028,11 +1076,11 @@ const gumbelSpec = (tag: string, location: number, scale: number): Spec => {
     kurtosis: 2.4,
     entropy: Math.log(scale) + EULER + 1,
     sample: (source) => quantile(1 - source.nextDouble()),
-    logDensity: (x) => -Math.log(scale) - z(x) - Math.exp(-z(x)),
-    cdf: (x) => Math.exp(-Math.exp(-z(x))),
-    survival: (x) => -Math.expm1(-Math.exp(-z(x))),
+    logDensity: (value) => -Math.log(scale) - callback(value) - Math.exp(-callback(value)),
+    cdf: (value) => Math.exp(-Math.exp(-callback(value))),
+    survival: (value) => -Math.expm1(-Math.exp(-callback(value))),
     quantile,
-    inverseSurvival: (q) => location - scale * Math.log(-Math.log1p(-q)),
+    inverseSurvival: (value) => location - scale * Math.log(-Math.log1p(-value)),
   };
 };
 
@@ -1059,10 +1107,10 @@ export const gumbel = (location = 0, scale = 1): Univariate => {
 };
 
 /** The GEV's log density, handling the end of its support. */
-const gevLogDensity = (shape: number, scale: number, t: number): number => {
-  if (t <= 0) return shape > -1 ? -Infinity : shape === -1 ? -Math.log(scale) : Infinity;
-  const w = Math.log(t) / shape;
-  return -Math.log(scale) - (1 + shape) * w - Math.exp(-w);
+const gevLogDensity = (shape: number, scale: number, statistic: number): number => {
+  if (statistic <= 0) return shape > -1 ? -Infinity : shape === -1 ? -Math.log(scale) : Infinity;
+  const quotient = Math.log(statistic) / shape;
+  return -Math.log(scale) - (1 + shape) * quotient - Math.exp(-quotient);
 };
 
 /**
@@ -1090,14 +1138,14 @@ export const generalisedExtremeValue = (shape: number, location = 0, scale = 1):
   require(Number.isFinite(shape), tag, `shape must be finite, got ${shape}`);
   requireLocationScale(tag, location, scale);
   if (shape === 0) return univariate(gumbelSpec(tag, location, scale));
-  const t = (x: number) => 1 + (shape * (x - location)) / scale;
+  const thunk = (value: number) => 1 + (shape * (value - location)) / scale;
   // −ln P(X ≤ x) = (1 + ξz)^{−1/ξ}.
-  const minusLogCdf = (x: number) =>
-    t(x) <= 0 ? (shape > 0 ? Infinity : 0) : t(x) ** (-1 / shape);
+  const minusLogCdf = (value: number) =>
+    thunk(value) <= 0 ? (shape > 0 ? Infinity : 0) : thunk(value) ** (-1 / shape);
   const level = (minusLogP: number) => location + scale * expm1Over(shape, -Math.log(minusLogP));
-  const g = gammaPowers(-shape);
-  const [g1 = 0, g2 = 0] = g;
-  const moments = standardised(g);
+  const gammaPowersValue = gammaPowers(-shape);
+  const [g1 = 0, g2 = 0] = gammaPowersValue;
+  const moments = standardised(gammaPowersValue);
   const bound = location - scale / shape;
   return univariate({
     tag,
@@ -1113,11 +1161,11 @@ export const generalisedExtremeValue = (shape: number, location = 0, scale = 1):
     kurtosis: shape < 0.25 ? moments.kurtosis : Number.NaN,
     entropy: Math.log(scale) + EULER * (1 + shape) + 1,
     sample: (source) => level(-Math.log(1 - source.nextDouble())),
-    logDensity: (x) => gevLogDensity(shape, scale, t(x)),
-    cdf: (x) => Math.exp(-minusLogCdf(x)),
-    survival: (x) => -Math.expm1(-minusLogCdf(x)),
-    quantile: (p) => level(-Math.log(p)),
-    inverseSurvival: (q) => level(-Math.log1p(-q)),
+    logDensity: (value) => gevLogDensity(shape, scale, thunk(value)),
+    cdf: (value) => Math.exp(-minusLogCdf(value)),
+    survival: (value) => -Math.expm1(-minusLogCdf(value)),
+    quantile: (probability) => level(-Math.log(probability)),
+    inverseSurvival: (quantile) => level(-Math.log1p(-quantile)),
   });
 };
 
@@ -1145,7 +1193,7 @@ export const generalisedPareto = (shape: number, location = 0, scale = 1): Univa
   require(Number.isFinite(shape), tag, `shape must be finite, got ${shape}`);
   requireLocationScale(tag, location, scale);
   // −ln P(X > x).
-  const w = (x: number) => log1pOver(shape, (x - location) / scale);
+  const callback = (value: number) => log1pOver(shape, (value - location) / scale);
   const level = (minusLogQ: number) => location + scale * expm1Over(shape, minusLogQ);
   return univariate({
     tag,
@@ -1165,15 +1213,15 @@ export const generalisedPareto = (shape: number, location = 0, scale = 1): Univa
         : Number.NaN,
     entropy: Math.log(scale) + shape + 1,
     sample: (source) => level(-Math.log(1 - source.nextDouble())),
-    logDensity: (x) => {
-      const v = w(x);
-      if (Number.isFinite(v)) return -Math.log(scale) - (1 + shape) * v;
+    logDensity: (value) => {
+      const variance = callback(value);
+      if (Number.isFinite(variance)) return -Math.log(scale) - (1 + shape) * variance;
       return shape > -1 ? -Infinity : shape === -1 ? -Math.log(scale) : Infinity;
     },
-    cdf: (x) => -Math.expm1(-w(x)),
-    survival: (x) => Math.exp(-w(x)),
-    quantile: (p) => level(-Math.log1p(-p)),
-    inverseSurvival: (q) => level(-Math.log(q)),
+    cdf: (value) => -Math.expm1(-callback(value)),
+    survival: (value) => Math.exp(-callback(value)),
+    quantile: (probability) => level(-Math.log1p(-probability)),
+    inverseSurvival: (quantile) => level(-Math.log(quantile)),
   });
 };
 
@@ -1196,8 +1244,8 @@ export const generalisedPareto = (shape: number, location = 0, scale = 1): Univa
  */
 export const logistic = (location = 0, scale = 1): Univariate => {
   requireLocationScale("Logistic", location, scale);
-  const z = (x: number) => (x - location) / scale;
-  const quantile = (p: number) => location + scale * Special.logit(p);
+  const callback = (value: number) => (value - location) / scale;
+  const quantile = (probability: number) => location + scale * Special.logit(probability);
   return univariate({
     tag: "Logistic",
     discrete: false,
@@ -1210,19 +1258,19 @@ export const logistic = (location = 0, scale = 1): Univariate => {
     kurtosis: 1.2,
     entropy: Math.log(scale) + 2,
     sample: (source) => quantile(source.nextDouble()),
-    logDensity: (x) => {
-      const a = Math.abs(z(x));
-      return -a - Math.log(scale) - 2 * Math.log1p(Math.exp(-a));
+    logDensity: (value) => {
+      const magnitude = Math.abs(callback(value));
+      return -magnitude - Math.log(scale) - 2 * Math.log1p(Math.exp(-magnitude));
     },
-    cdf: (x) => Special.expit(z(x)),
-    survival: (x) => Special.expit(-z(x)),
+    cdf: (value) => Special.expit(callback(value)),
+    survival: (value) => Special.expit(-callback(value)),
     quantile,
-    inverseSurvival: (q) => location - scale * Special.logit(q),
+    inverseSurvival: (value) => location - scale * Special.logit(value),
   });
 };
 
 /** `P(Z > t)` for the standard Cauchy and `t ≥ 0`. */
-const cauchyTail = (t: number): number => Math.atan2(1, t) / Math.PI;
+const cauchyTail = (statistic: number): number => Math.atan2(1, statistic) / Math.PI;
 
 /**
  * The Cauchy distribution with location `x₀` and scale `γ`: Student's t
@@ -1244,12 +1292,12 @@ const cauchyTail = (t: number): number => Math.atan2(1, t) / Math.PI;
  */
 export const cauchy = (location = 0, scale = 1): Univariate => {
   requireLocationScale("Cauchy", location, scale);
-  const z = (x: number) => (x - location) / scale;
+  const callback = (value: number) => (value - location) / scale;
   // Each tail from its own end, so neither loses digits to 1 − p.
-  const quantile = (p: number) =>
-    p < 0.5
-      ? location - scale / Math.tan(Math.PI * p)
-      : location + scale / Math.tan(Math.PI * (1 - p));
+  const quantile = (probability: number) =>
+    probability < 0.5
+      ? location - scale / Math.tan(Math.PI * probability)
+      : location + scale / Math.tan(Math.PI * (1 - probability));
   return univariate({
     tag: "Cauchy",
     discrete: false,
@@ -1262,11 +1310,13 @@ export const cauchy = (location = 0, scale = 1): Univariate => {
     kurtosis: Number.NaN,
     entropy: Math.log(4 * Math.PI * scale),
     sample: (source) => quantile(source.nextDouble()),
-    logDensity: (x) => -Math.log(Math.PI * scale) - Math.log1p(z(x) ** 2),
-    cdf: (x) => (z(x) < 0 ? cauchyTail(-z(x)) : 1 - cauchyTail(z(x))),
-    survival: (x) => (z(x) > 0 ? cauchyTail(z(x)) : 1 - cauchyTail(-z(x))),
+    logDensity: (value) => -Math.log(Math.PI * scale) - Math.log1p(callback(value) ** 2),
+    cdf: (value) =>
+      callback(value) < 0 ? cauchyTail(-callback(value)) : 1 - cauchyTail(callback(value)),
+    survival: (value) =>
+      callback(value) > 0 ? cauchyTail(callback(value)) : 1 - cauchyTail(-callback(value)),
     quantile,
-    inverseSurvival: (q) => 2 * location - quantile(q),
+    inverseSurvival: (value) => 2 * location - quantile(value),
   });
 };
 
@@ -1289,10 +1339,12 @@ export const cauchy = (location = 0, scale = 1): Univariate => {
  */
 export const laplace = (location = 0, scale = 1): Univariate => {
   requireLocationScale("Laplace", location, scale);
-  const z = (x: number) => (x - location) / scale;
-  const lower = (t: number) => 0.5 * Math.exp(-t);
-  const quantile = (p: number) =>
-    p < 0.5 ? location + scale * Math.log(2 * p) : location - scale * Math.log(2 * (1 - p));
+  const callback = (value: number) => (value - location) / scale;
+  const lower = (statistic: number) => 0.5 * Math.exp(-statistic);
+  const quantile = (probability: number) =>
+    probability < 0.5
+      ? location + scale * Math.log(2 * probability)
+      : location - scale * Math.log(2 * (1 - probability));
   return univariate({
     tag: "Laplace",
     discrete: false,
@@ -1305,19 +1357,20 @@ export const laplace = (location = 0, scale = 1): Univariate => {
     kurtosis: 3,
     entropy: Math.log(2 * scale) + 1,
     sample: (source) => quantile(source.nextDouble()),
-    logDensity: (x) => -Math.log(2 * scale) - Math.abs(z(x)),
-    cdf: (x) => (z(x) < 0 ? lower(-z(x)) : 1 - lower(z(x))),
-    survival: (x) => (z(x) > 0 ? lower(z(x)) : 1 - lower(-z(x))),
+    logDensity: (value) => -Math.log(2 * scale) - Math.abs(callback(value)),
+    cdf: (value) => (callback(value) < 0 ? lower(-callback(value)) : 1 - lower(callback(value))),
+    survival: (value) =>
+      callback(value) > 0 ? lower(callback(value)) : 1 - lower(-callback(value)),
     quantile,
-    inverseSurvival: (q) => 2 * location - quantile(q),
+    inverseSurvival: (value) => 2 * location - quantile(value),
   });
 };
 
 /**
- * The chi-squared distribution with `k` degrees of freedom: a gamma with
+ * The chi-squared distribution with `component` degrees of freedom: a gamma with
  * shape `k/2` and scale 2.
  *
- * Throws a `ParameterError` unless `k` is finite and positive.
+ * Throws a `ParameterError` unless `component` is finite and positive.
  *
  * @example
  * ```ts
@@ -1329,16 +1382,18 @@ export const laplace = (location = 0, scale = 1): Univariate => {
  * @category constructors
  * @since 0.3.0
  */
-export const chiSquared = (k: number): Univariate => {
-  require(isPositive(k), "ChiSquared", `degrees of freedom must be finite and > 0, got ${k}`);
-  return univariate(gammaSpec("ChiSquared", k / 2, 2));
+export const chiSquared = (component: number): Univariate => {
+  require(isPositive(
+    component,
+  ), "ChiSquared", `degrees of freedom must be finite and > 0, got ${component}`);
+  return univariate(gammaSpec("ChiSquared", component / 2, 2));
 };
 
 /**
- * The chi distribution with `k` degrees of freedom: the length of a vector
- * of `k` standard normals (Rayleigh at `k = 2`, Maxwell at `k = 3`).
+ * The chi distribution with `component` degrees of freedom: the length of a vector
+ * of `component` standard normals (Rayleigh at `k = 2`, Maxwell at `k = 3`).
  *
- * Throws a `ParameterError` unless `k` is finite and positive.
+ * Throws a `ParameterError` unless `component` is finite and positive.
  *
  * @example
  * ```ts
@@ -1350,11 +1405,14 @@ export const chiSquared = (k: number): Univariate => {
  * @category constructors
  * @since 0.3.0
  */
-export const chi = (k: number): Univariate => {
-  require(isPositive(k), "Chi", `degrees of freedom must be finite and > 0, got ${k}`);
-  const half = k / 2;
-  const mean = Math.SQRT2 * Math.exp(Special.logGamma((k + 1) / 2) - Special.logGamma(half));
-  const variance = k - mean * mean;
+export const chi = (component: number): Univariate => {
+  require(isPositive(
+    component,
+  ), "Chi", `degrees of freedom must be finite and > 0, got ${component}`);
+  const half = component / 2;
+  const mean =
+    Math.SQRT2 * Math.exp(Special.logGamma((component + 1) / 2) - Special.logGamma(half));
+  const variance = component - mean * mean;
   const sd = Math.sqrt(variance);
   const skewness = (mean * (1 - 2 * variance)) / sd ** 3;
   const base = (1 - half) * Math.LN2 - Special.logGamma(half);
@@ -1364,23 +1422,26 @@ export const chi = (k: number): Univariate => {
     support: [0, Infinity],
     mean,
     variance,
-    mode: k >= 1 ? Math.sqrt(k - 1) : 0,
+    mode: component >= 1 ? Math.sqrt(component - 1) : 0,
     skewness,
     kurtosis: (2 * (1 - mean * sd * skewness - variance)) / variance,
-    entropy: Special.logGamma(half) + 0.5 * (k - Math.LN2 - (k - 1) * Special.digamma(half)),
+    entropy:
+      Special.logGamma(half) +
+      0.5 * (component - Math.LN2 - (component - 1) * Special.digamma(half)),
     sample: (source) => Math.sqrt(2 * Sampling.standardGamma(source, half)),
-    logDensity: (x) =>
-      x === 0
-        ? k < 1
+    logDensity: (value) =>
+      value === 0
+        ? component < 1
           ? Infinity
-          : k === 1
+          : component === 1
             ? base
             : -Infinity
-        : base + (k - 1) * Math.log(x) - (x * x) / 2,
-    cdf: (x) => Special.gammaP(half, (x * x) / 2),
-    survival: (x) => Special.gammaQ(half, (x * x) / 2),
-    quantile: (p) => Math.sqrt(2 * Special.gammaPInverse(half, p)),
-    inverseSurvival: (q) => Math.sqrt(2 * Special.gammaPInverse(half, 1 - q, q)),
+        : base + (component - 1) * Math.log(value) - (value * value) / 2,
+    cdf: (value) => Special.gammaP(half, (value * value) / 2),
+    survival: (value) => Special.gammaQ(half, (value * value) / 2),
+    quantile: (probability) => Math.sqrt(2 * Special.gammaPInverse(half, probability)),
+    inverseSurvival: (quantile) =>
+      Math.sqrt(2 * Special.gammaPInverse(half, 1 - quantile, quantile)),
   });
 };
 
@@ -1404,24 +1465,39 @@ export const chi = (k: number): Univariate => {
 export const inverseGamma = (shape: number, scale = 1): Univariate => {
   require(isPositive(shape), "InverseGamma", `shape must be finite and > 0, got ${shape}`);
   require(isPositive(scale), "InverseGamma", `scale must be finite and > 0, got ${scale}`);
-  const a = shape;
+  const currentShape = shape;
   return univariate({
     tag: "InverseGamma",
     discrete: false,
     support: [0, Infinity],
-    mean: a > 1 ? scale / (a - 1) : Infinity,
-    variance: a > 2 ? (scale * scale) / ((a - 1) ** 2 * (a - 2)) : Infinity,
-    mode: scale / (a + 1),
-    skewness: a > 3 ? (4 * Math.sqrt(a - 2)) / (a - 3) : Number.NaN,
-    kurtosis: a > 4 ? (30 * a - 66) / ((a - 3) * (a - 4)) : Number.NaN,
-    entropy: a + Math.log(scale) + Special.logGamma(a) - (1 + a) * Special.digamma(a),
-    sample: (source) => scale / Sampling.standardGamma(source, a),
-    logDensity: (x) =>
-      x === 0 ? -Infinity : logStandardGamma(a, scale / x) + Math.log(scale) - 2 * Math.log(x),
-    cdf: (x) => Special.gammaQ(a, scale / x),
-    survival: (x) => Special.gammaP(a, scale / x),
-    quantile: (p) => scale / Special.gammaPInverse(a, 1 - p, p),
-    inverseSurvival: (q) => scale / Special.gammaPInverse(a, q, 1 - q),
+    mean: currentShape > 1 ? scale / (currentShape - 1) : Infinity,
+    variance:
+      currentShape > 2
+        ? (scale * scale) / ((currentShape - 1) ** 2 * (currentShape - 2))
+        : Infinity,
+    mode: scale / (currentShape + 1),
+    skewness:
+      currentShape > 3 ? (4 * Math.sqrt(currentShape - 2)) / (currentShape - 3) : Number.NaN,
+    kurtosis:
+      currentShape > 4
+        ? (30 * currentShape - 66) / ((currentShape - 3) * (currentShape - 4))
+        : Number.NaN,
+    entropy:
+      currentShape +
+      Math.log(scale) +
+      Special.logGamma(currentShape) -
+      (1 + currentShape) * Special.digamma(currentShape),
+    sample: (source) => scale / Sampling.standardGamma(source, currentShape),
+    logDensity: (value) =>
+      value === 0
+        ? -Infinity
+        : logStandardGamma(currentShape, scale / value) + Math.log(scale) - 2 * Math.log(value),
+    cdf: (value) => Special.gammaQ(currentShape, scale / value),
+    survival: (value) => Special.gammaP(currentShape, scale / value),
+    quantile: (probability) =>
+      scale / Special.gammaPInverse(currentShape, 1 - probability, probability),
+    inverseSurvival: (quantile) =>
+      scale / Special.gammaPInverse(currentShape, quantile, 1 - quantile),
   });
 };
 
@@ -1429,55 +1505,75 @@ export const inverseGamma = (shape: number, scale = 1): Univariate => {
  * `y / (1 − y)` for `y = I⁻¹(a, b; p)`, taken from whichever end of the beta
  * is nearer so that neither tail loses digits.
  */
-const betaPrimeQuantile = (a: number, b: number, p: number, q: number): number => {
-  const y = Special.betaIInverse(a, b, p, q);
-  if (y <= 0.5) return y / (1 - y);
-  const complement = Special.betaIInverse(b, a, q, p);
+const betaPrimeQuantile = (
+  first: number,
+  second: number,
+  probability: number,
+  quantile: number,
+): number => {
+  const response = Special.betaIInverse(first, second, probability, quantile);
+  if (response <= 0.5) return response / (1 - response);
+  const complement = Special.betaIInverse(second, first, quantile, probability);
   return (1 - complement) / complement;
 };
 
-const betaPrimeSpec = (tag: string, a: number, b: number, scale: number): Spec => {
-  const lnBeta = Special.logBeta(a, b);
+const betaPrimeSpec = (tag: string, first: number, second: number, scale: number): Spec => {
+  const lnBeta = Special.logBeta(first, second);
   const logScale = Math.log(scale);
-  const s = a + b - 1;
-  const fraction = (x: number): [number, number] => {
-    const y = x / scale;
-    return [y / (1 + y), 1 / (1 + y)];
+  const difference = first + second - 1;
+  const fraction = (value: number): [number, number] => {
+    const quotient = value / scale;
+    return [quotient / (1 + quotient), 1 / (1 + quotient)];
   };
   return {
     tag,
     discrete: false,
     support: [0, Infinity],
-    mean: b > 1 ? (scale * a) / (b - 1) : Infinity,
-    variance: b > 2 ? (scale * scale * a * s) / ((b - 2) * (b - 1) ** 2) : Infinity,
-    mode: a >= 1 ? (scale * (a - 1)) / (b + 1) : 0,
-    skewness: b > 3 ? ((2 * (2 * a + b - 1)) / (b - 3)) * Math.sqrt((b - 2) / (a * s)) : Number.NaN,
+    mean: second > 1 ? (scale * first) / (second - 1) : Infinity,
+    variance:
+      second > 2
+        ? (scale * scale * first * difference) / ((second - 2) * (second - 1) ** 2)
+        : Infinity,
+    mode: first >= 1 ? (scale * (first - 1)) / (second + 1) : 0,
+    skewness:
+      second > 3
+        ? ((2 * (2 * first + second - 1)) / (second - 3)) *
+          Math.sqrt((second - 2) / (first * difference))
+        : Number.NaN,
     kurtosis:
-      b > 4
-        ? (6 * (a * s * (5 * b - 11) + (b - 1) ** 2 * (b - 2))) / (a * s * (b - 3) * (b - 4))
+      second > 4
+        ? (6 * (first * difference * (5 * second - 11) + (second - 1) ** 2 * (second - 2))) /
+          (first * difference * (second - 3) * (second - 4))
         : Number.NaN,
     entropy:
       logScale +
       lnBeta -
-      (a - 1) * Special.digamma(a) -
-      (b + 1) * Special.digamma(b) +
-      (a + b) * Special.digamma(a + b),
+      (first - 1) * Special.digamma(first) -
+      (second + 1) * Special.digamma(second) +
+      (first + second) * Special.digamma(first + second),
     sample: (source) =>
-      (scale * Sampling.standardGamma(source, a)) / Sampling.standardGamma(source, b),
-    logDensity: (x) => {
-      const y = x / scale;
-      if (y === 0) return a < 1 ? Infinity : a === 1 ? -lnBeta - logScale : -Infinity;
-      return (a - 1) * Math.log(y) - (a + b) * Math.log1p(y) - lnBeta - logScale;
+      (scale * Sampling.standardGamma(source, first)) / Sampling.standardGamma(source, second),
+    logDensity: (value) => {
+      const quotient = value / scale;
+      if (quotient === 0)
+        return first < 1 ? Infinity : first === 1 ? -lnBeta - logScale : -Infinity;
+      return (
+        (first - 1) * Math.log(quotient) -
+        (first + second) * Math.log1p(quotient) -
+        lnBeta -
+        logScale
+      );
     },
-    cdf: (x) => Special.betaI(a, b, ...fraction(x)),
-    survival: (x) => Special.betaIComplement(a, b, ...fraction(x)),
-    quantile: (p) => scale * betaPrimeQuantile(a, b, p, 1 - p),
-    inverseSurvival: (q) => scale * betaPrimeQuantile(a, b, 1 - q, q),
+    cdf: (value) => Special.betaI(first, second, ...fraction(value)),
+    survival: (value) => Special.betaIComplement(first, second, ...fraction(value)),
+    quantile: (probability) =>
+      scale * betaPrimeQuantile(first, second, probability, 1 - probability),
+    inverseSurvival: (quantile) => scale * betaPrimeQuantile(first, second, 1 - quantile, quantile),
   };
 };
 
 /**
- * The beta prime distribution with shapes `a` and `b`, stretched by
+ * The beta prime distribution with shapes `first` and `second`, stretched by
  * `scale`: `Y / (1 − Y)` for a beta `Y`, or a ratio of gammas.
  *
  * Throws a `ParameterError` unless all three are finite and positive.
@@ -1492,33 +1588,37 @@ const betaPrimeSpec = (tag: string, a: number, b: number, scale: number): Spec =
  * @category constructors
  * @since 0.3.0
  */
-export const betaPrime = (a: number, b: number, scale = 1): Univariate => {
-  require(isPositive(a), "BetaPrime", `a must be finite and > 0, got ${a}`);
-  require(isPositive(b), "BetaPrime", `b must be finite and > 0, got ${b}`);
+export const betaPrime = (first: number, second: number, scale = 1): Univariate => {
+  require(isPositive(first), "BetaPrime", `a must be finite and > 0, got ${first}`);
+  require(isPositive(second), "BetaPrime", `b must be finite and > 0, got ${second}`);
   require(isPositive(scale), "BetaPrime", `scale must be finite and > 0, got ${scale}`);
-  return univariate(betaPrimeSpec("BetaPrime", a, b, scale));
+  return univariate(betaPrimeSpec("BetaPrime", first, second, scale));
 };
 
-/**
- * Snedecor's F distribution with `d1` and `d2` degrees of freedom: the
- * ratio of two independent chi-squares, each over its degrees of freedom.
- *
- * Throws a `ParameterError` unless both are finite and positive.
- *
- * @example
- * ```ts
- * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
- *
- * Distribution.f(3, 20).inverseSurvival(0.05) // 3.098…, the 5% critical value
- * ```
- *
- * @category constructors
- * @since 0.3.0
- */
-export const f = (d1: number, d2: number): Univariate => {
+const fisher = (d1: number, d2: number): Univariate => {
   require(isPositive(d1), "F", `d1 must be finite and > 0, got ${d1}`);
   require(isPositive(d2), "F", `d2 must be finite and > 0, got ${d2}`);
   return univariate(betaPrimeSpec("F", d1 / 2, d2 / 2, d2 / d1));
+};
+
+export {
+  /**
+   * Snedecor's F distribution with `d1` and `d2` degrees of freedom: the
+   * ratio of two independent chi-squares, each over its degrees of freedom.
+   *
+   * Throws a `ParameterError` unless both are finite and positive.
+   *
+   * @example
+   * ```ts
+   * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
+   *
+   * Distribution.f(3, 20).inverseSurvival(0.05) // 3.098…, the 5% critical value
+   * ```
+   *
+   * @category constructors
+   * @since 0.3.0
+   */
+  fisher as f,
 };
 
 /**
@@ -1547,10 +1647,10 @@ export const vonMises = (mean: number, concentration: number): Univariate => {
   require(Number.isFinite(mean), "VonMises", `mean must be finite, got ${mean}`);
   require(Number.isFinite(concentration) &&
     concentration >= 0, "VonMises", `concentration must be finite and >= 0, got ${concentration}`);
-  const k = concentration;
-  const i0e = Special.besselI0e(k);
+  const currentConcentration = concentration;
+  const i0e = Special.besselI0e(currentConcentration);
   const logNormaliser = Math.log(2 * Math.PI * i0e);
-  const m2 = Families.vonMisesMoment(k, 2);
+  const m2 = Families.vonMisesMoment(currentConcentration, 2);
   return univariate({
     tag: "VonMises",
     discrete: false,
@@ -1558,14 +1658,15 @@ export const vonMises = (mean: number, concentration: number): Univariate => {
     mean,
     variance: m2,
     median: mean,
-    mode: k > 0 ? mean : Number.NaN,
+    mode: currentConcentration > 0 ? mean : Number.NaN,
     skewness: 0,
-    kurtosis: Families.vonMisesMoment(k, 4) / (m2 * m2) - 3,
-    entropy: k * (1 - Special.besselI1e(k) / i0e) + logNormaliser,
-    sample: (source) => mean + Families.vonMises(source, k),
-    logDensity: (x) => k * (Math.cos(x - mean) - 1) - logNormaliser,
-    cdf: (x) => Families.vonMisesCdf(k, x - mean),
-    survival: (x) => Families.vonMisesCdf(k, mean - x),
+    kurtosis: Families.vonMisesMoment(currentConcentration, 4) / (m2 * m2) - 3,
+    entropy:
+      currentConcentration * (1 - Special.besselI1e(currentConcentration) / i0e) + logNormaliser,
+    sample: (source) => mean + Families.vonMises(source, currentConcentration),
+    logDensity: (value) => currentConcentration * (Math.cos(value - mean) - 1) - logNormaliser,
+    cdf: (value) => Families.vonMisesCdf(currentConcentration, value - mean),
+    survival: (value) => Families.vonMisesCdf(currentConcentration, mean - value),
   });
 };
 
@@ -1594,30 +1695,32 @@ export const skewNormal = (location: number, scale: number, shape: number): Univ
   requireLocationScale("SkewNormal", location, scale);
   require(Number.isFinite(shape), "SkewNormal", `shape must be finite, got ${shape}`);
   const delta = shape / Math.sqrt(1 + shape * shape);
-  const m = delta * Math.sqrt(2 / Math.PI);
-  const v = 1 - m * m;
-  const z = (x: number) => (x - location) / scale;
+  const mean = delta * Math.sqrt(2 / Math.PI);
+  const difference = 1 - mean * mean;
+  const callback = (value: number) => (value - location) / scale;
   return univariate({
     tag: "SkewNormal",
     discrete: false,
     support: [-Infinity, Infinity],
-    mean: location + scale * m,
-    variance: scale * scale * v,
-    skewness: ((4 - Math.PI) / 2) * (m ** 3 / v ** 1.5),
-    kurtosis: (2 * (Math.PI - 3) * m ** 4) / (v * v),
+    mean: location + scale * mean,
+    variance: scale * scale * difference,
+    skewness: ((4 - Math.PI) / 2) * (mean ** 3 / difference ** 1.5),
+    kurtosis: (2 * (Math.PI - 3) * mean ** 4) / (difference * difference),
     sample: (source) => {
-      const u = Math.abs(Sampling.standardNormal(source));
-      const w = Sampling.standardNormal(source);
-      return location + scale * (delta * u + Math.sqrt(1 - delta * delta) * w);
+      const magnitude = Math.abs(Sampling.standardNormal(source));
+      const standardNormalValue = Sampling.standardNormal(source);
+      return (
+        location + scale * (delta * magnitude + Math.sqrt(1 - delta * delta) * standardNormalValue)
+      );
     },
-    logDensity: (x) =>
+    logDensity: (value) =>
       Math.LN2 -
       Math.log(scale) -
-      z(x) ** 2 / 2 -
+      callback(value) ** 2 / 2 -
       Special.LN_SQRT_2PI +
-      Special.logNormalCdf(shape * z(x)),
-    cdf: (x) => Families.skewNormalCdf(z(x), shape),
-    survival: (x) => Families.skewNormalCdf(-z(x), -shape),
+      Special.logNormalCdf(shape * callback(value)),
+    cdf: (value) => Families.skewNormalCdf(callback(value), shape),
+    survival: (value) => Families.skewNormalCdf(-callback(value), -shape),
   });
 };
 
@@ -1650,9 +1753,10 @@ export const triangular = (lower: number, mode: number, upper: number): Univaria
   const right = upper - mode;
   const peak = left / width;
   const spread = lower ** 2 + mode ** 2 + upper ** 2 - lower * mode - lower * upper - mode * upper;
-  const fromLeft = (p: number) => lower + Math.sqrt(p * width * left);
-  const fromRight = (q: number) => upper - Math.sqrt(q * width * right);
-  const quantile = (p: number) => (p < peak ? fromLeft(p) : fromRight(1 - p));
+  const fromLeft = (probability: number) => lower + Math.sqrt(probability * width * left);
+  const fromRight = (value: number) => upper - Math.sqrt(value * width * right);
+  const quantile = (probability: number) =>
+    probability < peak ? fromLeft(probability) : fromRight(1 - probability);
   return univariate({
     tag: "Triangular",
     discrete: false,
@@ -1670,29 +1774,33 @@ export const triangular = (lower: number, mode: number, upper: number): Univaria
     kurtosis: -0.6,
     entropy: 0.5 + Math.log(width / 2),
     sample: (source) => quantile(source.nextDouble()),
-    logDensity: (x) =>
+    logDensity: (value) =>
       Math.LN2 -
       Math.log(width) +
-      (x < mode ? Math.log((x - lower) / left) : x > mode ? Math.log((upper - x) / right) : 0),
-    cdf: (x) =>
-      x < mode || (x === mode && left > 0)
-        ? (x - lower) ** 2 / (width * left)
-        : 1 - (upper - x) ** 2 / (width * right),
-    survival: (x) =>
-      x < mode || (x === mode && left > 0)
-        ? 1 - (x - lower) ** 2 / (width * left)
-        : (upper - x) ** 2 / (width * right),
+      (value < mode
+        ? Math.log((value - lower) / left)
+        : value > mode
+          ? Math.log((upper - value) / right)
+          : 0),
+    cdf: (value) =>
+      value < mode || (value === mode && left > 0)
+        ? (value - lower) ** 2 / (width * left)
+        : 1 - (upper - value) ** 2 / (width * right),
+    survival: (value) =>
+      value < mode || (value === mode && left > 0)
+        ? 1 - (value - lower) ** 2 / (width * left)
+        : (upper - value) ** 2 / (width * right),
     quantile,
-    inverseSurvival: (q) => (1 - q < peak ? fromLeft(1 - q) : fromRight(q)),
+    inverseSurvival: (value) => (1 - value < peak ? fromLeft(1 - value) : fromRight(value)),
   });
 };
 
 /**
  * The geometric distribution: failures before the first success in trials
- * of probability `p`, on `0, 1, 2, …` (as R's `dgeom`; SciPy's `geom`
+ * of probability `probability`, on `0, 1, 2, …` (as R's `dgeom`; SciPy's `geom`
  * counts trials, one more). Sampled by inversion.
  *
- * Throws a `ParameterError` unless `p` is in `(0, 1]`.
+ * Throws a `ParameterError` unless `probability` is in `(0, 1]`.
  *
  * @example
  * ```ts
@@ -1704,34 +1812,40 @@ export const triangular = (lower: number, mode: number, upper: number): Univaria
  * @category constructors
  * @since 0.3.0
  */
-export const geometric = (p: number): Univariate => {
-  require(p > 0 && p <= 1, "Geometric", `p must be in (0, 1], got ${p}`);
-  const logFail = Math.log1p(-p);
-  const q = 1 - p;
+export const geometric = (probability: number): Univariate => {
+  require(probability > 0 &&
+    probability <= 1, "Geometric", `p must be in (0, 1], got ${probability}`);
+  const logFail = Math.log1p(-probability);
+  const difference = 1 - probability;
   return univariate({
     tag: "Geometric",
     discrete: true,
-    support: [0, p === 1 ? 0 : Infinity],
-    mean: q / p,
-    variance: q / (p * p),
+    support: [0, probability === 1 ? 0 : Infinity],
+    mean: difference / probability,
+    variance: difference / (probability * probability),
     mode: 0,
-    skewness: p === 1 ? Number.NaN : (2 - p) / Math.sqrt(q),
-    kurtosis: p === 1 ? Number.NaN : 6 + (p * p) / q,
-    entropy: p === 1 ? 0 : (-q * Math.log(q) - p * Math.log(p)) / p,
-    sample: (source) => (p === 1 ? 0 : Math.floor(Math.log(1 - source.nextDouble()) / logFail)),
-    logDensity: (k) => (k === 0 ? Math.log(p) : Math.log(p) + k * logFail),
-    cdf: (k) => -Math.expm1((k + 1) * logFail),
-    survival: (k) => Math.exp((k + 1) * logFail),
+    skewness: probability === 1 ? Number.NaN : (2 - probability) / Math.sqrt(difference),
+    kurtosis: probability === 1 ? Number.NaN : 6 + (probability * probability) / difference,
+    entropy:
+      probability === 1
+        ? 0
+        : (-difference * Math.log(difference) - probability * Math.log(probability)) / probability,
+    sample: (source) =>
+      probability === 1 ? 0 : Math.floor(Math.log(1 - source.nextDouble()) / logFail),
+    logDensity: (component) =>
+      component === 0 ? Math.log(probability) : Math.log(probability) + component * logFail,
+    cdf: (component) => -Math.expm1((component + 1) * logFail),
+    survival: (component) => Math.exp((component + 1) * logFail),
   });
 };
 
 /**
- * The beta-binomial distribution: successes in `n` trials whose shared
- * probability is itself beta(`a`, `b`), so the count is overdispersed
+ * The beta-binomial distribution: successes in `count` trials whose shared
+ * probability is itself beta(`first`, `second`), so the count is overdispersed
  * relative to a binomial. Sampled as a binomial of a beta draw.
  *
- * Throws a `ParameterError` unless `n` is a non-negative safe integer and
- * `a`, `b` finite and positive.
+ * Throws a `ParameterError` unless `count` is a non-negative safe integer and
+ * `first`, `second` finite and positive.
  *
  * @example
  * ```ts
@@ -1743,30 +1857,35 @@ export const geometric = (p: number): Univariate => {
  * @category constructors
  * @since 0.3.0
  */
-export const betaBinomial = (n: number, a: number, b: number): Univariate => {
-  require(isCount(n), "BetaBinomial", `n must be a non-negative safe integer, got ${n}`);
-  require(isPositive(a), "BetaBinomial", `a must be finite and > 0, got ${a}`);
-  require(isPositive(b), "BetaBinomial", `b must be finite and > 0, got ${b}`);
-  const lnBeta = Special.logBeta(a, b);
-  const s = a + b;
-  const logMass = (k: number) =>
-    Special.logChoose(n, k) + Special.logBeta(k + a, n - k + b) - lnBeta;
-  const lowerSum = (k: number) => Search.massBetween(logMass, 0, k);
-  const upperSum = (k: number) => Search.massBetween(logMass, k + 1, n);
+export const betaBinomial = (count: number, first: number, second: number): Univariate => {
+  require(isCount(count), "BetaBinomial", `n must be a non-negative safe integer, got ${count}`);
+  require(isPositive(first), "BetaBinomial", `a must be finite and > 0, got ${first}`);
+  require(isPositive(second), "BetaBinomial", `b must be finite and > 0, got ${second}`);
+  const lnBeta = Special.logBeta(first, second);
+  const sum = first + second;
+  const logMass = (component: number) =>
+    Special.logChoose(count, component) +
+    Special.logBeta(component + first, count - component + second) -
+    lnBeta;
+  const lowerSum = (component: number) => Search.massBetween(logMass, 0, component);
+  const upperSum = (component: number) => Search.massBetween(logMass, component + 1, count);
   return univariate({
     tag: "BetaBinomial",
     discrete: true,
-    support: [0, n],
-    mean: (n * a) / s,
-    variance: (n * a * b * (s + n)) / (s * s * (s + 1)),
+    support: [0, count],
+    mean: (count * first) / sum,
+    variance: (count * first * second * (sum + count)) / (sum * sum * (sum + 1)),
     skewness:
-      n === 0
+      count === 0
         ? Number.NaN
-        : (((s + 2 * n) * (b - a)) / (s + 2)) * Math.sqrt((1 + s) / (n * a * b * (n + s))),
-    sample: (source) => Sampling.binomial(source, n, Sampling.beta(source, a, b)),
+        : (((sum + 2 * count) * (second - first)) / (sum + 2)) *
+          Math.sqrt((1 + sum) / (count * first * second * (count + sum))),
+    sample: (source) => Sampling.binomial(source, count, Sampling.beta(source, first, second)),
     logDensity: logMass,
-    cdf: (k) => (k <= n - k ? lowerSum(k) : 1 - upperSum(k)),
-    survival: (k) => (k <= n - k ? 1 - lowerSum(k) : upperSum(k)),
+    cdf: (component) =>
+      component <= count - component ? lowerSum(component) : 1 - upperSum(component),
+    survival: (component) =>
+      component <= count - component ? 1 - lowerSum(component) : upperSum(component),
   });
 };
 
@@ -1809,12 +1928,12 @@ export const zeroInflated = (distribution: Univariate, zeroProbability: number):
     mean: (1 - pi) * mu,
     variance: (1 - pi) * distribution.variance + pi * (1 - pi) * mu * mu,
     sample: (source) => (source.nextDouble() < pi ? 0 : distribution.sample(source)),
-    logDensity: (k) =>
-      k === 0
+    logDensity: (component) =>
+      component === 0
         ? Math.log(pi + (1 - pi) * distribution.density(0))
-        : Math.log1p(-pi) + distribution.logDensity(k),
-    cdf: (k) => pi + (1 - pi) * distribution.cdf(k),
-    survival: (k) => (1 - pi) * distribution.survival(k),
+        : Math.log1p(-pi) + distribution.logDensity(component),
+    cdf: (component) => pi + (1 - pi) * distribution.cdf(component),
+    survival: (component) => (1 - pi) * distribution.survival(component),
   });
 };
 
@@ -1859,9 +1978,10 @@ export const hurdle = (distribution: Univariate, zeroProbability: number): Univa
     mean,
     variance: scale * (distribution.variance + distribution.mean ** 2) - mean * mean,
     sample: (source) => (source.nextDouble() < pi ? 0 : positiveDraw(source)),
-    logDensity: (k) => (k === 0 ? Math.log(pi) : Math.log(scale) + distribution.logDensity(k)),
-    cdf: (k) => pi + scale * (distribution.cdf(k) - zero),
-    survival: (k) => scale * distribution.survival(k),
+    logDensity: (component) =>
+      component === 0 ? Math.log(pi) : Math.log(scale) + distribution.logDensity(component),
+    cdf: (component) => pi + scale * (distribution.cdf(component) - zero),
+    survival: (component) => scale * distribution.survival(component),
   });
 };
 
@@ -1887,17 +2007,17 @@ export const hurdle = (distribution: Univariate, zeroProbability: number): Univa
  * @since 0.1.0
  */
 export const categorical = (weights: ArrayLike<number>): Univariate => {
-  const n = weights.length;
-  require(n > 0, "Categorical", "needs at least one weight");
+  const count = weights.length;
+  require(count > 0, "Categorical", "needs at least one weight");
   let total = 0;
   let firstMoment = 0;
   let secondMoment = 0;
-  const cumulative = Float64Array.from(weights, (w, i) => {
-    require(Number.isFinite(w) &&
-      w >= 0, "Categorical", `weight ${i} must be finite and >= 0, got ${w}`);
-    total += w;
-    firstMoment += w * i;
-    secondMoment += w * i * i;
+  const cumulative = Float64Array.from(weights, (index, row) => {
+    require(Number.isFinite(index) &&
+      index >= 0, "Categorical", `weight ${row} must be finite and >= 0, got ${index}`);
+    total += index;
+    firstMoment += index * row;
+    secondMoment += index * row * row;
     return total;
   });
   require(Number.isFinite(total) &&
@@ -1908,13 +2028,13 @@ export const categorical = (weights: ArrayLike<number>): Univariate => {
   return univariate({
     tag: "Categorical",
     discrete: true,
-    support: [0, n - 1],
+    support: [0, count - 1],
     mean,
     variance: secondMoment / total - mean * mean,
     sample: (source) => Sampling.aliasSample(source, table),
-    logDensity: (k) => Math.log(weights[k] ?? 0) - logTotal,
-    cdf: (k) => Math.min(1, (cumulative[k] ?? total) / total),
-    survival: (k) => Math.max(0, (total - (cumulative[k] ?? total)) / total),
+    logDensity: (component) => Math.log(weights[component] ?? 0) - logTotal,
+    cdf: (component) => Math.min(1, (cumulative[component] ?? total) / total),
+    survival: (component) => Math.max(0, (total - (cumulative[component] ?? total)) / total),
   });
 };
 
@@ -1942,49 +2062,63 @@ export const categorical = (weights: ArrayLike<number>): Univariate => {
  */
 export const truncated = (distribution: Univariate, lower: number, upper: number): Univariate => {
   const tag = `Truncated${distribution._tag}`;
-  const d = distribution;
-  const lo = Math.max(d.discrete ? Math.ceil(lower) : lower, d.support[0]);
-  const hi = Math.min(d.discrete ? Math.floor(upper) : upper, d.support[1]);
-  require(d.discrete
+  const currentDistribution = distribution;
+  const lo = Math.max(
+    currentDistribution.discrete ? Math.ceil(lower) : lower,
+    currentDistribution.support[0],
+  );
+  const hi = Math.min(
+    currentDistribution.discrete ? Math.floor(upper) : upper,
+    currentDistribution.support[1],
+  );
+  require(currentDistribution.discrete
     ? lo <= hi
     : lo < hi, tag, `needs lower < upper within the support, got [${lower}, ${upper}]`);
   // Below `lo`: P(X < lo), and P(X > hi) above.
-  const cdfBelow = d.discrete ? d.cdf(lo - 1) : d.cdf(lo);
-  const survivalBelow = d.discrete ? d.survival(lo - 1) : d.survival(lo);
-  const cdfAbove = d.cdf(hi);
-  const survivalAbove = d.survival(hi);
+  const cdfBelow = currentDistribution.discrete
+    ? currentDistribution.cdf(lo - 1)
+    : currentDistribution.cdf(lo);
+  const survivalBelow = currentDistribution.discrete
+    ? currentDistribution.survival(lo - 1)
+    : currentDistribution.survival(lo);
+  const cdfAbove = currentDistribution.cdf(hi);
+  const survivalAbove = currentDistribution.survival(hi);
   // Work from the upper tail when the interval lies above the median.
   const upperTail = cdfBelow > 0.5;
   const mass = upperTail ? survivalBelow - survivalAbove : cdfAbove - cdfBelow;
   require(mass > 0, tag, `the interval [${lower}, ${upper}] has zero probability`);
   const logMass = Math.log(mass);
-  const clamp = (x: number) => Math.min(hi, Math.max(lo, x));
-  const quantileAt = (u: number, oneMinusU: number) =>
+  const clamp = (value: number) => Math.min(hi, Math.max(lo, value));
+  const quantileAt = (value: number, oneMinusU: number) =>
     clamp(
       upperTail
-        ? d.inverseSurvival(survivalAbove + oneMinusU * mass)
-        : d.quantile(cdfBelow + u * mass),
+        ? currentDistribution.inverseSurvival(survivalAbove + oneMinusU * mass)
+        : currentDistribution.quantile(cdfBelow + value * mass),
     );
-  const cdf = (x: number) =>
-    upperTail ? (survivalBelow - d.survival(x)) / mass : (d.cdf(x) - cdfBelow) / mass;
-  const survival = (x: number) =>
-    upperTail ? (d.survival(x) - survivalAbove) / mass : (cdfAbove - d.cdf(x)) / mass;
-  const moments = truncatedMoments(d, lo, hi, quantileAt, logMass);
+  const cdf = (value: number) =>
+    upperTail
+      ? (survivalBelow - currentDistribution.survival(value)) / mass
+      : (currentDistribution.cdf(value) - cdfBelow) / mass;
+  const survival = (value: number) =>
+    upperTail
+      ? (currentDistribution.survival(value) - survivalAbove) / mass
+      : (cdfAbove - currentDistribution.cdf(value)) / mass;
+  const moments = truncatedMoments(currentDistribution, lo, hi, quantileAt, logMass);
   return univariate({
     tag,
-    discrete: d.discrete,
+    discrete: currentDistribution.discrete,
     support: [lo, hi],
     mean: moments.mean,
     variance: moments.variance,
     sample: (source) => {
-      const u = source.nextDouble();
-      return quantileAt(u, 1 - u);
+      const drawn = source.nextDouble();
+      return quantileAt(drawn, 1 - drawn);
     },
-    logDensity: (x) => d.logDensity(x) - logMass,
-    cdf: (x) => Math.min(1, Math.max(0, cdf(x))),
-    survival: (x) => Math.min(1, Math.max(0, survival(x))),
-    quantile: (p) => quantileAt(p, 1 - p),
-    inverseSurvival: (q) => quantileAt(1 - q, q),
+    logDensity: (value) => currentDistribution.logDensity(value) - logMass,
+    cdf: (value) => Math.min(1, Math.max(0, cdf(value))),
+    survival: (value) => Math.min(1, Math.max(0, survival(value))),
+    quantile: (probability) => quantileAt(probability, 1 - probability),
+    inverseSurvival: (quantile) => quantileAt(1 - quantile, quantile),
   });
 };
 
@@ -1994,40 +2128,44 @@ interface Moments {
 }
 
 const truncatedMoments = (
-  d: Univariate,
+  data: Univariate,
   lo: number,
   hi: number,
   quantileAt: (u: number, oneMinusU: number) => number,
   logMass: number,
 ): Moments => {
-  if (normals.has(d)) {
-    const sd = Math.sqrt(d.variance);
-    if (sd === 0) return { mean: d.mean, variance: 0 };
-    const alpha = (lo - d.mean) / sd;
-    const beta = (hi - d.mean) / sd;
-    const phi = (z: number) =>
-      Number.isFinite(z) ? Math.exp(-0.5 * z * z - Special.LN_SQRT_2PI) : 0;
-    const zPhi = (z: number) => (Number.isFinite(z) ? z * phi(z) : 0);
-    const z = Math.exp(logMass);
-    const shift = (phi(alpha) - phi(beta)) / z;
+  if (normals.has(data)) {
+    const sd = Math.sqrt(data.variance);
+    if (sd === 0) return { mean: data.mean, variance: 0 };
+    const alpha = (lo - data.mean) / sd;
+    const beta = (hi - data.mean) / sd;
+    const phi = (value: number) =>
+      Number.isFinite(value) ? Math.exp(-0.5 * value * value - Special.LN_SQRT_2PI) : 0;
+    const zPhi = (value: number) => (Number.isFinite(value) ? value * phi(value) : 0);
+    const zScore = Math.exp(logMass);
+    const shift = (phi(alpha) - phi(beta)) / zScore;
     return {
-      mean: d.mean + sd * shift,
-      variance: d.variance * (1 + (zPhi(alpha) - zPhi(beta)) / z - shift * shift),
+      mean: data.mean + sd * shift,
+      variance: data.variance * (1 + (zPhi(alpha) - zPhi(beta)) / zScore - shift * shift),
     };
   }
-  if (d.discrete) {
+  if (data.discrete) {
     // Sum over the central range holding all but about 1e-15 of the mass.
     const from = quantileAt(1e-16, 1 - 1e-16);
     const to = quantileAt(1 - 1e-16, 1e-16);
-    const weight = (k: number) => Math.exp(d.logDensity(k) - logMass);
-    const mean = Search.sumOver(from, to, (k) => k * weight(k));
-    const second = Search.sumOver(from, to, (k) => (k - mean) * (k - mean) * weight(k));
+    const weight = (component: number) => Math.exp(data.logDensity(component) - logMass);
+    const mean = Search.sumOver(from, to, (component) => component * weight(component));
+    const second = Search.sumOver(
+      from,
+      to,
+      (component) => (component - mean) * (component - mean) * weight(component),
+    );
     return { mean, variance: second };
   }
   const mean = Search.tanhSinh(quantileAt);
-  const variance = Search.tanhSinh((u, v) => {
-    const x = quantileAt(u, v) - mean;
-    return x * x;
+  const variance = Search.tanhSinh((left, right) => {
+    const difference = quantileAt(left, right) - mean;
+    return difference * difference;
   });
   return { mean, variance };
 };
@@ -2059,43 +2197,58 @@ export const mixture = (
   components: ReadonlyArray<Univariate>,
   weights: ArrayLike<number>,
 ): Univariate => {
-  const n = components.length;
-  require(n > 0, "Mixture", "needs at least one component");
-  require(weights.length === n, "Mixture", `needs ${n} weights, got ${weights.length}`);
+  const count = components.length;
+  require(count > 0, "Mixture", "needs at least one component");
+  require(weights.length === count, "Mixture", `needs ${count} weights, got ${weights.length}`);
   const discrete = components[0]?.discrete ?? false;
   require(components.every(
-    (c) => c.discrete === discrete,
+    (component) => component.discrete === discrete,
   ), "Mixture", "components must all be continuous or all discrete");
-  const w = Float64Array.from(weights);
-  require(w.every(
-    (x) => Number.isFinite(x) && x >= 0,
+  const values = Float64Array.from(weights);
+  require(values.every(
+    (value) => Number.isFinite(value) && value >= 0,
   ), "Mixture", "every weight must be finite and >= 0");
-  const total = w.reduce((s, x) => s + x, 0);
+  const total = values.reduce((result, value) => result + value, 0);
   require(total > 0 &&
     Number.isFinite(total), "Mixture", "weights must have a positive, finite sum");
-  const p = w.map((x) => x / total);
-  const logP = p.map(Math.log);
-  const table = Sampling.aliasTable(p, 1);
-  const sum = (f: (c: Univariate, i: number) => number) =>
-    components.reduce((s, c, i) => s + (p[i] ?? 0) * f(c, i), 0);
-  const mean = sum((c) => c.mean);
-  const variance = sum((c) => c.variance + (c.mean - mean) * (c.mean - mean));
+  const probabilities = values.map((value) => value / total);
+  const logP = probabilities.map(Math.log);
+  const table = Sampling.aliasTable(probabilities, 1);
+  const sum = (transform: (c: Univariate, i: number) => number) =>
+    components.reduce(
+      (result, component, index) =>
+        result + (probabilities[index] ?? 0) * transform(component, index),
+      0,
+    );
+  const mean = sum((current) => current.mean);
+  const variance = sum(
+    (current) => current.variance + (current.mean - mean) * (current.mean - mean),
+  );
   // Each component's central moments, moved to the mixture's mean.
-  const third = sum((c) => {
-    const d = c.mean - mean;
-    return c.skewness * c.variance ** 1.5 + 3 * d * c.variance + d ** 3;
+  const third = sum((current) => {
+    const difference = current.mean - mean;
+    return (
+      current.skewness * current.variance ** 1.5 +
+      3 * difference * current.variance +
+      difference ** 3
+    );
   });
-  const fourth = sum((c) => {
-    const d = c.mean - mean;
-    const m3 = c.skewness * c.variance ** 1.5;
-    return (c.kurtosis + 3) * c.variance ** 2 + 4 * d * m3 + 6 * d * d * c.variance + d ** 4;
+  const fourth = sum((current) => {
+    const difference = current.mean - mean;
+    const m3 = current.skewness * current.variance ** 1.5;
+    return (
+      (current.kurtosis + 3) * current.variance ** 2 +
+      4 * difference * m3 +
+      6 * difference * difference * current.variance +
+      difference ** 4
+    );
   });
-  const lower = Math.min(...components.map((c) => c.support[0]));
-  const upper = Math.max(...components.map((c) => c.support[1]));
-  const cdf = (x: number) => sum((c) => c.cdf(x));
-  const survival = (x: number) => sum((c) => c.survival(x));
-  const bracket = (f: (c: Univariate) => number) => {
-    const xs = components.map(f);
+  const lower = Math.min(...components.map((component) => component.support[0]));
+  const upper = Math.max(...components.map((component) => component.support[1]));
+  const cdf = (value: number) => sum((current) => current.cdf(value));
+  const survival = (value: number) => sum((current) => current.survival(value));
+  const bracket = (transform: (c: Univariate) => number) => {
+    const xs = components.map(transform);
     return [Math.min(...xs), Math.max(...xs)] as const;
   };
   const spec: Spec = {
@@ -2108,8 +2261,12 @@ export const mixture = (
     kurtosis: fourth / (variance * variance) - 3,
     sample: (source) =>
       components[Sampling.aliasSample(source, table)]?.sample(source) ?? Number.NaN,
-    logDensity: (x) =>
-      Special.logSumExp(components.map((c, i) => (logP[i] ?? -Infinity) + c.logDensity(x))),
+    logDensity: (value) =>
+      Special.logSumExp(
+        components.map(
+          (component, index) => (logP[index] ?? -Infinity) + component.logDensity(value),
+        ),
+      ),
     cdf,
     survival,
   };
@@ -2117,14 +2274,14 @@ export const mixture = (
   // Continuous: the root of the CDF between the components' own quantiles.
   return univariate({
     ...spec,
-    quantile: (q) => {
-      const [lo, hi] = bracket((c) => c.quantile(q));
-      return Search.crossing(cdf, q, lo, hi);
+    quantile: (quantile) => {
+      const [lo, hi] = bracket((current) => current.quantile(quantile));
+      return Search.crossing(cdf, quantile, lo, hi);
     },
     // From the survival function, so tiny upper-tail probabilities keep their digits.
-    inverseSurvival: (q) => {
-      const [lo, hi] = bracket((c) => c.inverseSurvival(q));
-      return Search.crossing((x) => -survival(x), -q, lo, hi);
+    inverseSurvival: (quantile) => {
+      const [lo, hi] = bracket((current) => current.inverseSurvival(quantile));
+      return Search.crossing((value) => -survival(value), -quantile, lo, hi);
     },
   });
 };
@@ -2152,43 +2309,57 @@ export const mixture = (
  * @since 0.3.0
  */
 export const affine = (distribution: Univariate, shift: number, scale: number): Univariate => {
-  const d = distribution;
+  const currentDistribution = distribution;
   require(Number.isFinite(shift), "Affine", `shift must be finite, got ${shift}`);
   require(Number.isFinite(scale) &&
     scale !== 0, "Affine", `scale must be finite and non-zero, got ${scale}`);
-  require(!d.discrete ||
+  require(!currentDistribution.discrete ||
     (Number.isInteger(shift) &&
       Math.abs(scale) ===
         1), "Affine", "a discrete distribution can only be shifted by an integer or reflected");
   const up = scale > 0;
-  const to = (x: number) => shift + scale * x;
-  const from = (y: number) => (y - shift) / scale;
+  const to = (value: number) => shift + scale * value;
+  const from = (response: number) => (response - shift) / scale;
   // For a reflected discrete X, P(Y ≤ y) = P(X ≥ shift − y) = P(X > shift − y − 1).
-  const below = d.discrete ? 1 : 0;
-  const logJacobian = d.discrete ? 0 : Math.log(Math.abs(scale));
-  const [lo, hi] = d.support;
+  const below = currentDistribution.discrete ? 1 : 0;
+  const logJacobian = currentDistribution.discrete ? 0 : Math.log(Math.abs(scale));
+  const [lo, hi] = currentDistribution.support;
   const spec: Spec = {
     tag: "Affine",
-    discrete: d.discrete,
+    discrete: currentDistribution.discrete,
     support: up ? [to(lo), to(hi)] : [to(hi), to(lo)],
-    mean: to(d.mean),
-    variance: scale * scale * d.variance,
-    median: to(d.median),
-    mode: to(d.mode),
-    skewness: up ? d.skewness : -d.skewness,
-    kurtosis: d.kurtosis,
-    entropy: d.entropy + logJacobian,
-    sample: (source) => to(d.sample(source)),
-    logDensity: (y) => d.logDensity(from(y)) - logJacobian,
-    cdf: (y) => (up ? d.cdf(from(y)) : d.survival(from(y) - below)),
-    survival: (y) => (up ? d.survival(from(y)) : d.cdf(from(y) - below)),
+    mean: to(currentDistribution.mean),
+    variance: scale * scale * currentDistribution.variance,
+    median: to(currentDistribution.median),
+    mode: to(currentDistribution.mode),
+    skewness: up ? currentDistribution.skewness : -currentDistribution.skewness,
+    kurtosis: currentDistribution.kurtosis,
+    entropy: currentDistribution.entropy + logJacobian,
+    sample: (source) => to(currentDistribution.sample(source)),
+    logDensity: (response) => currentDistribution.logDensity(from(response)) - logJacobian,
+    cdf: (response) =>
+      up
+        ? currentDistribution.cdf(from(response))
+        : currentDistribution.survival(from(response) - below),
+    survival: (response) =>
+      up
+        ? currentDistribution.survival(from(response))
+        : currentDistribution.cdf(from(response) - below),
   };
   // A reflected discrete distribution's quantiles come from searching its CDF.
-  if (d.discrete && !up) return univariate(spec);
+  if (currentDistribution.discrete && !up) return univariate(spec);
   return univariate({
     ...spec,
-    quantile: (p) => to(up ? d.quantile(p) : d.inverseSurvival(p)),
-    inverseSurvival: (q) => to(up ? d.inverseSurvival(q) : d.quantile(q)),
+    quantile: (probability) =>
+      to(
+        up
+          ? currentDistribution.quantile(probability)
+          : currentDistribution.inverseSurvival(probability),
+      ),
+    inverseSurvival: (quantile) =>
+      to(
+        up ? currentDistribution.inverseSurvival(quantile) : currentDistribution.quantile(quantile),
+      ),
   });
 };
 
@@ -2211,25 +2382,27 @@ export const affine = (distribution: Univariate, shift: number, scale: number): 
  * @since 0.3.0
  */
 export const exp = (distribution: Univariate): Univariate => {
-  const d = distribution;
-  require(!d.discrete, "Exp", "needs a continuous distribution");
-  const at = (u: number, v: number) => (u < 0.5 ? d.quantile(u) : d.inverseSurvival(v));
-  const mean = Search.tanhSinh((u, v) => Math.exp(at(u, v)));
-  const variance = Search.tanhSinh((u, v) => (Math.exp(at(u, v)) - mean) ** 2);
+  const currentDistribution = distribution;
+  require(!currentDistribution.discrete, "Exp", "needs a continuous distribution");
+  const at = (left: number, right: number) =>
+    left < 0.5 ? currentDistribution.quantile(left) : currentDistribution.inverseSurvival(right);
+  const mean = Search.tanhSinh((left, right) => Math.exp(at(left, right)));
+  const variance = Search.tanhSinh((left, right) => (Math.exp(at(left, right)) - mean) ** 2);
   return univariate({
     tag: "Exp",
     discrete: false,
-    support: [Math.exp(d.support[0]), Math.exp(d.support[1])],
+    support: [Math.exp(currentDistribution.support[0]), Math.exp(currentDistribution.support[1])],
     mean,
     variance,
-    median: Math.exp(d.median),
-    entropy: d.entropy + d.mean,
-    sample: (source) => Math.exp(d.sample(source)),
-    logDensity: (y) => d.logDensity(Math.log(y)) - Math.log(y),
-    cdf: (y) => d.cdf(Math.log(y)),
-    survival: (y) => d.survival(Math.log(y)),
-    quantile: (p) => Math.exp(d.quantile(p)),
-    inverseSurvival: (q) => Math.exp(d.inverseSurvival(q)),
+    median: Math.exp(currentDistribution.median),
+    entropy: currentDistribution.entropy + currentDistribution.mean,
+    sample: (source) => Math.exp(currentDistribution.sample(source)),
+    logDensity: (response) =>
+      currentDistribution.logDensity(Math.log(response)) - Math.log(response),
+    cdf: (response) => currentDistribution.cdf(Math.log(response)),
+    survival: (response) => currentDistribution.survival(Math.log(response)),
+    quantile: (probability) => Math.exp(currentDistribution.quantile(probability)),
+    inverseSurvival: (quantile) => Math.exp(currentDistribution.inverseSurvival(quantile)),
   });
 };
 
@@ -2250,18 +2423,22 @@ export const exp = (distribution: Univariate): Univariate => {
  */
 export const product = (components: ReadonlyArray<Univariate>): Multivariate => {
   const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
-    components.forEach((c, i) => {
-      out[i] = c.sample(source);
+    components.forEach((component, index) => {
+      out[index] = component.sample(source);
     });
     return out;
   };
   return {
     _tag: "Product",
     dimension: components.length,
-    mean: Float64Array.from(components, (c) => c.mean),
+    mean: Float64Array.from(components, (current) => current.mean),
     sample: (source) => sampleInto(source, new Float64Array(components.length)),
     sampleInto,
-    logDensity: (x) => components.reduce((s, c, i) => s + c.logDensity(x[i] ?? Number.NaN), 0),
+    logDensity: (design) =>
+      components.reduce(
+        (total, component, index) => total + component.logDensity(design[index] ?? Number.NaN),
+        0,
+      ),
   };
 };
 
@@ -2290,9 +2467,10 @@ export const dirichlet = (alpha: ArrayLike<number>): Dirichlet => {
   require(concentrations.every(
     isPositive,
   ), "Dirichlet", "every concentration must be finite and > 0");
-  const total = concentrations.reduce((sum, a) => sum + a, 0);
+  const total = concentrations.reduce((sum, concentration) => sum + concentration, 0);
   const logNormaliser =
-    Special.logGamma(total) - concentrations.reduce((s, a) => s + Special.logGamma(a), 0);
+    Special.logGamma(total) -
+    concentrations.reduce((result, concentration) => result + Special.logGamma(concentration), 0);
   const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
     Sampling.dirichlet(source, concentrations, out);
     return out;
@@ -2300,16 +2478,17 @@ export const dirichlet = (alpha: ArrayLike<number>): Dirichlet => {
   return {
     _tag: "Dirichlet",
     dimension: concentrations.length,
-    mean: concentrations.map((a) => a / total),
+    mean: concentrations.map((concentration) => concentration / total),
     sample: (source) => sampleInto(source, new Float64Array(concentrations.length)),
     sampleInto,
-    logDensity: (x) => {
-      if (x.length !== concentrations.length) return Number.NaN;
-      const xs = globalThis.Array.from(x);
-      const sum = xs.reduce((s, v) => s + v, 0);
-      if (xs.some((v) => v < 0) || Math.abs(sum - 1) > 1e-9) return -Infinity;
+    logDensity: (design) => {
+      if (design.length !== concentrations.length) return Number.NaN;
+      const xs = globalThis.Array.from(design);
+      const sum = xs.reduce((result, variance) => result + variance, 0);
+      if (xs.some((variance) => variance < 0) || Math.abs(sum - 1) > 1e-9) return -Infinity;
       return xs.reduce(
-        (s, v, i) => s + ((concentrations[i] ?? 1) - 1) * Math.log(v),
+        (result, variance, index) =>
+          result + ((concentrations[index] ?? 1) - 1) * Math.log(variance),
         logNormaliser,
       );
     },
@@ -2317,25 +2496,29 @@ export const dirichlet = (alpha: ArrayLike<number>): Dirichlet => {
 };
 
 const countLogDensity = (
-  x: ArrayLike<number>,
+  design: ArrayLike<number>,
   dimension: number,
-  n: number,
+  count: number,
   logTerm: (k: number, i: number) => number,
   base: number,
 ): number => {
-  if (x.length !== dimension) return Number.NaN;
-  const ks = globalThis.Array.from(x);
-  if (!ks.every((k) => Number.isInteger(k) && k >= 0)) return -Infinity;
-  if (ks.reduce((s, k) => s + k, 0) !== n) return -Infinity;
-  return ks.reduce((s, k, i) => s + logTerm(k, i) - Special.logGamma(k + 1), base);
+  if (design.length !== dimension) return Number.NaN;
+  const ks = globalThis.Array.from(design);
+  if (!ks.every((component) => Number.isInteger(component) && component >= 0)) return -Infinity;
+  if (ks.reduce((total, component) => total + component, 0) !== count) return -Infinity;
+  return ks.reduce(
+    (total, component, index) =>
+      total + logTerm(component, index) - Special.logGamma(component + 1),
+    base,
+  );
 };
 
 /**
- * The multinomial distribution: counts in each category of `n` trials with
+ * The multinomial distribution: counts in each category of `count` trials with
  * category probabilities in proportion to `weights`. Sampled by a chain of
  * conditional binomials, so a draw costs `O(dimension · log n)` at worst.
  *
- * Throws a `ParameterError` unless `n` is a non-negative safe integer and the
+ * Throws a `ParameterError` unless `count` is a non-negative safe integer and the
  * weights are finite and non-negative with a positive sum.
  *
  * @example
@@ -2349,45 +2532,45 @@ const countLogDensity = (
  * @category constructors
  * @since 0.2.0
  */
-export const multinomial = (n: number, weights: ArrayLike<number>): Multivariate => {
-  require(isCount(n), "Multinomial", `n must be a non-negative safe integer, got ${n}`);
-  const w = Float64Array.from(weights);
-  const dimension = w.length;
+export const multinomial = (count: number, weights: ArrayLike<number>): Multivariate => {
+  require(isCount(count), "Multinomial", `n must be a non-negative safe integer, got ${count}`);
+  const values = Float64Array.from(weights);
+  const dimension = values.length;
   require(dimension > 0, "Multinomial", "needs at least one weight");
-  require(w.every(
-    (x) => Number.isFinite(x) && x >= 0,
+  require(values.every(
+    (value) => Number.isFinite(value) && value >= 0,
   ), "Multinomial", "every weight must be finite and >= 0");
-  const total = w.reduce((s, x) => s + x, 0);
+  const total = values.reduce((result, value) => result + value, 0);
   require(total > 0 &&
     Number.isFinite(total), "Multinomial", "weights must have a positive, finite sum");
-  const p = w.map((x) => x / total);
+  const probabilities = values.map((value) => value / total);
   const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
-    Discrete.multinomial(source, n, p, out);
+    Discrete.multinomial(source, count, probabilities, out);
     return out;
   };
   return {
     _tag: "Multinomial",
-    dimension: p.length,
-    mean: p.map((x) => n * x),
-    sample: (source) => sampleInto(source, new Float64Array(p.length)),
+    dimension: probabilities.length,
+    mean: probabilities.map((value) => count * value),
+    sample: (source) => sampleInto(source, new Float64Array(probabilities.length)),
     sampleInto,
-    logDensity: (x) =>
+    logDensity: (design) =>
       countLogDensity(
-        x,
-        p.length,
-        n,
-        (k, i) => (k === 0 ? 0 : k * Math.log(p[i] ?? 0)),
-        Special.logGamma(n + 1),
+        design,
+        probabilities.length,
+        count,
+        (component, row) => (component === 0 ? 0 : component * Math.log(probabilities[row] ?? 0)),
+        Special.logGamma(count + 1),
       ),
   };
 };
 
 /**
- * The Dirichlet-multinomial distribution: multinomial counts of `n` trials
+ * The Dirichlet-multinomial distribution: multinomial counts of `count` trials
  * whose probabilities are themselves Dirichlet with concentrations `alpha`.
  * An over-dispersed multinomial, as polls from a varied population are.
  *
- * Throws a `ParameterError` unless `n` is a non-negative safe integer and
+ * Throws a `ParameterError` unless `count` is a non-negative safe integer and
  * there are at least two concentrations, all finite and positive.
  *
  * @example
@@ -2400,31 +2583,34 @@ export const multinomial = (n: number, weights: ArrayLike<number>): Multivariate
  * @category constructors
  * @since 0.2.0
  */
-export const dirichletMultinomial = (n: number, alpha: ArrayLike<number>): Multivariate => {
-  require(isCount(n), "DirichletMultinomial", `n must be a non-negative safe integer, got ${n}`);
+export const dirichletMultinomial = (count: number, alpha: ArrayLike<number>): Multivariate => {
+  require(isCount(
+    count,
+  ), "DirichletMultinomial", `n must be a non-negative safe integer, got ${count}`);
   const shares = dirichlet(alpha);
   const concentrations = Float64Array.from(alpha);
-  const total = concentrations.reduce((s, a) => s + a, 0);
+  const total = concentrations.reduce((result, concentration) => result + concentration, 0);
   const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
-    const p = shares.sample(source);
-    Discrete.multinomial(source, n, p, out);
+    const sampleResult = shares.sample(source);
+    Discrete.multinomial(source, count, sampleResult, out);
     return out;
   };
-  const base = Special.logGamma(total) + Special.logGamma(n + 1) - Special.logGamma(n + total);
+  const base =
+    Special.logGamma(total) + Special.logGamma(count + 1) - Special.logGamma(count + total);
   return {
     _tag: "DirichletMultinomial",
     dimension: concentrations.length,
-    mean: shares.mean.map((x) => n * x),
+    mean: shares.mean.map((meanEntry) => count * meanEntry),
     sample: (source) => sampleInto(source, new Float64Array(concentrations.length)),
     sampleInto,
-    logDensity: (x) =>
+    logDensity: (design) =>
       countLogDensity(
-        x,
+        design,
         concentrations.length,
-        n,
-        (k, i) => {
-          const a = concentrations[i] ?? Number.NaN;
-          return Special.logGamma(k + a) - Special.logGamma(a);
+        count,
+        (component, row) => {
+          const concentration = concentrations[row] ?? Number.NaN;
+          return Special.logGamma(component + concentration) - Special.logGamma(concentration);
         },
         base,
       ),
@@ -2443,11 +2629,12 @@ const choleskyOf = (
   matrix: Linalg.Matrix,
 ): LocationScale => {
   const mu = Float64Array.from(location);
-  const d = mu.length;
-  require(d > 0, tag, "needs at least one dimension");
+  const length = mu.length;
+  require(length > 0, tag, "needs at least one dimension");
   require(mu.every(Number.isFinite), tag, "every entry of the mean must be finite");
-  require(matrix.rows === d &&
-    matrix.cols === d, tag, `needs a ${d} × ${d} matrix, got ${matrix.rows} × ${matrix.cols}`);
+  require(matrix.rows === length &&
+    matrix.cols ===
+      length, tag, `needs a ${length} × ${length} matrix, got ${matrix.rows} × ${matrix.cols}`);
   const factor = Linalg.cholesky(matrix);
   if (Result.isFailure(factor))
     throw new ParameterError({
@@ -2468,31 +2655,36 @@ const locationScale = (
   logDensity: (mahalanobis: number) => number,
   mean: Float64Array,
 ): Multivariate => {
-  const d = mu.length;
-  const l = factor.lower.data;
-  const z = new Float64Array(d);
+  const length = mu.length;
+  const data = factor.lower.data;
+  const scores = new Float64Array(length);
   const sampleInto = <W extends WritableArray>(source: Source, out: W): W => {
-    Sampling.fillNormal(source, z, 0, 1);
-    const s = divisor(source);
-    Kernel.lowerTimes(l, d, z, out);
-    globalThis.Array.from(mu, (m, i) => (out[i] = (out[i] ?? 0) / s + m));
+    Sampling.fillNormal(source, scores, 0, 1);
+    const divisorValue = divisor(source);
+    Kernel.lowerTimes(data, length, scores, out);
+    globalThis.Array.from(mu, (index, row) => (out[row] = (out[row] ?? 0) / divisorValue + index));
     return out;
   };
   return {
     _tag: tag,
-    dimension: d,
+    dimension: length,
     mean,
-    sample: (source) => sampleInto(source, new Float64Array(d)),
+    sample: (source) => sampleInto(source, new Float64Array(length)),
     sampleInto,
-    logDensity: (x) => (x.length === d ? logDensity(mahalanobis(factor, mu, x)) : Number.NaN),
+    logDensity: (design) =>
+      design.length === length ? logDensity(mahalanobis(factor, mu, design)) : Number.NaN,
   };
 };
 
 /** The squared Mahalanobis distance `|L⁻¹(x − μ)|²`. */
-const mahalanobis = (factor: Linalg.Cholesky, mu: Float64Array, x: ArrayLike<number>): number =>
+const mahalanobis = (
+  factor: Linalg.Cholesky,
+  mu: Float64Array,
+  design: ArrayLike<number>,
+): number =>
   factor
-    .solveLower(Float64Array.from(mu, (m, i) => (x[i] ?? Number.NaN) - m))
-    .reduce((s, v) => s + v * v, 0);
+    .solveLower(Float64Array.from(mu, (index, row) => (design[row] ?? Number.NaN) - index))
+    .reduce((total, variance) => total + variance * variance, 0);
 
 /**
  * The multivariate normal distribution with mean `mean` and covariance
@@ -2525,7 +2717,7 @@ export const multivariateNormal = (
     "MultivariateNormal",
     fit,
     () => 1,
-    (m) => base - 0.5 * m,
+    (value) => base - 0.5 * value,
     fit.mu,
   );
 };
@@ -2558,17 +2750,17 @@ export const multivariateT = (
 ): Multivariate => {
   require(isPositive(df), "MultivariateT", `df must be finite and > 0, got ${df}`);
   const fit = choleskyOf("MultivariateT", location, scale);
-  const d = fit.mu.length;
+  const length = fit.mu.length;
   const base =
-    Special.logGamma((df + d) / 2) -
+    Special.logGamma((df + length) / 2) -
     Special.logGamma(df / 2) -
-    (d / 2) * Math.log(df * Math.PI) -
+    (length / 2) * Math.log(df * Math.PI) -
     0.5 * fit.factor.logDeterminant;
   return locationScale(
     "MultivariateT",
     fit,
     (source) => Math.sqrt((2 * Sampling.standardGamma(source, df / 2)) / df),
-    (m) => base - ((df + d) / 2) * Math.log1p(m / df),
+    (mean) => base - ((df + length) / 2) * Math.log1p(mean / df),
     df > 1 ? fit.mu : fit.mu.map(() => Number.NaN),
   );
 };
@@ -2590,10 +2782,11 @@ export interface MatrixVariate extends Distribution<Linalg.Matrix> {
 }
 
 /** The Cholesky factor of a square symmetric positive definite parameter, or a `ParameterError`. */
-const factorOf = (tag: string, name: string, m: Linalg.Matrix): Linalg.Cholesky => {
-  require(m.rows === m.cols &&
-    m.rows > 0, tag, `${name} must be a non-empty square matrix, got ${m.rows} × ${m.cols}`);
-  const factor = Linalg.cholesky(m);
+const factorOf = (tag: string, name: string, matrix: Linalg.Matrix): Linalg.Cholesky => {
+  require(matrix.rows === matrix.cols &&
+    matrix.rows >
+      0, tag, `${name} must be a non-empty square matrix, got ${matrix.rows} × ${matrix.cols}`);
+  const factor = Linalg.cholesky(matrix);
   if (Result.isFailure(factor))
     throw new ParameterError({
       distribution: tag,
@@ -2603,23 +2796,31 @@ const factorOf = (tag: string, name: string, m: Linalg.Matrix): Linalg.Cholesky 
 };
 
 /** `tr(A⁻¹·B)` through `A`'s Cholesky factor. */
-const traceSolve = (factor: Linalg.Cholesky, b: Linalg.Matrix): number => {
-  const n = b.rows;
-  return Array.reduce(Array.range(0, n - 1), 0, (sum, j) => {
-    const column = Float64Array.from({ length: n }, (_, i) => b.data[i * n + j] ?? Number.NaN);
-    return sum + (factor.solve(column)[j] ?? Number.NaN);
+const traceSolve = (factor: Linalg.Cholesky, matrix: Linalg.Matrix): number => {
+  const rows = matrix.rows;
+  return Array.reduce(Array.range(0, rows - 1), 0, (sum, innerIndex) => {
+    const column = Float64Array.from(
+      { length: rows },
+      (_, row) => matrix.data[row * rows + innerIndex] ?? Number.NaN,
+    );
+    return sum + (factor.solve(column)[innerIndex] ?? Number.NaN);
   });
 };
 
-/** `x`'s Cholesky factor when it is a `p × p` symmetric positive definite matrix. */
-const supportFactor = (x: Linalg.Matrix, p: number): Option.Option<Linalg.Cholesky> =>
-  x.rows === p && x.cols === p ? Result.getSuccess(Linalg.cholesky(x)) : Option.none();
+/** `matrix`'s Cholesky factor when it is a `p × p` symmetric positive definite matrix. */
+const supportFactor = (
+  matrix: Linalg.Matrix,
+  probability: number,
+): Option.Option<Linalg.Cholesky> =>
+  matrix.rows === probability && matrix.cols === probability
+    ? Result.getSuccess(Linalg.cholesky(matrix))
+    : Option.none();
 
-const scaled = (m: Linalg.Matrix, by: number): Linalg.Matrix =>
+const scaled = (matrix: Linalg.Matrix, by: number): Linalg.Matrix =>
   Linalg.make(
-    m.rows,
-    m.cols,
-    m.data.map((v) => v * by),
+    matrix.rows,
+    matrix.cols,
+    matrix.data.map((datum) => datum * by),
   );
 
 interface WishartParts {
@@ -2638,24 +2839,29 @@ const wishartFamily = (
   parts: (factor: Linalg.Cholesky, p: number) => WishartParts,
 ): MatrixVariate => {
   const factor = factorOf(tag, "scale", scale);
-  const p = scale.rows;
-  require(Number.isFinite(df) && df > p - 1, tag, `df must be finite and > ${p - 1}, got ${df}`);
+  const rows = scale.rows;
+  require(Number.isFinite(df) &&
+    df > rows - 1, tag, `df must be finite and > ${rows - 1}, got ${df}`);
   const base =
     -0.5 * sign * df * factor.logDeterminant -
-    0.5 * df * p * Math.LN2 -
-    Special.logMultivariateGamma(p, df / 2);
-  const { draw, mean, score } = parts(factor, p);
+    0.5 * df * rows * Math.LN2 -
+    Special.logMultivariateGamma(rows, df / 2);
+  const { draw, mean, score } = parts(factor, rows);
   return {
     _tag: tag,
-    rows: p,
-    cols: p,
+    rows,
+    cols: rows,
     mean,
     sample: (source) =>
-      Linalg.make(p, p, draw(source, factor.lower.data, p, df, new Float64Array(p * p))),
-    logDensity: (x) =>
-      Option.match(supportFactor(x, p), {
+      Linalg.make(
+        rows,
+        rows,
+        draw(source, factor.lower.data, rows, df, new Float64Array(rows * rows)),
+      ),
+    logDensity: (matrix) =>
+      Option.match(supportFactor(matrix, rows), {
         onNone: () => -Infinity,
-        onSome: (fx) => score(x, fx, base),
+        onSome: (fx) => score(matrix, fx, base),
       }),
   };
 };
@@ -2680,11 +2886,11 @@ const wishartFamily = (
  * @since 0.3.0
  */
 export const wishart = (df: number, scale: Linalg.Matrix): MatrixVariate =>
-  wishartFamily("Wishart", df, scale, 1, (factor, p) => ({
+  wishartFamily("Wishart", df, scale, 1, (factor, probability) => ({
     mean: scaled(scale, df),
     draw: Families.wishart,
-    score: (x, fx, base) =>
-      base + 0.5 * (df - p - 1) * fx.logDeterminant - 0.5 * traceSolve(factor, x),
+    score: (matrix, fx, base) =>
+      base + 0.5 * (df - probability - 1) * fx.logDeterminant - 0.5 * traceSolve(factor, matrix),
   }));
 
 /**
@@ -2707,19 +2913,23 @@ export const wishart = (df: number, scale: Linalg.Matrix): MatrixVariate =>
  * @since 0.3.0
  */
 export const inverseWishart = (df: number, scale: Linalg.Matrix): MatrixVariate =>
-  wishartFamily("InverseWishart", df, scale, -1, (_, p) => ({
-    mean: scaled(scale, df > p + 1 ? 1 / (df - p - 1) : Number.NaN),
+  wishartFamily("InverseWishart", df, scale, -1, (_, probability) => ({
+    mean: scaled(scale, df > probability + 1 ? 1 / (df - probability - 1) : Number.NaN),
     draw: Families.inverseWishart,
     score: (_x, fx, base) =>
-      base - 0.5 * (df + p + 1) * fx.logDeterminant - 0.5 * traceSolve(fx, scale),
+      base - 0.5 * (df + probability + 1) * fx.logDeterminant - 0.5 * traceSolve(fx, scale),
   }));
 
 /** `ln c_d(η)`, the LKJ normaliser (Lewandowski, Kurowicka and Joe 2009). */
-const lkjLogNormaliser = (d: number, eta: number): number =>
-  Array.reduce(Array.range(1, Math.max(1, d - 1)), 0, (sum, k) => {
-    if (k > d - 1) return sum;
-    const b = eta + (d - k - 1) / 2;
-    return sum + (2 * eta - 2 + d - k) * (d - k) * Math.LN2 + (d - k) * Special.logBeta(b, b);
+const lkjLogNormaliser = (dimensions: number, eta: number): number =>
+  Array.reduce(Array.range(1, Math.max(1, dimensions - 1)), 0, (sum, component) => {
+    if (component > dimensions - 1) return sum;
+    const bound = eta + (dimensions - component - 1) / 2;
+    return (
+      sum +
+      (2 * eta - 2 + dimensions - component) * (dimensions - component) * Math.LN2 +
+      (dimensions - component) * Special.logBeta(bound, bound)
+    );
   });
 
 /**
@@ -2749,26 +2959,34 @@ export const lkj = (dimension: number, eta: number): MatrixVariate => {
   require(Number.isSafeInteger(dimension) &&
     dimension > 0, "Lkj", `dimension must be a positive safe integer, got ${dimension}`);
   require(isPositive(eta), "Lkj", `eta must be finite and > 0, got ${eta}`);
-  const d = dimension;
-  const logNormaliser = d === 1 ? 0 : lkjLogNormaliser(d, eta);
-  const isCorrelation = (x: Linalg.Matrix) =>
-    Array.every(Array.range(0, d - 1), (i) => Math.abs((x.data[i * d + i] ?? 0) - 1) <= 1e-12);
+  const currentDimension = dimension;
+  const logNormaliser = currentDimension === 1 ? 0 : lkjLogNormaliser(currentDimension, eta);
+  const isCorrelation = (matrix: Linalg.Matrix) =>
+    Array.every(
+      Array.range(0, currentDimension - 1),
+      (row) => Math.abs((matrix.data[row * currentDimension + row] ?? 0) - 1) <= 1e-12,
+    );
   return {
     _tag: "Lkj",
-    rows: d,
-    cols: d,
-    mean: Linalg.identity(d),
+    rows: currentDimension,
+    cols: currentDimension,
+    mean: Linalg.identity(currentDimension),
     sample: (source) =>
       Linalg.make(
-        d,
-        d,
-        Families.lkj((a) => Sampling.beta(source, a, a), d, eta, new Float64Array(d * d)),
+        currentDimension,
+        currentDimension,
+        Families.lkj(
+          (amount) => Sampling.beta(source, amount, amount),
+          currentDimension,
+          eta,
+          new Float64Array(currentDimension * currentDimension),
+        ),
       ),
-    logDensity: (x) =>
-      Option.match(supportFactor(x, d), {
+    logDensity: (matrix) =>
+      Option.match(supportFactor(matrix, currentDimension), {
         onNone: () => -Infinity,
         onSome: (fx) =>
-          isCorrelation(x) ? (eta - 1) * fx.logDeterminant - logNormaliser : -Infinity,
+          isCorrelation(matrix) ? (eta - 1) * fx.logDeterminant - logNormaliser : -Infinity,
       }),
   };
 };
@@ -2800,42 +3018,51 @@ export const matrixNormal = (
   columnCovariance: Linalg.Matrix,
 ): MatrixVariate => {
   const tag = "MatrixNormal";
-  const u = factorOf(tag, "rowCovariance", rowCovariance);
-  const v = factorOf(tag, "columnCovariance", columnCovariance);
-  const n = mean.rows;
-  const p = mean.cols;
+  const firstCholesky = factorOf(tag, "rowCovariance", rowCovariance);
+  const secondCholesky = factorOf(tag, "columnCovariance", columnCovariance);
+  const rows = mean.rows;
+  const cols = mean.cols;
   require(mean.data.every(Number.isFinite), tag, "every entry of the mean must be finite");
-  require(rowCovariance.rows === n &&
+  require(rowCovariance.rows === rows &&
     columnCovariance.rows ===
-      p, tag, `needs ${n} × ${n} and ${p} × ${p} covariances for a ${n} × ${p} mean`);
+      cols, tag, `needs ${rows} × ${rows} and ${cols} × ${cols} covariances for a ${rows} × ${cols} mean`);
   const base =
-    -n * p * Special.LN_SQRT_2PI - 0.5 * p * u.logDeterminant - 0.5 * n * v.logDeterminant;
-  const columnFactorT = Linalg.transpose(v.lower);
+    -rows * cols * Special.LN_SQRT_2PI -
+    0.5 * cols * firstCholesky.logDeterminant -
+    0.5 * rows * secondCholesky.logDeterminant;
+  const columnFactorT = Linalg.transpose(secondCholesky.lower);
   return {
     _tag: tag,
-    rows: n,
-    cols: p,
+    rows,
+    cols,
     mean,
     sample: (source) => {
-      const z = Linalg.make(n, p);
-      Sampling.fillNormal(source, z.data, 0, 1);
-      const draw = Linalg.multiply(Linalg.multiply(u.lower, z), columnFactorT);
+      const linalg = Linalg.make(rows, cols);
+      Sampling.fillNormal(source, linalg.data, 0, 1);
+      const draw = Linalg.multiply(Linalg.multiply(firstCholesky.lower, linalg), columnFactorT);
       return Linalg.make(
-        n,
-        p,
-        draw.data.map((x, i) => x + (mean.data[i] ?? 0)),
+        rows,
+        cols,
+        draw.data.map((datum, index) => datum + (mean.data[index] ?? 0)),
       );
     },
-    logDensity: (x) => {
-      if (x.rows !== n || x.cols !== p) return -Infinity;
+    logDensity: (matrix) => {
+      if (matrix.rows !== rows || matrix.cols !== cols) return -Infinity;
       // Whiten the columns by U, then the rows by V: the sum of squares is tr(V⁻¹DᵀU⁻¹D).
-      const centred = x.data.map((value, i) => value - (mean.data[i] ?? 0));
-      const columns = Array.map(Array.range(0, p - 1), (j) =>
-        u.solveLower(Float64Array.from({ length: n }, (_, i) => centred[i * p + j] ?? Number.NaN)),
+      const centred = matrix.data.map((value, index) => value - (mean.data[index] ?? 0));
+      const columns = Array.map(Array.range(0, cols - 1), (column) =>
+        firstCholesky.solveLower(
+          Float64Array.from(
+            { length: rows },
+            (_, row) => centred[row * cols + column] ?? Number.NaN,
+          ),
+        ),
       );
-      const squares = Array.reduce(Array.range(0, n - 1), 0, (sum, i) => {
-        const row = v.solveLower(Float64Array.from(columns, (column) => column[i] ?? Number.NaN));
-        return sum + row.reduce((s, r) => s + r * r, 0);
+      const squares = Array.reduce(Array.range(0, rows - 1), 0, (sum, index) => {
+        const row = secondCholesky.solveLower(
+          Float64Array.from(columns, (column) => column[index] ?? Number.NaN),
+        );
+        return sum + row.reduce((total, correlation) => total + correlation * correlation, 0);
       });
       return base - 0.5 * squares;
     },
@@ -2863,8 +3090,8 @@ export const fromRandom = (random: Random.Random): Source => ({
   nextDouble: () => random.nextDoubleUnsafe(),
 });
 
-const withSource = <A>(f: (source: Source) => A): Effect.Effect<A> =>
-  Effect.map(Effect.service(Random.Random), (random) => f(fromRandom(random)));
+const withSource = <A>(transform: (source: Source) => A): Effect.Effect<A> =>
+  Effect.map(Effect.service(Random.Random), (random) => transform(fromRandom(random)));
 
 /**
  * One draw, as an `Effect` drawing from Effect's `Random` service: seed it
@@ -2886,10 +3113,10 @@ export const sample = <A>(distribution: Distribution<A>): Effect.Effect<A> =>
   withSource(distribution.sample);
 
 /**
- * `n` independent draws into a new `Float64Array`, as an `Effect` drawing
+ * `count` independent draws into a new `Float64Array`, as an `Effect` drawing
  * from Effect's `Random` service.
  *
- * Dies with a `ParameterError` unless `n` is a non-negative safe integer.
+ * Dies with a `ParameterError` unless `count` is a non-negative safe integer.
  *
  * @example
  * ```ts
@@ -2903,12 +3130,12 @@ export const sample = <A>(distribution: Distribution<A>): Effect.Effect<A> =>
  * @category effects
  * @since 0.1.0
  */
-export const samples = (distribution: Univariate, n: number): Effect.Effect<Float64Array> =>
-  Number.isSafeInteger(n) && n >= 0
-    ? withSource((source) => distribution.fill(source, new Float64Array(n)))
+export const samples = (distribution: Univariate, count: number): Effect.Effect<Float64Array> =>
+  Number.isSafeInteger(count) && count >= 0
+    ? withSource((source) => distribution.fill(source, new Float64Array(count)))
     : Effect.die(
         new ParameterError({
           distribution: distribution._tag,
-          reason: `sample count must be a non-negative safe integer, got ${n}`,
+          reason: `sample count must be a non-negative safe integer, got ${count}`,
         }),
       );

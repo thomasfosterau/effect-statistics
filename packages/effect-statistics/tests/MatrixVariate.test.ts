@@ -5,15 +5,15 @@ import * as Linalg from "../src/Linalg.ts";
 import fixture from "./fixtures/matrixVariate.json" with { type: "json" };
 import { moments, seeded } from "./helpers/source.ts";
 
-const V = Linalg.fromRows(fixture.V);
-const X = Linalg.fromRows(fixture.X);
+const firstRows = Linalg.fromRows(fixture.V);
+const secondRows = Linalg.fromRows(fixture.X);
 
 /** Each entry's sample mean and variance over `n` draws. */
-const entryMoments = (d: Distribution.MatrixVariate, n: number, seed: number) => {
+const entryMoments = (matrixVariate: Distribution.MatrixVariate, count: number, seed: number) => {
   const source = seeded(seed);
-  const draws = Array.makeBy(n, () => d.sample(source).data);
-  return Array.makeBy(d.rows * d.cols, (i) =>
-    moments(Float64Array.from(draws, (draw) => draw[i] ?? Number.NaN)),
+  const draws = Array.makeBy(count, () => matrixVariate.sample(source).data);
+  return Array.makeBy(matrixVariate.rows * matrixVariate.cols, (row) =>
+    moments(Float64Array.from(draws, (draw) => draw[row] ?? Number.NaN)),
   );
 };
 
@@ -21,7 +21,7 @@ describe("Matrix-variate distributions", () => {
   it("match SciPy's log densities", () => {
     Array.forEach(fixture.wishart, ({ df, logDensity }) =>
       assert.closeTo(
-        Distribution.wishart(df, V).logDensity(X),
+        Distribution.wishart(df, firstRows).logDensity(secondRows),
         logDensity,
         1e-12,
         `wishart(${df})`,
@@ -29,7 +29,7 @@ describe("Matrix-variate distributions", () => {
     );
     Array.forEach(fixture.inverseWishart, ({ df, logDensity }) =>
       assert.closeTo(
-        Distribution.inverseWishart(df, V).logDensity(X),
+        Distribution.inverseWishart(df, firstRows).logDensity(secondRows),
         logDensity,
         1e-12,
         `inverseWishart(${df})`,
@@ -38,11 +38,11 @@ describe("Matrix-variate distributions", () => {
     const normal = Distribution.matrixNormal(
       Linalg.fromRows(fixture.M),
       Linalg.fromRows(fixture.U),
-      V,
+      firstRows,
     );
     assert.closeTo(normal.logDensity(Linalg.fromRows(fixture.Y)), fixture.matrixNormal, 1e-12);
     assert.strictEqual(
-      Distribution.wishart(5, V).logDensity(
+      Distribution.wishart(5, firstRows).logDensity(
         Linalg.fromRows([
           [1, 2, 0],
           [2, 1, 0],
@@ -54,37 +54,47 @@ describe("Matrix-variate distributions", () => {
   });
 
   it("Wishart and inverse Wishart draws have the right moments", () => {
-    const n = 40_000;
+    const count = 40_000;
     const df = 7;
-    const wishart = entryMoments(Distribution.wishart(df, V), n, 11);
-    Array.forEach(wishart, ({ mean, variance }, k) => {
-      const i = Math.floor(k / 3);
-      const j = k % 3;
-      const vij = Linalg.get(V, i, j);
-      const expected = df * (vij * vij + Linalg.get(V, i, i) * Linalg.get(V, j, j));
-      assert.isAtMost(Math.abs(mean - df * vij), 5 * Math.sqrt(expected / n), `W[${i}][${j}] mean`);
-      assert.closeTo(variance, expected, 0.05 * expected, `W[${i}][${j}] variance`);
-    });
-    const inverse = Distribution.inverseWishart(12, V);
-    Array.forEach(entryMoments(inverse, n, 12), ({ mean, variance }, k) =>
+    const wishart = entryMoments(Distribution.wishart(df, firstRows), count, 11);
+    Array.forEach(wishart, ({ mean, variance }, index) => {
+      const whole = Math.floor(index / 3);
+      const remainder = index % 3;
+      const vij = Linalg.get(firstRows, whole, remainder);
+      const expected =
+        df *
+        (vij * vij +
+          Linalg.get(firstRows, whole, whole) * Linalg.get(firstRows, remainder, remainder));
       assert.isAtMost(
-        Math.abs(mean - (inverse.mean.data[k] ?? Number.NaN)),
-        5 * Math.sqrt(variance / n),
-        `IW entry ${k} mean`,
+        Math.abs(mean - df * vij),
+        5 * Math.sqrt(expected / count),
+        `W[${whole}][${remainder}] mean`,
+      );
+      assert.closeTo(variance, expected, 0.05 * expected, `W[${whole}][${remainder}] variance`);
+    });
+    const inverse = Distribution.inverseWishart(12, firstRows);
+    Array.forEach(entryMoments(inverse, count, 12), ({ mean, variance }, index) =>
+      assert.isAtMost(
+        Math.abs(mean - (inverse.mean.data[index] ?? Number.NaN)),
+        5 * Math.sqrt(variance / count),
+        `IW entry ${index} mean`,
       ),
     );
   });
 
   it("matrix normal draws have covariance V ⊗ U", () => {
-    const U = Linalg.fromRows(fixture.U);
-    const M = Linalg.fromRows(fixture.M);
-    const d = Distribution.matrixNormal(M, U, V);
-    const n = 50_000;
-    Array.forEach(entryMoments(d, n, 13), ({ mean, variance }, k) => {
-      const i = Math.floor(k / 3);
-      const j = k % 3;
-      const expected = Linalg.get(U, i, i) * Linalg.get(V, j, j);
-      assert.isAtMost(Math.abs(mean - Linalg.get(M, i, j)), 5 * Math.sqrt(expected / n));
+    const rows = Linalg.fromRows(fixture.U);
+    const matrix = Linalg.fromRows(fixture.M);
+    const matrixVariate = Distribution.matrixNormal(matrix, rows, firstRows);
+    const count = 50_000;
+    Array.forEach(entryMoments(matrixVariate, count, 13), ({ mean, variance }, index) => {
+      const whole = Math.floor(index / 3);
+      const remainder = index % 3;
+      const expected = Linalg.get(rows, whole, whole) * Linalg.get(firstRows, remainder, remainder);
+      assert.isAtMost(
+        Math.abs(mean - Linalg.get(matrix, whole, remainder)),
+        5 * Math.sqrt(expected / count),
+      );
       assert.closeTo(variance, expected, 0.04 * expected);
     });
   });
@@ -113,22 +123,22 @@ describe("Matrix-variate distributions", () => {
       1e-13,
     );
     // For η ≠ 1, integrate the density over the cube of off-diagonals by Monte Carlo.
-    const d = Distribution.lkj(3, 2.5);
+    const matrixVariate = Distribution.lkj(3, 2.5);
     const source = seeded(14);
-    const n = 200_000;
-    const values = Float64Array.from({ length: n }, () => {
-      const [a, b, c] = [0, 1, 2].map(() => 2 * source.nextDouble() - 1);
-      const r = Linalg.fromRows([
-        [1, a ?? 0, b ?? 0],
-        [a ?? 0, 1, c ?? 0],
-        [b ?? 0, c ?? 0, 1],
+    const count = 200_000;
+    const values = Float64Array.from({ length: count }, () => {
+      const [first, second, third] = [0, 1, 2].map(() => 2 * source.nextDouble() - 1);
+      const rows = Linalg.fromRows([
+        [1, first ?? 0, second ?? 0],
+        [first ?? 0, 1, third ?? 0],
+        [second ?? 0, third ?? 0, 1],
       ]);
-      return 8 * Math.exp(d.logDensity(r));
+      return 8 * Math.exp(matrixVariate.logDensity(rows));
     });
     const integral = moments(values);
-    assert.isAtMost(Math.abs(integral.mean - 1), 5 * Math.sqrt(integral.variance / n));
+    assert.isAtMost(Math.abs(integral.mean - 1), 5 * Math.sqrt(integral.variance / count));
     assert.strictEqual(
-      d.logDensity(
+      matrixVariate.logDensity(
         Linalg.fromRows([
           [2, 0, 0],
           [0, 1, 0],
@@ -143,15 +153,15 @@ describe("Matrix-variate distributions", () => {
         [4, 2],
         [6, 0.7],
       ] as const,
-      ([dimension, eta], i) => {
+      ([dimension, eta], index) => {
         const lkj = Distribution.lkj(dimension, eta);
-        const b = eta - 1 + dimension / 2;
-        Array.forEach(entryMoments(lkj, 40_000, 15 + i), ({ mean, variance }, k) => {
-          const row = Math.floor(k / dimension);
-          const col = k % dimension;
+        const sum = eta - 1 + dimension / 2;
+        Array.forEach(entryMoments(lkj, 40_000, 15 + index), ({ mean, variance }, component) => {
+          const row = Math.floor(component / dimension);
+          const col = component % dimension;
           if (row === col) return assert.strictEqual(mean, 1);
-          assert.isAtMost(Math.abs(mean), 5 * Math.sqrt(1 / (2 * b + 1) / 40_000));
-          assert.closeTo(variance, 1 / (2 * b + 1), 0.05 / (2 * b + 1), `r[${row}][${col}]`);
+          assert.isAtMost(Math.abs(mean), 5 * Math.sqrt(1 / (2 * sum + 1) / 40_000));
+          assert.closeTo(variance, 1 / (2 * sum + 1), 0.05 / (2 * sum + 1), `r[${row}][${col}]`);
         });
       },
     );

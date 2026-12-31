@@ -93,65 +93,78 @@ export interface Fit {
  */
 export const fit = (
   design: Linalg.Matrix,
-  y: ArrayLike<number>,
+  responses: ArrayLike<number>,
   options: Options = {},
 ): Result.Result<Fit, NotConvergedError | Linalg.SingularMatrixError> => {
-  const { rows: n, cols: p } = design;
-  require(y.length === n, `y needs ${n} entries, got ${y.length}`);
+  const { rows, cols } = design;
+  require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
   require(Array.every(
-    globalThis.Array.from(y),
-    (v) => Number.isInteger(v) && v >= 0,
+    globalThis.Array.from(responses),
+    (value) => Number.isInteger(value) && value >= 0,
   ), "categories must be integers from 0");
-  const k = options.categories ?? Math.max(...globalThis.Array.from(y)) + 1;
-  require(k >= 2, "needs at least two categories");
-  const weights = Float64Array.from({ length: n }, (_, i) => options.weights?.[i] ?? 1);
+  const categories = options.categories ?? Math.max(...globalThis.Array.from(responses)) + 1;
+  require(categories >= 2, "needs at least two categories");
+  const weights = Float64Array.from({ length: rows }, (_, row) => options.weights?.[row] ?? 1);
   require(options.weights === undefined ||
-    options.weights.length === n, `weights need ${n} entries`);
+    options.weights.length === rows, `weights need ${rows} entries`);
   const data: Kernel.Data = {
     x: design.data,
-    n,
-    p,
-    y: Int32Array.from(y),
-    k,
+    n: rows,
+    p: cols,
+    y: Int32Array.from(responses),
+    k: categories,
     weights,
     link: Kernel.links[options.link ?? "logit"],
   };
-  const m = p + k - 1;
+  const difference = cols + categories - 1;
   // Optimise over ζ₁ and the logs of the gaps, so the thresholds stay ordered.
-  const toTheta = (t: Float64Array) => {
-    const theta = Float64Array.from(t);
-    Array.forEach(Array.range(p + 1, m - 1), (j) => {
-      if (j < m) theta[j] = (theta[j - 1] ?? 0) + Math.exp(t[j] ?? 0);
+  const toTheta = (target: Float64Array) => {
+    const theta = Float64Array.from(target);
+    Array.forEach(Array.range(cols + 1, difference - 1), (column) => {
+      if (column < difference)
+        theta[column] = (theta[column - 1] ?? 0) + Math.exp(target[column] ?? 0);
     });
     return theta;
   };
-  const gradient = new Float64Array(m);
-  const objective = (t: Float64Array, g: Float64Array): number => {
-    const theta = toTheta(t);
+  const gradient = new Float64Array(difference);
+  const objective = (target: Float64Array, values: Float64Array): number => {
+    const theta = toTheta(target);
     const value = -Kernel.logLikelihood(data, theta, gradient);
-    Array.forEach(Array.range(0, m - 1), (j) => {
-      const tail = Array.reduce(Array.range(Math.max(j, p), m - 1), 0, (s, a) =>
-        a >= j ? s + (gradient[a] ?? 0) : s,
+    Array.forEach(Array.range(0, difference - 1), (column) => {
+      const tail = Array.reduce(
+        Array.range(Math.max(column, cols), difference - 1),
+        0,
+        (result, amount) => (amount >= column ? result + (gradient[amount] ?? 0) : result),
       );
-      g[j] = j < p ? -(gradient[j] ?? 0) : j === p ? -tail : -tail * Math.exp(t[j] ?? 0);
+      values[column] =
+        column < cols
+          ? -(gradient[column] ?? 0)
+          : column === cols
+            ? -tail
+            : -tail * Math.exp(target[column] ?? 0);
     });
     return value;
   };
-  const total = Array.reduce(globalThis.Array.from(weights), 0, (s, w) => s + w);
+  const total = Array.reduce(
+    globalThis.Array.from(weights),
+    0,
+    (result, weight) => result + weight,
+  );
   const cumulative = Array.makeBy(
-    k - 1,
-    (c) =>
-      Array.reduce(Array.range(0, n - 1), 0, (s, i) =>
-        (y[i] ?? 0) <= c ? s + (weights[i] ?? 0) : s,
+    categories - 1,
+    (index) =>
+      Array.reduce(Array.range(0, rows - 1), 0, (result, row) =>
+        (responses[row] ?? 0) <= index ? result + (weights[row] ?? 0) : result,
       ) / total,
   );
-  const inverse = (q: number) =>
-    Special.normalQuantile(Math.min(Math.max(q, 1e-6), 1 - 1e-6)) *
+  const inverse = (position: number) =>
+    Special.normalQuantile(Math.min(Math.max(position, 1e-6), 1 - 1e-6)) *
     (options.link === "probit" ? 1 : 1.7);
-  const start = new Float64Array(m);
-  Array.forEach(cumulative, (q, c) => {
-    const z = inverse(q);
-    start[p + c] = c === 0 ? z : Math.log(Math.max(z - inverse(cumulative[c - 1] ?? 0), 1e-3));
+  const start = new Float64Array(difference);
+  Array.forEach(cumulative, (position, index) => {
+    const score = inverse(position);
+    start[cols + index] =
+      index === 0 ? score : Math.log(Math.max(score - inverse(cumulative[index - 1] ?? 0), 1e-3));
   });
   const outcome = Optimise.lbfgs(
     objective,
@@ -178,50 +191,59 @@ export const fit = (
   }
   const theta = toTheta(outcome.x);
   // The observed information by central differences of the analytic gradient in (β, ζ).
-  const plus = new Float64Array(m);
-  const minus = new Float64Array(m);
-  const hessian = new Float64Array(m * m);
-  Array.forEach(Array.range(0, m - 1), (a) => {
-    const h = 1e-5 * Math.max(1, Math.abs(theta[a] ?? 0));
+  const plus = new Float64Array(difference);
+  const minus = new Float64Array(difference);
+  const hessian = new Float64Array(difference * difference);
+  Array.forEach(Array.range(0, difference - 1), (amount) => {
+    const product = 1e-5 * Math.max(1, Math.abs(theta[amount] ?? 0));
     const up = Float64Array.from(theta);
     const down = Float64Array.from(theta);
-    up[a] = (up[a] ?? 0) + h;
-    down[a] = (down[a] ?? 0) - h;
+    up[amount] = (up[amount] ?? 0) + product;
+    down[amount] = (down[amount] ?? 0) - product;
     Kernel.logLikelihood(data, up, plus);
     Kernel.logLikelihood(data, down, minus);
-    Array.forEach(Array.range(0, m - 1), (b) => {
-      hessian[a * m + b] = -((plus[b] ?? 0) - (minus[b] ?? 0)) / (2 * h);
+    Array.forEach(Array.range(0, difference - 1), (bound) => {
+      hessian[amount * difference + bound] =
+        -((plus[bound] ?? 0) - (minus[bound] ?? 0)) / (2 * product);
     });
   });
   const symmetric = Float64Array.from(
     hessian,
-    (v, at) => (v + (hessian[(at % m) * m + Math.floor(at / m)] ?? 0)) / 2,
+    (index, at) =>
+      (index + (hessian[(at % difference) * difference + Math.floor(at / difference)] ?? 0)) / 2,
   );
-  return Result.map(Linalg.inverse(Linalg.make(m, m, symmetric)), (covariance) => {
-    const logLikelihood = Kernel.logLikelihood(data, theta, plus);
-    const eta = Linalg.multiplyVector(design, theta.subarray(0, p));
-    const cdf = (c: number, e: number) =>
-      c < 0 ? 0 : c >= k - 1 ? 1 : data.link.cdf((theta[p + c] ?? 0) - e);
-    return {
-      coefficients: Float64Array.from(theta.subarray(0, p)),
-      thresholds: Float64Array.from(theta.subarray(p)),
-      standardErrors: Float64Array.from({ length: m }, (_, a) =>
-        Math.sqrt(Linalg.get(covariance, a, a)),
-      ),
-      covariance,
-      logLikelihood,
-      deviance: -2 * logLikelihood,
-      aic: -2 * logLikelihood + 2 * m,
-      probabilities: Linalg.make(
-        n,
-        k,
-        Float64Array.from({ length: n * k }, (_, at) => {
-          const c = at % k;
-          const e = eta[Math.floor(at / k)] ?? 0;
-          return cdf(c, e) - cdf(c - 1, e);
-        }),
-      ),
-      iterations: outcome.iterations,
-    };
-  });
+  return Result.map(
+    Linalg.inverse(Linalg.make(difference, difference, symmetric)),
+    (covariance) => {
+      const logLikelihood = Kernel.logLikelihood(data, theta, plus);
+      const eta = Linalg.multiplyVector(design, theta.subarray(0, cols));
+      const cdf = (code: number, exponent: number) =>
+        code < 0
+          ? 0
+          : code >= categories - 1
+            ? 1
+            : data.link.cdf((theta[cols + code] ?? 0) - exponent);
+      return {
+        coefficients: Float64Array.from(theta.subarray(0, cols)),
+        thresholds: Float64Array.from(theta.subarray(cols)),
+        standardErrors: Float64Array.from({ length: difference }, (_, index) =>
+          Math.sqrt(Linalg.get(covariance, index, index)),
+        ),
+        covariance,
+        logLikelihood,
+        deviance: -2 * logLikelihood,
+        aic: -2 * logLikelihood + 2 * difference,
+        probabilities: Linalg.make(
+          rows,
+          categories,
+          Float64Array.from({ length: rows * categories }, (_, at) => {
+            const remainder = at % categories;
+            const etaEntry = eta[Math.floor(at / categories)] ?? 0;
+            return cdf(remainder, etaEntry) - cdf(remainder - 1, etaEntry);
+          }),
+        ),
+        iterations: outcome.iterations,
+      };
+    },
+  );
 };

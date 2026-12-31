@@ -13,35 +13,35 @@ const assertClose = (
   label: string,
 ) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
+  Array.forEach(expected, (exponent, index) =>
     assert.closeTo(
-      actual[i] ?? Number.NaN,
-      e,
-      tolerance * Math.max(1, Math.abs(e)),
-      `${label}[${i}]`,
+      actual[index] ?? Number.NaN,
+      exponent,
+      tolerance * Math.max(1, Math.abs(exponent)),
+      `${label}[${index}]`,
     ),
   );
 };
 
-const { x } = fixtures;
+const { x: value } = fixtures;
 
 describe("Summary: ranks and robust statistics", () => {
   it("ranks match SciPy's rankdata for every tie method", () =>
     Array.forEach(["average", "min", "max", "dense", "ordinal"] as const, (method) =>
-      assertClose(Summary.ranks(x, method), fixtures.ranks[method], 0, method),
+      assertClose(Summary.ranks(value, method), fixtures.ranks[method], 0, method),
     ));
 
   it("frequencies, mode, MAD, IQR and trimmed and winsorised means match R and SciPy", () => {
-    const f = Summary.frequencies([2, 1, 2, 3, 2]);
-    assert.deepStrictEqual(globalThis.Array.from(f.values), [1, 2, 3]);
-    assert.deepStrictEqual(globalThis.Array.from(f.counts), [1, 3, 1]);
-    assert.strictEqual(Summary.mode(x), fixtures.mode);
-    assert.closeTo(Summary.medianAbsoluteDeviation(x), fixtures.mad, 1e-14);
-    assert.closeTo(Summary.medianAbsoluteDeviation(x, 1), fixtures.madRaw, 1e-14);
-    assert.closeTo(Summary.interquartileRange(x), fixtures.iqr, 1e-14);
-    assert.closeTo(Summary.trimmedMean(x, 0.1), fixtures.trimmed, 1e-14);
-    assert.closeTo(Summary.trimmedMean(x, 0.25), fixtures.trimmed25, 1e-14);
-    assert.closeTo(Summary.winsorizedMean(x, 0.1), fixtures.winsorized, 1e-14);
+    const frequencies = Summary.frequencies([2, 1, 2, 3, 2]);
+    assert.deepStrictEqual(globalThis.Array.from(frequencies.values), [1, 2, 3]);
+    assert.deepStrictEqual(globalThis.Array.from(frequencies.counts), [1, 3, 1]);
+    assert.strictEqual(Summary.mode(value), fixtures.mode);
+    assert.closeTo(Summary.medianAbsoluteDeviation(value), fixtures.mad, 1e-14);
+    assert.closeTo(Summary.medianAbsoluteDeviation(value, 1), fixtures.madRaw, 1e-14);
+    assert.closeTo(Summary.interquartileRange(value), fixtures.iqr, 1e-14);
+    assert.closeTo(Summary.trimmedMean(value, 0.1), fixtures.trimmed, 1e-14);
+    assert.closeTo(Summary.trimmedMean(value, 0.25), fixtures.trimmed25, 1e-14);
+    assert.closeTo(Summary.winsorizedMean(value, 0.1), fixtures.winsorized, 1e-14);
     assert.strictEqual(Summary.trimmedMean([1, 2, 3, 4, 100], 0.5), 3);
   });
 
@@ -52,20 +52,28 @@ describe("Summary: ranks and robust statistics", () => {
 });
 
 describe("Kde", () => {
-  const { y } = fixtures;
+  const { y: response } = fixtures;
 
   it("bandwidths match R's bw.nrd0, bw.nrd and bw.SJ", () => {
-    assert.closeTo(Kde.silverman(y), fixtures.nrd0, 1e-13);
-    assert.closeTo(Kde.scott(y), fixtures.nrd, 1e-13);
-    assert.closeTo(assertSuccess(Kde.sheatherJones(y)), fixtures.sj, 1e-10);
-    assert.closeTo(assertSuccess(Kde.sheatherJones(y, "dpi")), fixtures.sjDpi, 1e-12);
+    assert.closeTo(Kde.silverman(response), fixtures.nrd0, 1e-13);
+    assert.closeTo(Kde.scott(response), fixtures.nrd, 1e-13);
+    assert.closeTo(assertSuccess(Kde.sheatherJones(response)), fixtures.sj, 1e-10);
+    assert.closeTo(assertSuccess(Kde.sheatherJones(response, "dpi")), fixtures.sjDpi, 1e-12);
   });
 
   it("densities match SciPy's gaussian_kde in one and two dimensions", () => {
-    assertClose(Kde.density(y, fixtures.kdePoints, fixtures.nrd0), fixtures.kde, 1e-12, "1D");
-    const xs = Array.map(fixtures.xy, ([a = 0]) => a);
-    const ys = Array.map(fixtures.xy, ([, b = 0]) => b);
-    const points = Array.map(fixtures.kde2Points, ([a = 0, b = 0]) => [a, b] as const);
+    assertClose(
+      Kde.density(response, fixtures.kdePoints, fixtures.nrd0),
+      fixtures.kde,
+      1e-12,
+      "1D",
+    );
+    const xs = Array.map(fixtures.xy, ([amount = 0]) => amount);
+    const ys = Array.map(fixtures.xy, ([, bound = 0]) => bound);
+    const points = Array.map(
+      fixtures.kde2Points,
+      ([first = 0, second = 0]) => [first, second] as const,
+    );
     assertClose(Kde.density2(xs, ys, points), fixtures.kde2, 1e-12, "2D");
   });
 

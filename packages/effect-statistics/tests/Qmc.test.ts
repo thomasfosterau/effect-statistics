@@ -7,8 +7,8 @@ import { seeded } from "./helpers/source.ts";
 
 const assertAll = (actual: ArrayLike<number>, expected: ReadonlyArray<number>, label: string) => {
   assert.strictEqual(actual.length, expected.length, `${label} length`);
-  Array.forEach(expected, (e, i) =>
-    assert.closeTo(actual[i] ?? Number.NaN, e, 1e-15, `${label} ${i}`),
+  Array.forEach(expected, (exponent, index) =>
+    assert.closeTo(actual[index] ?? Number.NaN, exponent, 1e-15, `${label} ${index}`),
   );
 };
 
@@ -18,8 +18,8 @@ describe("sequences", () => {
     assertAll(Qmc.sobol(6).points(37, 10), Array.flatten(fx.sobol.slice(37, 47)), "from 37");
     const high = Qmc.sobol(1024).points(0, 8);
     assertAll(
-      Array.flatMap(Array.range(0, 7), (i) =>
-        globalThis.Array.from(high.subarray(i * 1024 + 1019, i * 1024 + 1024)),
+      Array.flatMap(Array.range(0, 7), (row) =>
+        globalThis.Array.from(high.subarray(row * 1024 + 1019, row * 1024 + 1024)),
       ),
       Array.flatten(fx.sobolHigh),
       "dimensions 1019–1023",
@@ -28,15 +28,15 @@ describe("sequences", () => {
 
   it("scrambled Sobol keeps one point per elementary interval", () => {
     const points = Qmc.sobol(3, { scramble: seeded(23) }).points(0, 256);
-    Array.forEach([0, 1, 2], (d) => {
+    Array.forEach([0, 1, 2], (dimensions) => {
       const cells = new Int32Array(256);
-      Array.forEach(Array.range(0, 255), (i) => {
-        const k = Math.floor((points[i * 3 + d] ?? 0) * 256);
-        cells[k] = (cells[k] ?? 0) + 1;
+      Array.forEach(Array.range(0, 255), (row) => {
+        const whole = Math.floor((points[row * 3 + dimensions] ?? 0) * 256);
+        cells[whole] = (cells[whole] ?? 0) + 1;
       });
       assert.isTrue(
-        Array.every(globalThis.Array.from(cells), (c) => c === 1),
-        `dimension ${d}`,
+        Array.every(globalThis.Array.from(cells), (code) => code === 1),
+        `dimension ${dimensions}`,
       );
     });
     assert.notDeepEqual(globalThis.Array.from(points.subarray(0, 3)), [0, 0, 0]);
@@ -47,10 +47,12 @@ describe("sequences", () => {
 
   it("a Latin hypercube puts one point in each stratum of each dimension", () => {
     const points = Qmc.latinHypercube(20, 4, seeded(1));
-    Array.forEach([0, 1, 2, 3], (d) => {
+    Array.forEach([0, 1, 2, 3], (dimensions) => {
       const strata = Array.sort(
-        Array.map(Array.range(0, 19), (i) => Math.floor((points[i * 4 + d] ?? 0) * 20)),
-        (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0),
+        Array.map(Array.range(0, 19), (row) =>
+          Math.floor((points[row * 4 + dimensions] ?? 0) * 20),
+        ),
+        (left: number, right: number) => (left < right ? -1 : left > right ? 1 : 0),
       );
       assert.deepStrictEqual(strata, Array.range(0, 19));
     });
@@ -79,7 +81,9 @@ describe("variance reduction on ∫₀¹ eᵘ du = e − 1", () => {
     }).data;
   const error = (values: Float64Array) =>
     Math.abs(
-      Array.reduce(globalThis.Array.from(values), 0, (s, v) => s + v) / values.length - truth,
+      Array.reduce(globalThis.Array.from(values), 0, (total, variance) => total + variance) /
+        values.length -
+        truth,
     );
   // Plain Monte Carlo's standard error with 4096 draws: √(var eᵁ / n).
   const plainSe = Math.sqrt(((Math.E ** 2 - 1) / 2 - truth ** 2) / 4096);
@@ -95,7 +99,7 @@ describe("variance reduction on ∫₀¹ eᵘ du = e − 1", () => {
   });
 
   it("a control variate shrinks the standard error", () => {
-    const sources = Array.map(Array.range(0, 4095), (i) => seeded(i).nextDouble());
+    const sources = Array.map(Array.range(0, 4095), (row) => seeded(row).nextDouble());
     const values = Array.map(sources, Math.exp);
     const cv = MonteCarlo.controlVariate(values, sources, 0.5);
     assert.closeTo(cv.estimate, truth, 4 * cv.standardError);
@@ -104,10 +108,10 @@ describe("variance reduction on ∫₀¹ eᵘ du = e − 1", () => {
 
   it("importance sampling reweights a proposal to the target", () => {
     // Target uniform on [0, 1]; proposal with density 2u, drawn as √U.
-    const draws = Array.map(Array.range(0, 9999), (i) => Math.sqrt(seeded(i).nextDouble()));
+    const draws = Array.map(Array.range(0, 9999), (row) => Math.sqrt(seeded(row).nextDouble()));
     const result = MonteCarlo.importance(
       Array.map(draws, Math.exp),
-      Array.map(draws, (u) => -Math.log(2 * u)),
+      Array.map(draws, (draw) => -Math.log(2 * draw)),
     );
     assert.closeTo(result.estimate, truth, 4 * result.standardError);
     assert.isBelow(result.effectiveSampleSize, 10_000);
