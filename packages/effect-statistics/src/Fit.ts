@@ -438,8 +438,37 @@ const median = (xs: ReadonlyArray<number>) => {
 };
 
 /**
+ * The largest degrees of freedom a Student-t fit gives: its CDF is then within
+ * 1e-8 of the normal's. Far above this the likelihood is flat, and the
+ * incomplete beta function behind the CDF loses accuracy.
+ */
+const MAX_DF = 1e8;
+
+const positive = (value: number, largest: number) =>
+  Math.min(largest, Math.max(Number.MIN_VALUE, value));
+
+/** A search point's parameters, kept in range where `exp` overflows or reaches 0. */
+const studentTAt = ([logDf = 0, location = 0, logScale = 0]: Iterable<number>) => ({
+  df: positive(Math.exp(logDf), MAX_DF),
+  location,
+  scale: positive(Math.exp(logScale), Number.MAX_VALUE),
+});
+
+/** A power of two that brings very large or small data near 1; 1 for any other data. */
+const unitOf = (xs: ReadonlyArray<number>): number => {
+  const exponent = Math.floor(
+    Math.log2(Array.reduce(xs, 0, (largest, value) => Math.max(largest, Math.abs(value)))),
+  );
+  return Math.abs(exponent) > 500 ? 2 ** Math.max(-1022, Math.min(1023, exponent)) : 1;
+};
+
+/**
  * Student-t's maximum-likelihood fit of degrees of freedom, location and
  * scale, by Nelder–Mead from the median and the scaled median absolute deviation.
+ *
+ * Without heavier tails than a normal's, the likelihood keeps rising with the
+ * degrees of freedom. The fit is then close to the normal's, with `df` at its
+ * limit of 1e8. Fails when every value is the same.
  *
  * @example
  * ```ts
@@ -452,20 +481,39 @@ const median = (xs: ReadonlyArray<number>) => {
  * @since 0.3.0
  */
 export const studentT = (data: ArrayLike<number>): Fitting =>
-  Result.flatMap(checked("StudentT", data, 3, isFinite, "finite"), (xs) => {
-    const location = median(xs);
-    const mad = 1.4826 * median(Array.map(xs, (value) => Math.abs(value - location)));
+  Result.flatMap(checked("StudentT", data, 3, isFinite, "finite"), (xs): Fitting => {
+    if (Array.every(xs, (value) => value === xs[0])) {
+      return Result.fail(new FitError({ family: "StudentT", reason: "every value is the same" }));
+    }
+    const unit = unitOf(xs);
+    const scaled = Array.map(xs, (value) => value / unit);
+    const center = median(scaled);
+    const mad = 1.4826 * median(Array.map(scaled, (value) => Math.abs(value - center)));
     return Result.map(
       maximumLikelihood(
-        xs,
-        ([logDf = 0, loc = 0, logScale = 0]) =>
-          Distribution.studentT(Math.exp(logDf), loc, Math.exp(logScale)),
-        [Math.log(5), location, Math.log(mad > 0 ? mad : 1)],
+        scaled,
+        (theta) => {
+          const { df, location, scale } = studentTAt(theta);
+          return Distribution.studentT(df, location, scale);
+        },
+        [Math.log(5), center, Math.log(mad > 0 ? mad : 1)],
       ),
-      (field) => {
-        const df = Math.exp(field.parameters["0"] ?? 0);
-        const scale = Math.exp(field.parameters["2"] ?? 0);
-        return { ...field, parameters: { df, location: field.parameters["1"] ?? 0, scale } };
+      ({ parameters: found }) => {
+        const { df, location, scale } = studentTAt([
+          found["0"] ?? 0,
+          found["1"] ?? 0,
+          found["2"] ?? 0,
+        ]);
+        const parameters = {
+          df,
+          location: Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, location * unit)),
+          scale: positive(scale * unit, Number.MAX_VALUE),
+        };
+        return fitted(
+          Distribution.studentT(df, parameters.location, parameters.scale),
+          parameters,
+          xs,
+        );
       },
     );
   });

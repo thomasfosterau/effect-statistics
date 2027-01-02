@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
@@ -6,6 +7,7 @@ import * as Result from "effect/Result";
 import * as Distribution from "../src/Distribution.ts";
 import * as Fit from "../src/Fit.ts";
 import fixtures from "./fixtures/describe.json" with { type: "json" };
+import { extremeSample, literal, oneOf } from "./helpers/arbitraries.ts";
 import { assertSuccess } from "./helpers/result.ts";
 
 const close = (actual: number, expected: number, tolerance: number, label: string) =>
@@ -230,6 +232,42 @@ describe("Fit", () => {
     close(nb.distribution.mean, mu, 1e-7, "mu");
     close(nb.logLikelihood, loglik, 1e-9, "log-likelihood");
   });
+
+  it("a Student-t fit without heavy tails is the normal's fit, with a very large df", () =>
+    Array.forEach([1, 5, 20], (times) => {
+      const data = Array.flatten(Array.replicate([-1, 0, 2, 0], times));
+      const fitted = assertSuccess(Fit.studentT(data));
+      const normal = assertSuccess(Fit.normal(data));
+      assert.strictEqual(fitted.parameters["df"], 1e8);
+      close(fitted.parameters["location"] ?? 0, normal.distribution.mean, 1e-6, "location");
+      close(fitted.parameters["scale"] ?? 0, normal.parameters["sd"] ?? 0, 1e-6, "scale");
+      close(fitted.distribution.cdf(-3), normal.distribution.cdf(-3), 1e-7, "cdf");
+    }));
+
+  it.prop(
+    "a Student-t fit never throws on finite values, and is as likely as the normal's",
+    {
+      xs: oneOf([
+        extremeSample(3, 30),
+        Arbitrary.array(literal([Number.MAX_VALUE, -Number.MAX_VALUE, 1e308, 0]), {
+          minLength: 3,
+          maxLength: 30,
+        }),
+        Arbitrary.array(literal([Number.MIN_VALUE, 1e-320, 0]), { minLength: 3, maxLength: 30 }),
+      ]),
+    },
+    ({ xs }) => {
+      const result = Fit.studentT(xs);
+      if (Result.isFailure(result)) return;
+      const spread = Math.max(...xs) - Math.min(...xs);
+      assert.isAbove(spread, 0);
+      // Outside this range the normal's own variance overflows or underflows.
+      if (spread < 1e-100 || spread > 1e100) return;
+      const normal = assertSuccess(Fit.normal(xs));
+      assert.isAtLeast(result.success.logLikelihood, normal.logLikelihood - 1e-4);
+    },
+    { arbitrary: { seed: 165, runs: 100 } },
+  );
 
   it("the method of moments recovers the sample moments", () => {
     const data = fits.gamma.data;
