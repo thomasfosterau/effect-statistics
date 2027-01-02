@@ -43,17 +43,43 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
+import * as InterceptLogit from "./internal/interceptLogit.ts";
 import * as Special from "./internal/special.ts";
 import * as Linalg from "./Linalg.ts";
 import * as Mcmc from "./Mcmc.ts";
 import * as Multilevel from "./Multilevel.ts";
 import type { NotConvergedError } from "./Optimise.ts";
 import * as Survey from "./Survey.ts";
+import * as Variational from "./Variational.ts";
+
+const priors = {
+  /** The fixed effects' prior standard deviation. Default 2.5. */
+  priorSd: Schema.optional(Schema.Finite),
+  /** The rate of the random effects' scale prior. Default 1. */
+  sigmaRate: Schema.optional(Schema.Finite),
+};
 
 /**
- * How to fit the multilevel model: the Laplace approximation (fast, a
- * Gaussian approximation to the posterior at its mode) or Pólya-Gamma Gibbs
- * MCMC (full Bayes, with `σ ~ Exponential(sigmaRate)` and `β ~ N(0, priorSd²)`).
+ * How to fit the multilevel model.
+ *
+ * - `laplace`: a Gaussian approximation to the posterior at its mode. Fast.
+ * - `mcmc`: full Bayes by Pólya-Gamma Gibbs sampling. No tuning.
+ * - `nuts`: full Bayes by the No-U-Turn sampler.
+ * - `advi`, `pathfinder`: normal approximations to the same posterior.
+ *
+ * All but `laplace` put the priors `β ~ N(0, priorSd²)` and
+ * `σ ~ Exponential(sigmaRate)` on the model.
+ *
+ * Post-stratified to 12 states from 1500 respondents, `nuts` comes within 0.05
+ * posterior standard deviations of rstanarm's means, as `mcmc` does. Mean-field
+ * `advi` comes within 0.11, with standard deviations up to 23% too wide;
+ * full-rank `advi` within 0.38, with standard deviations within 4%;
+ * `pathfinder` within 0.43, with standard deviations up to 38% too wide. All
+ * three estimate the random effects' own scales poorly, so use them to
+ * explore, and `mcmc` or `nuts` for results.
+ *
+ * `nuts` can diverge where the data say little about a scale: check
+ * `Draws.summarise(run.parameterDraws)`, and raise `targetAcceptance`.
  *
  * @category config
  * @since 0.2.0
@@ -68,10 +94,30 @@ export const Method = Schema.Union([
     warmup: Schema.Int,
     /** Draws per chain. */
     draws: Schema.Int,
-    /** The fixed effects' prior standard deviation. Default 2.5. */
-    priorSd: Schema.optional(Schema.Finite),
-    /** The rate of the random effects' scale prior. Default 1. */
-    sigmaRate: Schema.optional(Schema.Finite),
+    ...priors,
+  }),
+  Schema.TaggedStruct("nuts", {
+    chains: Schema.Int,
+    warmup: Schema.Int,
+    /** Draws per chain. */
+    draws: Schema.Int,
+    /** The average acceptance probability to tune the step size for. Default 0.8. */
+    targetAcceptance: Schema.optional(Schema.Finite),
+    ...priors,
+  }),
+  Schema.TaggedStruct("advi", {
+    /** Draws to take from the approximation. */
+    draws: Schema.Int,
+    /** Independent coordinates (`meanField`, the default), or correlated ones. */
+    family: Schema.optional(Schema.Literals(["meanField", "fullRank"])),
+    /** Gradient steps. Default 5000. */
+    iterations: Schema.optional(Schema.Int),
+    ...priors,
+  }),
+  Schema.TaggedStruct("pathfinder", {
+    /** Draws to take from the approximation. */
+    draws: Schema.Int,
+    ...priors,
   }),
 ]);
 
@@ -177,7 +223,7 @@ export type AreaEstimate = typeof AreaEstimate.Type;
  * @since 0.2.0
  */
 export const Estimates = Schema.Struct({
-  method: Schema.Literals(["laplace", "mcmc"]),
+  method: Schema.Literals(["laplace", "mcmc", "nuts", "advi", "pathfinder"]),
   estimates: Schema.Array(AreaEstimate),
   /** The population-wide estimate. */
   overall: AreaEstimate,
@@ -261,6 +307,48 @@ const trialsOf = (config: Config, sample: Columns, count: number): ArrayLike<num
     ? new Float64Array(count).fill(1)
     : columnOf(sample, config.outcome.trials, "sample");
 
+type Priors = Pick<Extract<Method, { readonly _tag: "nuts" }>, "priorSd" | "sigmaRate">;
+
+/** Fits the model through its log density and gradient, and names the draws as `Mcmc.logistic` does. */
+const gradientDraws = (
+  design: Linalg.Matrix,
+  successes: ArrayLike<number>,
+  trials: ArrayLike<number>,
+  random: ReadonlyArray<Required<Mcmc.RandomIntercept>>,
+  priorsOf: Priors,
+  fit: (
+    logDensity: Mcmc.GradientLogDensity,
+    start: Float64Array,
+    parameters: ReadonlyArray<string>,
+  ) => Draws.Draws,
+): Draws.Draws => {
+  const [, factors] = Array.mapAccum(
+    random,
+    design.cols + random.length,
+    (start, { count, levels }) => [start + count, { index: levels, levels: count, start }],
+  );
+  const model = InterceptLogit.collapse({
+    predictors: design.data,
+    n: design.rows,
+    p: design.cols,
+    successes,
+    trials,
+    factors,
+    priorSd: priorsOf.priorSd ?? 2.5,
+    rate: priorsOf.sigmaRate ?? 1,
+  });
+  const parameters = [
+    ...Array.makeBy(design.cols, (column) => `beta[${column}]`),
+    ...Array.map(random, ({ name }) => `sigma[${name}]`),
+    ...Array.flatMap(random, ({ count, name }) =>
+      count > 0 ? Array.makeBy(count, (level) => `${name}[${level}]`) : [],
+    ),
+  ];
+  const draws = fit(InterceptLogit.logDensity(model), InterceptLogit.start(model), parameters);
+  InterceptLogit.constrain(model, draws.data, parameters.length);
+  return draws;
+};
+
 const fitDraws = (
   config: Config,
   sample: Columns,
@@ -294,6 +382,59 @@ const fitDraws = (
           priorSd: method.priorSd ?? 2.5,
           sigmaRate: method.sigmaRate ?? 1,
         }).draws,
+      ),
+    nuts: (method): Fitted =>
+      Result.succeed(
+        gradientDraws(
+          design,
+          columnOfResult,
+          trials,
+          random,
+          method,
+          (logDensity, start, parameters) =>
+            Mcmc.nuts(logDensity, start, {
+              parameters,
+              stream,
+              chains: method.chains,
+              warmup: method.warmup,
+              draws: method.draws,
+              targetAcceptance: method.targetAcceptance ?? 0.8,
+            }).draws,
+        ),
+      ),
+    advi: (method): Fitted =>
+      Result.succeed(
+        gradientDraws(
+          design,
+          columnOfResult,
+          trials,
+          random,
+          method,
+          (logDensity, start, parameters) =>
+            Variational.advi(logDensity, start, {
+              parameters,
+              source: stream(0),
+              draws: method.draws,
+              family: method.family ?? "meanField",
+              iterations: method.iterations ?? 5000,
+            }).draws,
+        ),
+      ),
+    pathfinder: (method): Fitted =>
+      Result.succeed(
+        gradientDraws(
+          design,
+          columnOfResult,
+          trials,
+          random,
+          method,
+          (logDensity, start, parameters) =>
+            Variational.pathfinder(logDensity, start, {
+              parameters,
+              source: stream(0),
+              draws: method.draws,
+            }).draws,
+        ),
       ),
   });
 };
@@ -391,8 +532,8 @@ const directEstimates = (
 /**
  * Runs an MRP pipeline: fits the configured model to `sample`, draws from
  * its posterior, predicts each of `cells` in each draw, and post-stratifies
- * by the area column. `stream` keys each chain's randomness (the Laplace
- * method uses chain 0), as in `Mcmc`; to draw from Effect's `Random` service,
+ * by the area column. `stream` keys each chain's randomness (the
+ * methods without chains use chain 0), as in `Mcmc`; to draw from Effect's `Random` service,
  * give every chain the same `Distribution.fromRandom`.
  *
  * Fails as the fitting method does; throws a `ConfigError` when a named
