@@ -552,7 +552,8 @@ const hasTies = (design: ArrayLike<number>): boolean =>
  * The Mann–Whitney U (Wilcoxon rank-sum) test of a location shift between
  * `design` and `responses`, as R's `wilcox.test(x, y)`. The statistic is R's `W`, the
  * U of `design`. Exact without ties when both samples are under 50, otherwise
- * the normal approximation with the tie correction.
+ * the normal approximation with the tie correction. A `NaN` in either sample
+ * makes the statistic and p-value `NaN`.
  *
  * @example
  * ```ts
@@ -606,7 +607,8 @@ export const mannWhitney = (
  * The Wilcoxon signed-rank test of `x` (or of differences) about `mu`, as
  * R's `wilcox.test(x)`. The statistic is `V`, the sum of the positive ranks;
  * zeros are dropped. Exact below 50 observations without ties or zeros,
- * otherwise the normal approximation with the tie correction.
+ * otherwise the normal approximation with the tie correction. A `NaN` makes
+ * the statistic and p-value `NaN`.
  *
  * @example
  * ```ts
@@ -628,7 +630,8 @@ export const wilcoxonSignedRank = (
   const count = dimensions.length;
   const ranksResult = Kernel.ranks(Array.map(dimensions, Math.abs));
   const statistic = Array.reduce(dimensions, 0, (total, variance, index) =>
-    variance > 0 ? total + (ranksResult[index] ?? 0) : total,
+    // Every rank is NaN when any value is, so none may be skipped.
+    variance > 0 || Number.isNaN(variance) ? total + (ranksResult[index] ?? 0) : total,
   );
   const alternative = options.alternative ?? "twoSided";
   const centre = (count * (count + 1)) / 4;
@@ -654,7 +657,8 @@ export const wilcoxonSignedRank = (
 
 /**
  * The paired Wilcoxon signed-rank test of `x − y`, as R's
- * `wilcox.test(x, y, paired = TRUE)`.
+ * `wilcox.test(x, y, paired = TRUE)`. A `NaN` in either sample makes the
+ * statistic and p-value `NaN`.
  *
  * @example
  * ```ts
@@ -682,6 +686,7 @@ export const pairedWilcoxon = (
 /**
  * The Kruskal–Wallis rank-sum test that `groups` share a distribution, as
  * R's `kruskal.test`: H with the tie correction, against χ² with k − 1 df.
+ * A `NaN` in any group makes H and the p-value `NaN`.
  *
  * @example
  * ```ts
@@ -1148,7 +1153,7 @@ export const pearsonTest = (
  * The statistic is `S = (n³ − n)(1 − ρ)/6`. Without ties and below 1290
  * observations the p-value is exact up to 9 and from the Edgeworth series
  * (AS 89) above; with ties, or when `exact` is false, from the t
- * approximation.
+ * approximation. A `NaN` in either sample makes every field `NaN`.
  *
  * @example
  * ```ts
@@ -1171,7 +1176,9 @@ export const spearmanTest = (
   const estimate = pearson(rx, ry);
   const scale = (count * count * count - count) / 6;
   const statistic = scale * (1 - estimate);
-  const exact = (options.exact ?? count < 1290) && !hasTies(rx) && !hasTies(ry);
+  // Without an estimate (a NaN in a sample) only the t approximation gives NaN.
+  const exact =
+    (options.exact ?? count < 1290) && !Number.isNaN(estimate) && !hasTies(rx) && !hasTies(ry);
   const univariate = Distribution.studentT(count - 2);
   const tStatistic = (quantile: number) => {
     const difference = 1 - quantile / scale;
@@ -1200,7 +1207,8 @@ export const spearmanTest = (
  * Kendall's rank correlation test, as R's `cor.test(method = "kendall")`.
  * Without ties and below 50 observations the statistic is `T`, the number
  * of concordant pairs, with its exact distribution; otherwise it is the z
- * of S with the tie-corrected variance, and the estimate is τ-b.
+ * of S with the tie-corrected variance, and the estimate is τ-b. A `NaN` in
+ * either sample makes every field `NaN`.
  *
  * @example
  * ```ts

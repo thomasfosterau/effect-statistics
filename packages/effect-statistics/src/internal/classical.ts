@@ -1,5 +1,6 @@
 /** Kernels for the classical tests: exact null distributions of rank statistics, ties, Shapiro–Wilk (Royston, as R's `swilk.c`), Anderson–Darling and p-value adjustment. */
 import * as Special from "./special.ts";
+import { hasNaN } from "./summary.ts";
 
 /** Counts of the Mann–Whitney U over 0 … m·n: the Gaussian binomial coefficient [m + n choose m]. */
 export const mannWhitneyCounts = (left: number, right: number): Float64Array => {
@@ -51,8 +52,9 @@ export const inversionCounts = (count: number): Float64Array => {
   return values;
 };
 
-/** P(X ≤ x) from counts over 0 … max. */
+/** P(X ≤ x) from counts over 0 … max; `NaN` at a `NaN`. */
 export const lowerTail = (counts: Float64Array, value: number): number => {
+  if (Number.isNaN(value)) return Number.NaN;
   let total = 0;
   let below = 0;
   for (let inner = 0; inner < counts.length; inner++) {
@@ -239,9 +241,10 @@ export const shapiroWilk = (design: Float64Array): ShapiroWilk => {
   return { w: difference, pValue: Special.normalCdf(-(logarithm - mean) / spread) };
 };
 
-/** Average ranks (1-based), as R's `rank`. */
+/** Average ranks (1-based), as R's `rank`; all `NaN` when any value is. */
 export const ranks = (design: ArrayLike<number>): Float64Array => {
   const count = design.length;
+  if (hasNaN(design)) return new Float64Array(count).fill(Number.NaN);
   const order = Array.from({ length: count }, (_, index) => index).sort(
     (left, right) => design[left]! - design[right]!,
   );

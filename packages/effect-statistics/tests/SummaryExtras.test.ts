@@ -31,6 +31,15 @@ describe("Summary: ranks and robust statistics", () => {
       assertClose(Summary.ranks(value, method), fixtures.ranks[method], 0, method),
     ));
 
+  it("a NaN makes every rank NaN, for every tie method", () =>
+    Array.forEach(["average", "min", "max", "dense", "ordinal"] as const, (method) =>
+      assert.deepStrictEqual(
+        Summary.ranks([3, Number.NaN, 1, 2], method),
+        new Float64Array(4).fill(Number.NaN),
+        method,
+      ),
+    ));
+
   it("frequencies, mode, MAD, IQR and trimmed and winsorised means match R and SciPy", () => {
     const frequencies = Summary.frequencies([2, 1, 2, 3, 2]);
     assert.deepStrictEqual(globalThis.Array.from(frequencies.values), [1, 2, 3]);

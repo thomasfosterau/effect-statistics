@@ -831,7 +831,7 @@ export type TieMethod = RankKernel.TieMethod;
 
 /**
  * The rank of each value, from 1, as SciPy's `rankdata` (default ties:
- * `"average"`).
+ * `"average"`). A `NaN` anywhere makes every rank `NaN`.
  *
  * @example
  * ```ts
