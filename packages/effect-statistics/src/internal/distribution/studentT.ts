@@ -25,9 +25,10 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
   require(Number.isFinite(location), "StudentT", `location must be finite, got ${location}`);
   require(isPositive(scale), "StudentT", `scale must be finite and > 0, got ${scale}`);
   const half = df / 2;
-  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2).
-  const logGammaRatio = Special.logGammaHalfStep(half) + 0.5 * Math.log(half);
-  const logNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI) - Math.log(scale);
+  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2) − ½ ln(ν / 2), which vanishes as `ν` grows.
+  const halfStep = Special.logGammaHalfStep(half);
+  const standardLogNormaliser = halfStep - Special.LN_SQRT_2PI;
+  const logNormaliser = standardLogNormaliser - Math.log(scale);
   /** `P(T > t)` for the standard t, `t ≥ 0`. */
   const upperTail = (statistic: number): number => {
     const t2 = statistic * statistic;
@@ -37,7 +38,6 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
       ? 0.5 * Special.betaIComplement(0.5, half, t2 / (df + t2), df / (df + t2))
       : 0.5 * Special.betaI(half, 0.5, df / (df + t2), t2 / (df + t2));
   };
-  const standardLogNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI);
   /** The standard `t > 0` with `P(T > t) = r` by inverting the incomplete beta function. */
   const upperQuantileByBeta = (correlation: number): number => {
     if (correlation > 0.25) {
@@ -75,9 +75,10 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
     skewness: df > 3 ? 0 : Number.NaN,
     kurtosis: df > 4 ? 6 / (df - 4) : df > 2 ? Infinity : Number.NaN,
     entropy:
-      ((df + 1) / 2) * (Special.digamma((df + 1) / 2) - Special.digamma(half)) +
-      Math.log(Math.sqrt(df) * scale) +
-      Special.logBeta(half, 0.5),
+      (half + 0.5) * Special.digammaStep(half, 0.5) +
+      Special.LN_SQRT_2PI -
+      halfStep +
+      Math.log(scale),
     sample: (source) =>
       location +
       (scale * Sampling.standardNormal(source)) /

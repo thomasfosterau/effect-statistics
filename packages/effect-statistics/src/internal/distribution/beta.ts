@@ -116,10 +116,11 @@ const betaPrimeSpec = (tag: string, first: number, second: number, scale: number
         : Number.NaN,
     entropy:
       logScale +
-      lnBeta -
-      (first - 1) * Special.digamma(first) -
-      (second + 1) * Special.digamma(second) +
-      (first + second) * Special.digamma(first + second),
+      lnBeta +
+      first * Special.digammaStep(first, second) +
+      second * Special.digammaStep(second, first) +
+      Special.digamma(first) -
+      Special.digamma(second),
     sample: (source) =>
       (scale * Sampling.standardGamma(source, first)) / Sampling.standardGamma(source, second),
     logDensity: (value) => {

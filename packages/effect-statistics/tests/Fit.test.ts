@@ -7,7 +7,7 @@ import * as Result from "effect/Result";
 import * as Distribution from "../src/Distribution.ts";
 import * as Fit from "../src/Fit.ts";
 import fixtures from "./fixtures/describe.json" with { type: "json" };
-import { extremeSample, literal, oneOf } from "./helpers/arbitraries.ts";
+import { extremeSample, integer, literal, logBetween, oneOf } from "./helpers/arbitraries.ts";
 import { assertSuccess } from "./helpers/result.ts";
 
 const close = (actual: number, expected: number, tolerance: number, label: string) =>
@@ -293,5 +293,32 @@ describe("Fit", () => {
     failure(Fit.poisson([1, 2.5]));
     failure(Fit.negativeBinomial([3, 3, 3, 4]));
     failure(Fit.normal([1]));
+  });
+
+  it.prop(
+    "lognormal and exponential fits return a result for any sample in their support",
+    {
+      value: oneOf([logBetween(1e-300, 1e300), literal([Number.MIN_VALUE, 1, Number.MAX_VALUE])]),
+      copies: integer(2, 30),
+      other: logBetween(1e-300, 1e300),
+    },
+    ({ copies, other, value }) => {
+      const same = Array.makeBy(copies, () => value);
+      const [lognormal, exponential] = [Fit.lognormal(same), Fit.exponential(same)];
+      assert.isTrue(Result.isFailure(lognormal));
+      if (Result.isFailure(lognormal)) assert.instanceOf(lognormal.failure, Fit.FitError);
+      assert.strictEqual(Result.isFailure(exponential), !Number.isFinite(1 / value));
+      const mixed = [...same, other];
+      // Close values can share a logarithm, so all this asks is that it returns.
+      assert.isTrue(Result.isResult(Fit.lognormal(mixed)));
+      assert.isTrue(Result.isSuccess(Fit.exponential(mixed)) || Result.isFailure(exponential));
+    },
+    { arbitrary: { runs: 200, seed: 198 } },
+  );
+
+  it("an exponential fit to zeros is a FitError", () => {
+    const fit = Fit.exponential([0, 0, 0]);
+    assert.isTrue(Result.isFailure(fit));
+    if (Result.isFailure(fit)) assert.instanceOf(fit.failure, Fit.FitError);
   });
 });

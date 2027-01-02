@@ -254,3 +254,89 @@ describe("gamma with a very large shape", () => {
       }),
     ));
 });
+
+/** Degrees of freedom, `P(T > 2)`, `P(T > 8)`, the quantile at `1 − 2⁻¹⁰`, and the entropy. */
+type StudentT = readonly [number, number, number, number, number];
+
+const studentTs: ReadonlyArray<StudentT> = [
+  [3e5, 0.02275058187361252, 6.242889216918939e-16, 3.0972964197581176, 1.4189418665407838],
+  [1e6, 0.022750266925659603, 6.22753171660126e-16, 3.097277280620164, 1.4189395332049226],
+  [1e8, 0.022750133297953376, 6.221026254114769e-16, 3.0972691602228015, 1.4189385432046728],
+  [1e10, 0.02275013196167695, 6.220961231067057e-16, 3.0972690790190245, 1.4189385333046727],
+  [1e12, 0.022750131948314184, 6.220960580839736e-16, 3.097269078206987, 1.4189385332056728],
+  [1e14, 0.022750131948180558, 6.220960574337463e-16, 3.0972690781988663, 1.4189385332046827],
+  // From here on it is the normal, to a double's precision.
+  [1e18, 0.02275013194817921, 6.220960574271791e-16, 3.0972690781987846, 1.4189385332046727],
+  [1e200, 0.02275013194817921, 6.220960574271791e-16, 3.0972690781987846, 1.4189385332046727],
+  [1e308, 0.02275013194817921, 6.220960574271791e-16, 3.0972690781987846, 1.4189385332046727],
+];
+
+/** Both degrees of freedom, the CDF at 2 and at ⅛, and the entropy. */
+type FisherF = readonly [number, number, number, number, number];
+
+const fs: ReadonlyArray<FisherF> = [
+  [5, 3e5, 0.9247614481625142, 0.01317010574385695, 0.8136688442503442],
+  [1, 1e6, 0.8427004816191653, 0.27632631563600374, 0.7837586104743504],
+  [5, 1e10, 0.9247647537543169, 0.013169986819555397, 0.8136571779808993],
+  [3, 1e14, 0.8883897749052801, 0.054642915808974075, 0.9555076672673272],
+  [5, 1e18, 0.9247647538534878, 0.013169986815987557, 0.8136571776308993],
+  [12, 1e12, 0.9796589705820015, 0.00013055446292494717, 0.4651439314019886],
+];
+
+describe("very many degrees of freedom", () => {
+  it("Student-t approaches the normal", () =>
+    Array.forEach(studentTs, ([df, near, far, quantile, entropy]) => {
+      const student = Distribution.studentT(df);
+      const label = `t(${df})`;
+      assertRelative(student.survival(2), near, 1e-13, `${label} at 2`);
+      assertRelative(student.cdf(-8), far, 1e-13, `${label} at −8`);
+      assertRelative(student.inverseSurvival(2 ** -10), quantile, 1e-14, `${label} quantile`);
+      assertRelative(student.entropy, entropy, 1e-14, `${label} entropy`);
+    }));
+
+  it("F approaches a chi-squared over its degrees of freedom", () =>
+    Array.forEach(fs, ([d1, d2, above, below, entropy]) => {
+      const fisher = Distribution.f(d1, d2);
+      const reciprocal = Distribution.f(d2, d1);
+      const label = `F(${d1}, ${d2})`;
+      assertRelative(fisher.cdf(2), above, 1e-13, `${label} at 2`);
+      assertRelative(fisher.cdf(0.125), below, 1e-13, `${label} at ⅛`);
+      assertRelative(reciprocal.survival(0.5), above, 1e-13, `1 / ${label} at ½`);
+      assertRelative(fisher.quantile(below), 0.125, 1e-13, `${label} quantile`);
+      assertRelative(reciprocal.quantile(1 - above), 0.5, 1e-13, `1 / ${label} quantile`);
+      assertRelative(fisher.entropy, entropy, 1e-13, `${label} entropy`);
+    }));
+
+  it("the incomplete beta function is continuous where the gamma form takes over", () =>
+    // At the first shape, and at the second shape for a given first.
+    Array.forEach([0.5, 1, 1.5], (ratio) =>
+      Array.forEach(
+        [
+          [1e5, 2.5],
+          [1e6, Math.cbrt(1e5)],
+        ] as const,
+        ([large, other]) => {
+          const at = (shift: number) => {
+            const first = large * (1 + shift);
+            return Special.betaI(other, first, (ratio * other) / first);
+          };
+          assertRelative(at(-1e-9), at(1e-9), 1e-7, `${other} of ${large} at ${ratio}`);
+        },
+      ),
+    ));
+
+  it("beta quantiles invert its CDF", () =>
+    Array.forEach([1e5, 1e9, 1e15, 1e200], (large) =>
+      Array.forEach([0.5, 1, 9, 400, 2e5], (other) =>
+        Array.forEach([1e-10, 0.1, 0.5, 0.9], (probability) => {
+          const value = Special.betaIInverse(other, large, probability);
+          assertRelative(
+            Special.betaI(other, large, value),
+            probability,
+            1e-11,
+            `beta(${other}, ${large}) at ${probability}`,
+          );
+        }),
+      ),
+    ));
+});
