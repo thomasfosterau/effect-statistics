@@ -40,9 +40,9 @@ const fraction: Parameter = {
   invalid: [Number.NaN, -0.5, 1.5],
 };
 
-/** Up to a half: nearer 1, the binomial's quantile search starts at a CDF it can't evaluate. */
+/** Close to 1 often, where the binomial's quantile search starts at the top of the support. */
 const binomialProbability: Parameter = {
-  valid: oneOf([literal([0, 0.5]), between(0, 0.5)]),
+  valid: oneOf([fraction.valid, literal([0.999, 1 - 1e-7])]),
   invalid: fraction.invalid,
 };
 
@@ -54,8 +54,11 @@ const positiveProbability: Parameter = {
   invalid: [...fraction.invalid, 0],
 };
 
-/** Away from 0 and 1, where rounding can lose the bracket of a mixture's quantile. */
-const weight: Parameter = { valid: between(0.05, 0.95), invalid: [...notFinite, -1, 2] };
+/** All the weight on one component, or nearly, puts a mixture's quantile at an end of its bracket. */
+const weight: Parameter = {
+  valid: oneOf([fraction.valid, literal([1e-17])]),
+  invalid: [...notFinite, -1, 2],
+};
 
 const count = (minimum: number, maximum: number): Parameter => ({
   valid: oneOf([literal([minimum, minimum + 1]), integer(minimum, maximum)]),
