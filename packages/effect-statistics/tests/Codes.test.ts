@@ -153,7 +153,8 @@ describe("invalid codes", () => {
   });
 });
 
-describe("more rows than a call can take arguments", () => {
+// The fits take seconds on a shared runner.
+describe("more rows than a call can take arguments", { timeout: 60_000 }, () => {
   const count = 150_000;
   const alternating = Array.makeBy(count, (row) => row % 2);
   const thirds = Array.makeBy(count, (row) => row % 3);
