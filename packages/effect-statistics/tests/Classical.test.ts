@@ -33,6 +33,40 @@ describe("rank tests", () => {
     );
   });
 
+  it("exact upper tails keep their precision, mirroring the lower ones", () => {
+    Array.forEach([30, 45], (count) => {
+      const low = Array.makeBy(count, (index) => index);
+      const high = Array.makeBy(count, (index) => 100 + index);
+      // Of the C(2n, n) orderings, one separates the samples this way round.
+      const orderings = Array.reduce(
+        low,
+        1,
+        (total, index) => (total * (count + 1 + index)) / (index + 1),
+      );
+      assertClose(
+        Test.mannWhitney(high, low, { alternative: "greater" }).pValue,
+        1 / orderings,
+        1e-12,
+        `greater, ${count}`,
+      );
+      assertClose(
+        Test.mannWhitney(low, high, { alternative: "less" }).pValue,
+        1 / orderings,
+        1e-12,
+        `less, ${count}`,
+      );
+      assertClose(Test.mannWhitney(high, low).pValue, 2 / orderings, 1e-12, `two-sided, ${count}`);
+      // Kendall's test shares the tail: one permutation of n! is fully concordant.
+      const permutations = Array.reduce(low, 1, (total, index) => total * (index + 1));
+      assertClose(
+        Test.kendallTest(low, high, { alternative: "greater" }).pValue,
+        1 / permutations,
+        1e-12,
+        `Kendall, ${count}`,
+      );
+    });
+  });
+
   it("Wilcoxon signed-rank matches R", () => {
     assertOutcome(Test.wilcoxonSignedRank(fx.d), fx.srExact, "exact");
     assertOutcome(
