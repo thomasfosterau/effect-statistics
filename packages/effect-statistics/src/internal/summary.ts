@@ -187,11 +187,53 @@ const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
   return { count, weight, weight2, mean: centre, m2, m3, m4 };
 };
 
+const areFinite = ({ m2, m3, m4 }: Accumulated): boolean =>
+  Number.isFinite(m2) && Number.isFinite(m3) && Number.isFinite(m4);
+
+/**
+ * `usual`, the moments of `xs`, with its central sums replaced where they
+ * overflowed: taken of `xs` scaled by a power of two, which is exact, and
+ * scaled back. One that really exceeds the largest double is then infinite.
+ */
+const withRescaledSums = (
+  usual: Accumulated,
+  xs: Float64Array,
+  accumulateScaled: (scaled: Float64Array) => Accumulated,
+): Accumulated => {
+  const [lo, hi] = extent(xs);
+  // Scaled back, any rounding error would be huge.
+  if (lo === hi) return { ...usual, mean: lo, m2: 0, m3: 0, m4: 0 };
+  // The logarithm of the largest double rounds up to 1024.
+  const scale = 2 ** Math.min(1023, Math.floor(Math.log2(Math.max(-lo, hi))));
+  const { m2, m3, m4 } = accumulateScaled(xs.map((value) => value / scale));
+  // One factor at a time: a power of `scale` can overflow, and 0 times that is `NaN`.
+  return {
+    ...usual,
+    m2: m2 * scale * scale,
+    m3: m3 * scale * scale * scale,
+    m4: m4 * scale * scale * scale * scale,
+  };
+};
+
 /** The moments of `values` (weighted by `weights`, if given), in two passes for stability. */
-export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number>): Accumulated =>
-  weights === undefined
-    ? unweighted(toFloat64(values))
-    : weighted(toFloat64(values), toFloat64(weights));
+export const accumulate = (values: ArrayLike<number>, weights?: ArrayLike<number>): Accumulated => {
+  const xs = toFloat64(values);
+  if (weights === undefined) {
+    const usual = unweighted(xs);
+    return areFinite(usual) || !Number.isFinite(usual.mean)
+      ? usual
+      : withRescaledSums(usual, xs, unweighted);
+  }
+  const ws = toFloat64(weights);
+  const usual = weighted(xs, ws);
+  if (areFinite(usual) || !Number.isFinite(usual.mean)) return usual;
+  const kept = ws.filter((weight) => weight !== 0);
+  return withRescaledSums(
+    usual,
+    xs.filter((_, row) => ws[row] !== 0),
+    (scaled) => weighted(scaled, kept),
+  );
+};
 
 /** Combines two summaries (Pébay's pairwise formulas, with weights for counts). */
 export const combine = (left: Accumulated, right: Accumulated): Accumulated => {

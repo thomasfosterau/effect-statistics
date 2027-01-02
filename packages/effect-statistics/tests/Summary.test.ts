@@ -10,6 +10,7 @@ import fixtures from "./fixtures/summary.json" with { type: "json" };
 import {
   between,
   extremeSample,
+  integer,
   literal,
   oneOf,
   sample,
@@ -213,10 +214,41 @@ describe("Summary", () => {
     { arbitrary: { seed: 175, runs: 300 } },
   );
 
-  it("identical values near the largest double have no variance", () => {
-    const moments = Summary.moments([1e308, 1e308, 1e308]);
-    assert.strictEqual(moments.mean, 1e308);
-    assert.strictEqual(moments.m2, 0);
+  it.prop(
+    "identical huge values have no variance, weighted or not",
+    {
+      magnitude: between(150, 308),
+      sign: literal([1, -1]),
+      count: integer(2, 2000),
+    },
+    ({ count, magnitude, sign }) => {
+      const value = sign * 10 ** magnitude;
+      const xs = Array.replicate(value, count);
+      const weights = Array.map(xs, (_, index) => 1 + (index % 3));
+      Array.forEach([Summary.moments(xs), Summary.moments(xs, weights)], (moments) => {
+        assert.strictEqual(moments.mean, value);
+        assert.strictEqual(Summary.variance(moments), 0);
+      });
+    },
+    { arbitrary: { seed: 191, runs: 200 } },
+  );
+
+  it("a variance past the largest double is infinite, and one within it survives a larger power", () => {
+    const wide = [-3e200, 1e200, 2e200, 5e200];
+    Array.forEach([Summary.moments(wide), Summary.moments(wide, [1, 2, 1, 1])], (moments) => {
+      assert.strictEqual(Summary.variance(moments), Infinity);
+      assert.strictEqual(moments.m4, Infinity);
+    });
+    // The fourth powers overflow, and the squares don't.
+    assertRelativeClose(
+      Summary.variance(Summary.moments([1e100, 2e100, 3e100])) / 1e200,
+      1,
+      1e-14,
+      "1e100",
+    );
+    // An infinity that carries no weight doesn't count.
+    const ignored = Summary.moments([1e300, Infinity, 1e300, 1e300], [0.1, 0, 0.1, 0.1]);
+    assert.strictEqual(ignored.m2, 0);
   });
 
   it.prop(
