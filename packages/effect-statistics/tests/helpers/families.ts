@@ -13,13 +13,16 @@ const notFinite = [Number.NaN, Infinity, -Infinity] as const;
 
 const location: Parameter = { valid: oneOf([literal([0]), between(-20, 20)]), invalid: notFinite };
 
-const positiveUpTo = (maximum: number): Parameter => ({
-  valid: oneOf([literal([0.5, 1, 2]), logBetween(0.5, maximum)]),
+const positiveBetween = (minimum: number, maximum: number): Parameter => ({
+  valid: oneOf([literal([0.5, 1, 2]), logBetween(minimum, maximum)]),
   invalid: [...notFinite, 0, -1],
 });
 
-// Student-t and F quantiles lose their far tails below half a degree of freedom.
-const positive = positiveUpTo(200);
+// With a shape below this, quantiles at small probabilities overflow or underflow a double.
+const positive = positiveBetween(0.1, 200);
+
+/** Degrees of freedom, twice a shape. */
+const degreesOfFreedom = positiveBetween(0.2, 200);
 
 const nonNegative: Parameter = {
   valid: oneOf([literal([0]), logBetween(0.5, 200)]),
@@ -29,9 +32,9 @@ const nonNegative: Parameter = {
 /** A parameter whose zero is allowed but degenerate, as a standard deviation's is. */
 const spread: Parameter = { ...positive, invalid: nonNegative.invalid };
 
-/** A tail shape: zero, or far enough from it that the GEV keeps its digits. */
+/** A tail shape: often zero or within rounding of it, where the formulas tend to a limit. */
 const tail: Parameter = {
-  valid: oneOf([literal([0, -1, 1]), logBetween(0.01, 2), between(-2, -0.01)]),
+  valid: oneOf([literal([0, -1, 1]), logBetween(1e-17, 2), between(-2, 0)]),
   invalid: notFinite,
 };
 
@@ -81,7 +84,7 @@ export const families: Array.NonEmptyReadonlyArray<Family> = [
   },
   {
     name: "lognormal",
-    parameters: [location, positiveUpTo(3)],
+    parameters: [location, positiveBetween(0.1, 3)],
     make: (mu = 0, sigma = 1) => Distribution.lognormal(mu, sigma),
   },
   {
@@ -106,7 +109,7 @@ export const families: Array.NonEmptyReadonlyArray<Family> = [
   },
   {
     name: "studentT",
-    parameters: [positive, location, positive],
+    parameters: [degreesOfFreedom, location, positive],
     make: (df = 1, centre = 0, scale = 1) => Distribution.studentT(df, centre, scale),
   },
   {
@@ -153,10 +156,10 @@ export const families: Array.NonEmptyReadonlyArray<Family> = [
   },
   {
     name: "chiSquared",
-    parameters: [positive],
+    parameters: [degreesOfFreedom],
     make: (df = 1) => Distribution.chiSquared(df),
   },
-  { name: "chi", parameters: [positive], make: (df = 1) => Distribution.chi(df) },
+  { name: "chi", parameters: [degreesOfFreedom], make: (df = 1) => Distribution.chi(df) },
   {
     name: "inverseGamma",
     parameters: [positive, positive],
@@ -169,7 +172,7 @@ export const families: Array.NonEmptyReadonlyArray<Family> = [
   },
   {
     name: "f",
-    parameters: [positive, positive],
+    parameters: [degreesOfFreedom, degreesOfFreedom],
     make: (d1 = 1, d2 = 1) => Distribution.f(d1, d2),
   },
   {

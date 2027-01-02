@@ -34,6 +34,17 @@ const weibullMoments: ReadonlyArray<Moments> = [
   [0.5, 2, 20, 6.618761213399377, 84.72],
 ];
 
+const chiMoments: ReadonlyArray<Moments> = [
+  [1, 0.7978845608028654, 0.3633802276324187, 0.995271746431156, 0.8691773036059741],
+  [2, 1.2533141373155003, 0.4292036732051034, 0.6311106578189372, 0.24508930068763807],
+  [10, 3.084327759799864, 0.4869222701279531, 0.23742881429010143, 0.008520286211761737],
+  [49, 6.96437913268813, 0.49742329617813336, 0.10230284732823428, 0.0003217967226419108],
+  [100, 9.975031639551052, 0.4987437899554739, 0.07115252023141572, 7.611758446649681e-5],
+  [1e4, 99.9975000312539, 0.49998749937503906, 0.00707150975304685, 7.50112492964883e-9],
+  [1e6, 999.9997500000312, 0.4999998749999375, 0.0007071072231282803, 7.500011249992969e-13],
+  [1e12, 999999.99999975, 0.499999999999875, 7.071067811869895e-7, 7.50000000001125e-25],
+];
+
 /** `a`, `x`, and the tail of Gamma(a) on the side of `x`: `P(a, x)` below `a`, `Q(a, x)` from it. */
 const gammaTails: ReadonlyArray<readonly [number, number, number]> = [
   [100000, 93675.44467966324, 3.932625047958639e-93],
@@ -103,6 +114,9 @@ describe("a tail shape close to 0", () => {
     });
   });
 });
+
+it("the chi keeps its moments with many degrees of freedom", () =>
+  assertMoments((df) => Distribution.chi(df), chiMoments));
 
 describe("far tails with few degrees of freedom", () => {
   it("quantiles too small for a double are 0, and too large are Infinity", () => {

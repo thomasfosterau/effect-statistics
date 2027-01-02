@@ -43,7 +43,7 @@ const lanczos = (value: number): number => {
  * The Stirling correction `ln Γ(z) − ((z − ½) ln z − z + ln √(2π))`, which
  * tends to `1 / (12z)`.
  */
-export const stirlerr = (zScore: number): number => {
+const stirlerr = (zScore: number): number => {
   if (zScore >= 15) {
     const quotient = 1 / zScore;
     const r2 = quotient * quotient;
@@ -283,6 +283,18 @@ const gammaContinuedFraction = (amount: number, value: number): number => {
   return Math.exp(logGammaPrefix(amount, value)) * step;
 };
 
+/**
+ * `ln Γ(h + ½) − ln Γ(h) − ½ ln h`, which tends to `−1 / (8h)`, to full
+ * precision: by Stirling's series, after raising a small `h` by recurrence.
+ */
+export const logGammaHalfStep = (half: number): number => {
+  let raised = half;
+  let sum = 0;
+  // The step from `h` to `h + 1` is ½ ln((h + ½)² / (h(h + 1))).
+  for (; raised < 15; raised++) sum -= 0.5 * Math.log1p(0.25 / (raised * (raised + 1)));
+  return sum + raised * log1pmx(0.5 / raised) + stirlerr(raised + 0.5) - stirlerr(raised);
+};
+
 // Temme's uniform expansion (DLMF 8.12.7): the coefficients of `a⁻ᵏ` as Taylor
 // series in `η`, constant term last. Cut off for `a ≥ TEMME_SHAPE` and
 // `|x − a| ≤ TEMME_RANGE · a`, where what is left out is below an ulp.
@@ -302,7 +314,8 @@ const TEMME_C2 = [
 ] as const;
 const TEMME_C3 = 0.0006494341563786008;
 
-const horner = (value: number, code: ReadonlyArray<number>): number => {
+/** A polynomial, highest degree first. */
+export const horner = (value: number, code: ReadonlyArray<number>): number => {
   let sum = 0;
   for (let row = 0; row < code.length; row++) sum = sum * value + code[row]!;
   return sum;

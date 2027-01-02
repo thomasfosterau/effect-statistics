@@ -652,14 +652,8 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
   require(Number.isFinite(location), "StudentT", `location must be finite, got ${location}`);
   require(isPositive(scale), "StudentT", `scale must be finite and > 0, got ${scale}`);
   const half = df / 2;
-  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2), by Stirling's series when ν is large.
-  const logGammaRatio =
-    half >= 15
-      ? half * Special.log1pmx(0.5 / half) +
-        0.5 * Math.log(half) +
-        Special.stirlerr(half + 0.5) -
-        Special.stirlerr(half)
-      : Special.logGamma(half + 0.5) - Special.logGamma(half);
+  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2).
+  const logGammaRatio = Special.logGammaHalfStep(half) + 0.5 * Math.log(half);
   const logNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI) - Math.log(scale);
   /** `P(T > t)` for the standard t, `t ≥ 0`. */
   const upperTail = (statistic: number): number => {
@@ -1462,6 +1456,34 @@ export const chiSquared = (component: number): Univariate => {
   return univariate(gammaSpec("ChiSquared", component / 2, 2));
 };
 
+// Asymptotic series in `1 / k`, highest degree first and with exact coefficients, of the chi's
+// `(1 − 2σ²) k` and `kurtosis · k²`, which cancel to rounding error when `k` is large.
+const CHI_ASYMPTOTIC = 40;
+const CHI_SPREAD = [
+  1.7680587768554688, -3.360687255859375, -0.31524658203125, 0.5791015625, 0.103515625, -0.1796875,
+  -0.078125, 0.125, 0.25,
+] as const;
+const CHI_KURTOSIS = [
+  120.62816619873047, -230.01937866210938, -12.92266845703125, 23.9501953125, 2.197265625,
+  -3.8671875, -0.703125, 1.125, 0.75,
+] as const;
+
+/** The chi's first four moments. */
+const chiMoments = (component: number) => {
+  // ln(μ² / k).
+  const logRatio = 2 * Special.logGammaHalfStep(component / 2);
+  const mean = Math.sqrt(component) * Math.exp(logRatio / 2);
+  const variance = -component * Math.expm1(logRatio);
+  const sd = Math.sqrt(variance);
+  const isLarge = component >= CHI_ASYMPTOTIC;
+  const spread = isLarge ? Special.horner(1 / component, CHI_SPREAD) / component : 1 - 2 * variance;
+  const skewness = (mean * spread) / sd ** 3;
+  const kurtosis = isLarge
+    ? Special.horner(1 / component, CHI_KURTOSIS) / component / component
+    : (2 * (1 - mean * sd * skewness - variance)) / variance;
+  return { mean, variance, skewness, kurtosis };
+};
+
 /**
  * The chi distribution with `component` degrees of freedom: the length of a vector
  * of `component` standard normals (Rayleigh at `k = 2`, Maxwell at `k = 3`).
@@ -1483,21 +1505,13 @@ export const chi = (component: number): Univariate => {
     component,
   ), "Chi", `degrees of freedom must be finite and > 0, got ${component}`);
   const half = component / 2;
-  const mean =
-    Math.SQRT2 * Math.exp(Special.logGamma((component + 1) / 2) - Special.logGamma(half));
-  const variance = component - mean * mean;
-  const sd = Math.sqrt(variance);
-  const skewness = (mean * (1 - 2 * variance)) / sd ** 3;
   const base = (1 - half) * Math.LN2 - Special.logGamma(half);
   return univariate({
     tag: "Chi",
     discrete: false,
     support: [0, Infinity],
-    mean,
-    variance,
+    ...chiMoments(component),
     mode: component >= 1 ? Math.sqrt(component - 1) : 0,
-    skewness,
-    kurtosis: (2 * (1 - mean * sd * skewness - variance)) / variance,
     entropy:
       Special.logGamma(half) +
       0.5 * (component - Math.LN2 - (component - 1) * Special.digamma(half)),
