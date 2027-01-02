@@ -70,7 +70,8 @@ const bisect = (holds: (k: number) => boolean, aIn: number, bIn: number): number
 
 /**
  * The `x` in `[lo, hi]` where the increasing `f` crosses `target`, by Brent's
- * method; widens an infinite bracket by doubling first.
+ * method; widens an infinite bracket by doubling first. Without a crossing, the
+ * end nearer the target.
  */
 export const crossing = (
   transform: (x: number) => number,
@@ -105,7 +106,9 @@ export const crossing = (
     hi,
     1e-15 * Math.max(1, Math.abs(lo), Math.abs(hi)),
   );
-  return result.converged ? result.root : Number.NaN;
+  if (result.converged) return result.root;
+  // Rounding can leave both ends on one side of a target that one of them meets.
+  return transform(hi) <= target ? hi : transform(lo) >= target ? lo : Number.NaN;
 };
 
 /**
