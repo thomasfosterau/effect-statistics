@@ -109,7 +109,8 @@ export * as MonteCarlo from "./MonteCarlo.ts";
 
 /**
  * Multilevel regression and post-stratification, configured as data: the
- * outcome, effects, fitting method (Laplace or MCMC), raking and cells.
+ * outcome, effects, fitting method (Laplace, MCMC or variational), raking and
+ * cells.
  *
  * @since 0.2.0
  */
