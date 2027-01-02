@@ -65,6 +65,10 @@ export const fold = (chains: Chains): Chains => {
   return chains.map((chain) => Float64Array.from(chain, (index) => Math.abs(index - median)));
 };
 
+/** Whether every draw is finite. Check before ranking or splitting, which hide draws that aren't. */
+export const allFinite = (chains: Chains): boolean =>
+  chains.every((chain) => chain.every((draw) => Number.isFinite(draw)));
+
 /** Whether every draw is the same, or any is not finite. */
 const degenerate = (chains: Chains): boolean => {
   const first = chains[0]?.[0] ?? 0;
@@ -156,9 +160,10 @@ export const pooledQuantile = (sorted: Float64Array, probability: number): numbe
 export const indicator = (chains: Chains, position: number): Chains =>
   chains.map((chain) => Float64Array.from(chain, (index) => (index <= position ? 1 : 0)));
 
-/** The shortest interval holding `level` of the sorted draws (as ArviZ's `hdi`). */
+/** The shortest interval holding `level` of the sorted draws (as ArviZ's `hdi`); `NaN` with a `NaN`. */
 export const hdi = (sorted: Float64Array, level: number): readonly [number, number] => {
   const count = sorted.length;
+  if (Number.isNaN(sorted[count - 1]!)) return [Number.NaN, Number.NaN];
   const width = Math.floor(level * count);
   let best = 0;
   let bestWidth = Infinity;

@@ -248,6 +248,19 @@ describe("correlation", () => {
     assertClose(pearsonTestResult.upper, fx.pearson.upper, 1e-9, "upper");
   });
 
+  it("Pearson keeps its digits on very large and very small samples", () => {
+    const expected = Test.pearsonTest(fx.xs, fx.ys);
+    Array.forEach([2 ** 900, 2 ** -900], (scale) =>
+      assert.deepStrictEqual(
+        Test.pearsonTest(
+          Array.map(fx.xs, (value) => value * scale),
+          fx.ys,
+        ),
+        expected,
+      ),
+    );
+  });
+
   it.each([
     { method: "exact", x: fx.xs9, y: fx.ys9, expected: fx.spearman9, tolerance: 1e-12 },
     { method: "Edgeworth", x: fx.xs, y: fx.ys, expected: fx.spearman, tolerance: 1e-9 },

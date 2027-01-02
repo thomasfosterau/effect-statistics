@@ -13,7 +13,7 @@ import * as Linalg from "./linalg.ts";
 
 /** A grouping factor: each observation's level, and the columns of `Z` that vary by level. */
 export interface Factor {
-  /** The level of each observation, from 0; a negative level has no effect. */
+  /** The level of each observation, from 0. */
   readonly index: Int32Array;
   readonly levels: number;
   /** Random-effect terms per level (1 for an intercept alone). */
@@ -92,7 +92,7 @@ export const positions = (factors: ReadonlyArray<Factor>, row: number, at: Int32
   for (const factor of factors) {
     const level = factor.index[row]!;
     for (let index = 0; index < factor.r; index++)
-      at[col + index] = level >= 0 ? factor.start + level * factor.r + index : -1;
+      at[col + index] = factor.start + level * factor.r + index;
     col += factor.r;
   }
 };
@@ -140,7 +140,7 @@ const predictInto = (
     let fixedEntry = fixed[row]!;
     for (let index = 0; index < ws.width; index++) {
       const inner = ws.at[index]!;
-      if (inner >= 0) fixedEntry += ws.v[row * ws.width + index]! * upper[inner]!;
+      fixedEntry += ws.v[row * ws.width + index]! * upper[inner]!;
     }
     eta[row] = fixedEntry;
     mu[row] = model.problem.link.inverse(fixedEntry);
@@ -184,13 +184,11 @@ const curvature = (
     positions(model.factors, row, ws.at);
     for (let index = 0; index < ws.width; index++) {
       const ka = ws.at[index]!;
-      if (ka < 0) continue;
       const va = ws.v[row * ws.width + index]!;
       score[ka]! += secondQuotient * va;
       for (let other = 0; other < ws.width; other++) {
         const kb = ws.at[other]!;
-        if (kb >= 0)
-          hessian[ka * basisStart + kb]! += quotient * va * ws.v[row * ws.width + other]!;
+        hessian[ka * basisStart + kb]! += quotient * va * ws.v[row * ws.width + other]!;
       }
     }
   }
@@ -287,7 +285,6 @@ export const jointPrecision = (model: Model, theta: Float64Array, mode: Mode): F
       row[count++] = values[index * columns + column]!;
     }
     for (let leftStart = 0; leftStart < width; leftStart++) {
-      if (at[leftStart]! < 0) continue;
       cols[count] = columns + at[leftStart]!;
       row[count++] = zLambdaResult[index * width + leftStart]!;
     }
@@ -358,13 +355,8 @@ export const adaptiveDeviance = (
     (_, index) => mode.u[index]! * mode.u[index]!,
   );
   const gk = new Float64Array(factor.levels * nodes.length);
-  let unattached = 0;
   for (let row = 0; row < count; row++) {
     const level = factor.index[row]!;
-    if (level < 0) {
-      unattached += -2 * logLik(row, fixed[row]!);
-      continue;
-    }
     const product = scale * factor.z[row]!;
     const derivativeValue = model.problem.link.derivative(mode.eta[row]!);
     curvatureOf[level] =
@@ -375,7 +367,6 @@ export const adaptiveDeviance = (
   }
   for (let row = 0; row < count; row++) {
     const level = factor.index[row]!;
-    if (level < 0) continue;
     const quotient = 1 / Math.sqrt(curvatureOf[level]!);
     const product = scale * factor.z[row]!;
     for (let inner = 0; inner < nodes.length; inner++) {
@@ -384,7 +375,7 @@ export const adaptiveDeviance = (
         gk[level * nodes.length + inner]! - 2 * logLik(row, fixed[row]! + product * sum);
     }
   }
-  let total = unattached;
+  let total = 0;
   for (let level = 0; level < factor.levels; level++) {
     const quotient = 1 / Math.sqrt(curvatureOf[level]!);
     let sum = 0;

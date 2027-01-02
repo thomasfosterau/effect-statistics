@@ -13,7 +13,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Special from "./special.ts";
 
-/** A grouping factor: each row's level (negative for none), and where its levels start. */
+/** A grouping factor: each row's level, and where its levels start. */
 interface Factor {
   readonly index: ArrayLike<number>;
   readonly start: number;
@@ -122,7 +122,7 @@ const logOdds = (model: Model, position: Float64Array, sigma: Float64Array, row:
     eta += predictors[row * coefficients + column]! * position[column]!;
   for (let at = 0; at < factors.length; at++) {
     const level = factors[at]!.index[row]!;
-    if (level >= 0) eta += sigma[at]! * position[factors[at]!.start + level]!;
+    eta += sigma[at]! * position[factors[at]!.start + level]!;
   }
   return eta;
 };
@@ -147,7 +147,7 @@ export const logDensity = (
         gradient[column]! += residual * predictors[row * coefficients + column]!;
       for (let at = 0; at < factors.length; at++) {
         const level = factors[at]!.index[row]!;
-        if (level >= 0) gradient[factors[at]!.start + level]! += residual;
+        gradient[factors[at]!.start + level]! += residual;
       }
     }
     return lp + addPriors(model, position, sigma, gradient);

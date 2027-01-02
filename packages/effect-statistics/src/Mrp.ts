@@ -158,7 +158,7 @@ export type Raking = typeof Raking.Type;
 const effects = {
   /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
   fixed: Schema.Array(Schema.String),
-  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. A negative code has no intercept. */
+  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. */
   random: Schema.Array(Schema.String),
 };
 
@@ -416,7 +416,7 @@ const designOf = (columns: Columns, fixed: ReadonlyArray<string>, count: number,
     ]).slice(0, count),
   );
 
-/** A column of categories or areas. */
+/** A column of codes from 0, below `count`. */
 const codesOf = (
   columns: Columns,
   name: string,
@@ -424,7 +424,7 @@ const codesOf = (
   count = Infinity,
 ): ArrayLike<number> => {
   const column = columnOf(columns, name, where);
-  if (!Codes.within(column, 0, count)) {
+  if (!Codes.within(column, count)) {
     const range = count === Infinity ? "from 0" : `from 0 to ${count - 1}`;
     throw new ConfigError({ reason: `${name} must hold integers ${range} in the ${where}` });
   }
@@ -434,12 +434,8 @@ const codesOf = (
 /** How many levels a random column has across the sample and the cells. */
 const levelsOf = (sample: Columns, cells: Columns, name: string): number =>
   Math.max(
-    ...Array.map([[sample, "sample"] as const, [cells, "cells"] as const], ([columns, where]) => {
-      const column = columnOf(columns, name, where);
-      if (!Codes.areLevels(column, Infinity))
-        throw new ConfigError({ reason: `${name} must hold integer codes in the ${where}` });
-      return Codes.countOf(column);
-    }),
+    Codes.countOf(codesOf(sample, name, "sample")),
+    Codes.countOf(codesOf(cells, name, "cells")),
   );
 
 const trialsOf = (config: Config, sample: Columns, count: number): ArrayLike<number> =>
@@ -677,7 +673,7 @@ const directEstimates = (
  * give every chain the same `Distribution.fromRandom`.
  *
  * Fails as the fitting method does; throws a `ConfigError` when a named
- * column is missing or its codes aren't integers.
+ * column is missing or its codes aren't integers from 0.
  *
  * @example
  * ```ts
@@ -912,12 +908,7 @@ export const runMultinomial = (
     outcome.weights === undefined
       ? new Float64Array(count).fill(1)
       : columnOf(sample, outcome.weights, "sample");
-  const counts = Array.map(random, (name) =>
-    Math.max(
-      Codes.countOf(codesOf(sample, name, "sample")),
-      Codes.countOf(codesOf(cells, name, "cells")),
-    ),
-  );
+  const counts = Array.map(random, (name) => levelsOf(sample, cells, name));
   const areaColumn = codesOf(cells, cellColumns.area, "cells");
   const frame = frameOf(config, cells, cellCount, categories, counts, areaColumn);
   const parameterDraws = Mcmc.multinomialLogit(designOf(sample, fixed, count, "sample"), outcomes, {

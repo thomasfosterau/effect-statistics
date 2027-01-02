@@ -1095,17 +1095,6 @@ export const PearsonCorrelation = Schema.Struct({
  */
 export type PearsonCorrelation = typeof PearsonCorrelation.Type;
 
-const pearson = (left: ArrayLike<number>, right: ArrayLike<number>): number => {
-  const mx = sum(left) / left.length;
-  const my = sum(right) / right.length;
-  const xs = globalThis.Array.from(left, (index) => index - mx);
-  const ys = globalThis.Array.from(right, (index) => index - my);
-  const sxy = Array.reduce(xs, 0, (total, variance, index) => total + variance * (ys[index] ?? 0));
-  const sxx = Array.reduce(xs, 0, (total, variance) => total + variance * variance);
-  const syy = Array.reduce(ys, 0, (total, variance) => total + variance * variance);
-  return sxy / Math.sqrt(sxx * syy);
-};
-
 /**
  * Pearson's product-moment correlation test, as R's `cor.test(x, y)`: t
  * with n − 2 df, and the interval from Fisher's z.
@@ -1126,7 +1115,7 @@ export const pearsonTest = (
   options: { readonly alternative?: Alternative; readonly level?: number } = {},
 ): PearsonCorrelation => {
   const count = design.length;
-  const estimate = pearson(design, responses);
+  const estimate = Summary.correlation(design, responses);
   const df = count - 2;
   const statistic = estimate * Math.sqrt(df / (1 - estimate * estimate));
   const alternative = options.alternative ?? "twoSided";
@@ -1177,7 +1166,7 @@ export const spearmanTest = (
   const count = design.length;
   const rx = Kernel.ranks(design);
   const ry = Kernel.ranks(responses);
-  const estimate = pearson(rx, ry);
+  const estimate = Summary.correlation(rx, ry);
   const scale = (count * count * count - count) / 6;
   const statistic = scale * (1 - estimate);
   // Without an estimate (a NaN in a sample) only the t approximation gives NaN.

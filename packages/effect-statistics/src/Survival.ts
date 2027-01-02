@@ -450,7 +450,7 @@ export const cox = (
   checkTimes("cox", time, event, rows);
   const strata = options.strata ?? new Float64Array(rows);
   require(strata.length === rows, "cox", `needs ${rows} strata`);
-  require(Codes.within(strata, 0, Infinity), "cox", "strata must be integers from 0");
+  require(Codes.within(strata, Infinity), "cox", "strata must be integers from 0");
   const count = Math.max(1, Codes.countOf(strata));
   const means = Float64Array.from(
     { length: cols },

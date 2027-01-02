@@ -709,11 +709,7 @@ export const multinomialLogit = (
   const { cols, rows: count } = design;
   require(responses.length === count, `y needs ${count} entries, got ${responses.length}`);
   const categories = options.categories ?? Codes.countOf(responses);
-  require(Codes.within(
-    responses,
-    0,
-    categories,
-  ), `outcomes must be integers in [0, ${categories})`);
+  require(Codes.within(responses, categories), `outcomes must be integers in [0, ${categories})`);
   const outcomes = Int32Array.from(responses);
   const weights = column(count, 1, "weights", options.weights);
   const product = (categories - 1) * cols;
