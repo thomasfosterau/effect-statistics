@@ -45,7 +45,8 @@ const spread = (design: ArrayLike<number>): number => {
 
 /**
  * Silverman's rule of thumb, `0.9 · min(sd, IQR / 1.34) · n^(−1/5)`, as R's
- * `bw.nrd0` (the default of R's `density`).
+ * `bw.nrd0` (the default of R's `density`). Constant data has no spread, so the
+ * first value's absolute size stands in for it, or 1 if that is 0.
  *
  * @example
  * ```ts
@@ -57,8 +58,12 @@ const spread = (design: ArrayLike<number>): number => {
  * @category bandwidths
  * @since 0.3.0
  */
-export const silverman = (design: ArrayLike<number>): number =>
-  0.9 * spread(design) * design.length ** -0.2;
+export const silverman = (design: ArrayLike<number>): number => {
+  const scale = spread(design);
+  // Compared with 0 rather than tested for truth, so that a NaN propagates.
+  const width = scale === 0 ? Math.abs(design[0] ?? 0) || 1 : scale;
+  return 0.9 * width * design.length ** -0.2;
+};
 
 /**
  * Scott's rule of thumb, `1.06 · min(sd, IQR / 1.34) · n^(−1/5)`, as R's

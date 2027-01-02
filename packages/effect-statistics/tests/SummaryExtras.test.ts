@@ -5,6 +5,7 @@ import * as Result from "effect/Result";
 import * as Kde from "../src/Kde.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary2.json" with { type: "json" };
+import { between, integer, literal, oneOf } from "./helpers/arbitraries.ts";
 import { assertSuccess } from "./helpers/result.ts";
 
 const assertClose = (
@@ -85,6 +86,18 @@ describe("Kde", () => {
     assert.closeTo(assertSuccess(Kde.sheatherJones(response)), fixtures.sj, 1e-10);
     assert.closeTo(assertSuccess(Kde.sheatherJones(response, "dpi")), fixtures.sjDpi, 1e-12);
   });
+
+  it.prop(
+    "silverman falls back to the first value's size, or 1, for constant data, as bw.nrd0",
+    [oneOf([between(-10, 10), literal([0, -0, 0.1, 1e-300])]), integer(2, 40)],
+    ([constant, count]) => {
+      const sample = Array.replicate(constant, count);
+      const bandwidth = 0.9 * (Math.abs(constant) || 1) * count ** -0.2;
+      assert.strictEqual(Kde.silverman(sample), bandwidth);
+      assert.isTrue(Number.isFinite(Kde.density(sample, [constant])[0]));
+    },
+    { arbitrary: { seed: 189 } },
+  );
 
   it("densities match SciPy's gaussian_kde in one and two dimensions", () => {
     assertClose(

@@ -6,7 +6,7 @@
  */
 
 export { matmul, transpose, maxAbs, sumSquaredDifferences } from "./linalg/products.ts";
-export { lu, luSolve, luInverse, luFactors, luDeterminant } from "./linalg/lu.ts";
+export { lu, luSolve, luInverse, luFactors, luDeterminant, determinant } from "./linalg/lu.ts";
 export { cholesky } from "./linalg/cholesky.ts";
 export {
   forwardSubstitute,

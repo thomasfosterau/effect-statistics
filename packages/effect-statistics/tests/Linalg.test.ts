@@ -273,6 +273,104 @@ describe("Linalg", () => {
       assert.closeTo(fit.residualSumOfSquares, fixture.rss, 1e-10 * Math.max(1, fixture.rss));
     }));
 
+  const determinantOf = (rows: ReadonlyArray<ReadonlyArray<number>>) =>
+    Linalg.determinant(Linalg.fromRows(rows));
+
+  it("the determinant of a matrix with a NaN or an infinity isn't finite", () => {
+    const { Infinity: infinity, NaN: nan } = globalThis;
+    assert.isNaN(
+      determinantOf([
+        [1, nan],
+        [0, 2],
+      ]),
+    );
+    assert.isNaN(
+      determinantOf([
+        [1, 0],
+        [nan, 2],
+      ]),
+    );
+    // A zero column stops the elimination before it meets the NaN or the infinity.
+    assert.isNaN(
+      determinantOf([
+        [0, 1],
+        [0, nan],
+      ]),
+    );
+    assert.isNaN(
+      determinantOf([
+        [0, 1],
+        [0, infinity],
+      ]),
+    );
+    assert.isNaN(
+      determinantOf([
+        [0, 1],
+        [nan, 1],
+      ]),
+    );
+    assert.strictEqual(
+      determinantOf([
+        [infinity, 1],
+        [1, 2],
+      ]),
+      infinity,
+    );
+    // Past the first panel of the blocked elimination.
+    const wide = Linalg.identity(9);
+    wide.data[8 * 9 + 7] = nan;
+    assert.isNaN(Linalg.determinant(wide));
+  });
+
+  it("the determinant of a badly scaled matrix isn't taken for zero", () => {
+    assert.strictEqual(
+      determinantOf([
+        [1, 0],
+        [0, 1e-17],
+      ]),
+      1e-17,
+    );
+    assert.strictEqual(
+      determinantOf([
+        [1e-200, 0],
+        [0, 1],
+      ]),
+      1e-200,
+    );
+    assert.strictEqual(
+      determinantOf([
+        [0, 1e-200],
+        [1, 0],
+      ]),
+      -1e-200,
+    );
+    assert.strictEqual(
+      determinantOf([
+        [1, 2],
+        [2, 4],
+      ]),
+      0,
+    );
+    // `solve` still refuses them.
+    assert.isTrue(Result.isFailure(Linalg.solve(Linalg.diagonal([1, 1e-17]), [1, 1])));
+    assert.isTrue(Result.isFailure(Linalg.inverse(Linalg.diagonal([1e-200, 1]))));
+  });
+
+  it("the determinant's running product neither overflows nor underflows", () => {
+    const tiny = 2 ** -700;
+    const huge = 2 ** 700;
+    assert.strictEqual(Linalg.determinant(Linalg.diagonal([tiny, tiny, 3, huge, huge])), 3);
+    assert.strictEqual(Linalg.determinant(Linalg.diagonal([huge, huge, -3, tiny, tiny])), -3);
+    assert.strictEqual(
+      Linalg.determinant(Linalg.diagonal([2 ** -1074, 2 ** -1074, 2 ** 1023, 2 ** 1023, 2 ** 102])),
+      1,
+    );
+    assert.strictEqual(Linalg.determinant(Linalg.diagonal([tiny, tiny])), 0);
+    assert.strictEqual(Linalg.determinant(Linalg.diagonal([huge, -huge])), -Infinity);
+    const factors = assertSuccess(Linalg.lu(Linalg.diagonal([huge, huge, huge])));
+    assert.strictEqual(factors.determinant, Infinity);
+  });
+
   it("reports singular, rank-deficient and indefinite matrices as failures", () => {
     const singular = Linalg.fromRows([
       [1, 2, 3],
@@ -282,7 +380,8 @@ describe("Linalg", () => {
     assert.isTrue(Result.isFailure(Linalg.solve(singular, [1, 2, 3])));
     assert.isTrue(Result.isFailure(Linalg.inverse(singular)));
     assert.isTrue(Result.isFailure(Linalg.lu(singular)));
-    assert.strictEqual(Linalg.determinant(singular), 0);
+    // Singular only up to rounding, so not exactly 0, as in NumPy.
+    assert.closeTo(Linalg.determinant(singular), 0, 1e-14);
     const collinear = Linalg.fromRows([
       [1, 2],
       [2, 4],
