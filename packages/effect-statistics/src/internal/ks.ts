@@ -1,6 +1,7 @@
 /** Distributions of the Kolmogorov–Smirnov statistics, as R's `ks.test` computes them. */
 
 import { logChoose } from "./special.ts";
+import { hasNaN } from "./summary.ts";
 
 const multiply = (
   matrix: Float64Array,
@@ -135,6 +136,7 @@ export const kolmogorovLimitUpper = (value: number): number => {
  * the share at each point's two predecessors, so nothing cancels.
  */
 export const smirnovExactUpper = (sizeA: number, sizeB: number, distance: number): number => {
+  if (Number.isNaN(distance)) return Number.NaN;
   const smallest = Math.min(sizeA, sizeB);
   const largest = Math.max(sizeA, sizeB);
   const quotient = (0.5 + Math.floor(distance * smallest * largest - 1e-7)) / (smallest * largest);
@@ -164,8 +166,10 @@ export const oneSampleStatistic = (sorted: Float64Array, cdf: (x: number) => num
   return dimensions;
 };
 
-/** The two-sample statistic sup |Fₘ − Gₙ| of sorted `left` and `right`. */
+/** The two-sample statistic sup |Fₘ − Gₙ| of sorted `left` and `right`; `NaN` if either holds one. */
 export const twoSampleStatistic = (left: Float64Array, right: Float64Array): number => {
+  // The merge below never advances past a NaN.
+  if (hasNaN(left) || hasNaN(right)) return Number.NaN;
   const firstCount = left.length;
   const secondCount = right.length;
   let row = 0;

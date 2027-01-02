@@ -135,6 +135,27 @@ describe("Test", () => {
     assertRelative(limit.pValue, 2 * Math.exp((-2 * 9000) / 190), 1e-12, "limit");
   });
 
+  // A regression here hangs the run: the merge never advances past a NaN.
+  it("a NaN in either sample makes the two-sample Kolmogorov–Smirnov test NaN", () =>
+    Array.forEach(
+      [
+        [
+          [1, Number.NaN],
+          [2, 3],
+        ],
+        [
+          [2, 3, 4],
+          [Number.NaN, 1],
+        ],
+      ] as const,
+      ([design, responses]) =>
+        Array.forEach([true, false], (exact) => {
+          const result = Test.kolmogorovSmirnovTwoSample(design, responses, { exact });
+          assert.isNaN(result.statistic);
+          assert.isNaN(result.pValue);
+        }),
+    ));
+
   it("Wilson and Clopper–Pearson intervals match prop.test and binom.test, at the edges too", () =>
     Array.forEach(fixtures.props, (prop) => {
       const label = `${prop.x}/${prop.n}`;

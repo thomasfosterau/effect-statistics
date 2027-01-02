@@ -342,7 +342,8 @@ export const kolmogorovSmirnov = (
 /**
  * The two-sided two-sample Kolmogorov–Smirnov test, as R's `ks.test(x, y)`:
  * exact (by counting lattice paths) when `m · n < 10000` unless `exact`
- * says otherwise, Kolmogorov's limit above. Assumes no ties.
+ * says otherwise, Kolmogorov's limit above. Assumes no ties. A `NaN` in
+ * either sample makes the statistic and p-value `NaN`.
  *
  * @example
  * ```ts
@@ -531,18 +532,21 @@ const correction = (zScore: number, options: RankTestOptions): number => {
   return alternative === "less" ? -0.5 : alternative === "greater" ? 0.5 : Math.sign(zScore) * 0.5;
 };
 
-/** An exact p-value from a symmetric discrete null with mean `centre`. */
+/**
+ * An exact p-value from a symmetric discrete null with mean `centre`. The upper
+ * tail is the mirrored lower one: `1 −` the CDF would cancel to 0.
+ */
 const exactTail = (
   counts: Float64Array,
   statistic: number,
   centre: number,
   alternative: Alternative,
 ): number => {
-  const below = (quantile: number) => Kernel.lowerTail(counts, quantile);
-  if (alternative === "less") return below(statistic);
-  if (alternative === "greater") return 1 - below(statistic - 1);
-  const difference = statistic > centre ? 1 - below(statistic - 1) : below(statistic);
-  return Math.min(1, 2 * difference);
+  const lower = () => Kernel.lowerTail(counts, statistic);
+  const upper = () => Kernel.lowerTail(counts, 2 * centre - statistic);
+  if (alternative === "less") return lower();
+  if (alternative === "greater") return upper();
+  return Math.min(1, 2 * (statistic > centre ? upper() : lower()));
 };
 
 const hasTies = (design: ArrayLike<number>): boolean =>
