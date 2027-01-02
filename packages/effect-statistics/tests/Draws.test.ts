@@ -104,6 +104,7 @@ describe("Draws", () => {
         const draws = contaminated(101, chain, position, value);
         const [summary] = Draws.summarise(draws);
         if (summary === undefined) assert.fail("no summary");
+        assert.strictEqual(summary.mean, value);
         assert.deepStrictEqual(
           [summary.rhat, summary.essBulk, summary.essTail, summary.mcseMean],
           Array.replicate(Number.NaN, 4),

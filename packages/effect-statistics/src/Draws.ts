@@ -561,7 +561,7 @@ export type ParameterSummary = typeof ParameterSummary.Type;
 /**
  * Every parameter's mean, standard deviation, 5%, 50% and 95% quantiles and
  * diagnostics, as `posterior::summarise_draws` gives them. A `NaN` draw makes
- * every number `NaN`; an infinite one leaves the quantiles.
+ * every number `NaN`; an infinite one leaves only the mean and the quantiles.
  *
  * @example
  * ```ts
