@@ -56,13 +56,20 @@ const samplesOf = (
 export const sample = (minLength: number, maxLength: number): Arbitrary.Arbitrary<Array<number>> =>
   samplesOf(observations, minLength, maxLength);
 
-/** A sample that may also be constant, huge or tiny. */
+/** Infinities of one sign among ties: a value between opposite infinities is undefined. */
+const withInfinities = [literal([0, 1, Infinity]), literal([0, 1, -Infinity])] as const;
+
+/** A sample that may also be constant, huge or tiny, or hold infinities of one sign. */
 export const extremeSample = (
   minLength: number,
   maxLength: number,
 ): Arbitrary.Arbitrary<Array<number>> =>
   oneOf([
-    samplesOf([...observations, scaled(1e300), scaled(1e-300)], minLength, maxLength),
+    samplesOf(
+      [...observations, scaled(1e300), scaled(1e-300), ...withInfinities],
+      minLength,
+      maxLength,
+    ),
     Arbitrary.map(
       Arbitrary.all([between(-10, 10), integer(minLength, maxLength)]),
       ([value, count]) => Array.replicate(value, count),

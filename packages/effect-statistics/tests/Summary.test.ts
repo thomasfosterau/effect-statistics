@@ -308,26 +308,6 @@ describe("Summary", () => {
     assert.strictEqual(Summary.median([-Number.MAX_VALUE, Number.MAX_VALUE]), 0);
   });
 
-  it.prop(
-    "quantiles of a sample with infinities of one sign stay within it and rise with p",
-    {
-      finite: Schema.Array(Schema.Finite),
-      infinities: Schema.Literals([1, 2, 5]),
-      sign: Schema.Literals([-1, 1]),
-      type: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9]),
-    },
-    ({ finite, infinities, sign, type }) => {
-      const xs = [...finite, ...Array.replicate(sign * Infinity, infinities)];
-      const ps = Array.makeBy(21, (step) => step / 20);
-      const quantiles = globalThis.Array.from(Summary.quantiles(xs, ps, type));
-      const bounds = [Math.min(...xs), ...quantiles, Math.max(...xs)];
-      Array.forEach(Array.zip(bounds, bounds.slice(1)), ([lower, upper]) =>
-        assert.isAtMost(lower, upper),
-      );
-    },
-    { arbitrary: { seed: 162, runs: 300 } },
-  );
-
   it("selection leaves its input alone and agrees with sorting on large samples", () => {
     const source = seeded(1);
     const xs = Float64Array.from({ length: 10_001 }, () => source.nextDouble());
@@ -563,13 +543,16 @@ describe("Summary", () => {
 
   it.prop(
     "a correlation is in [-1, 1] or NaN, and is symmetric",
-    { pairs: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])) },
-    ({ pairs }) => {
-      const xs = Array.map(pairs, ([first]) => first);
-      const ys = Array.map(pairs, ([, second]) => second);
+    {
+      samples: Arbitrary.flatMap(integer(1, 15), (count) =>
+        Arbitrary.all({ xs: extremeSample(count, count), ys: extremeSample(count, count) }),
+      ),
+    },
+    ({ samples: { xs, ys } }) => {
       const correlation = Summary.correlation(xs, ys);
-      const varies = (values: ReadonlyArray<number>) => values.some((value) => value !== values[0]);
-      if (varies(xs) && varies(ys)) assert.isAtMost(Math.abs(correlation), 1);
+      const isDefined = (values: ReadonlyArray<number>) =>
+        values.every(Number.isFinite) && values.some((value) => value !== values[0]);
+      if (isDefined(xs) && isDefined(ys)) assert.isAtMost(Math.abs(correlation), 1);
       else assert.isNaN(correlation);
       assert.deepStrictEqual(Summary.correlation(ys, xs), correlation);
     },
