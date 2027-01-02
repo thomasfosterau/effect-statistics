@@ -48,7 +48,7 @@ import { NotConvergedError } from "./Optimise.ts";
 export interface RandomEffect {
   /** The factor's name, used in summaries and draws. */
   readonly name: string;
-  /** Each observation's level, an integer from 0. A negative level contributes no effect. */
+  /** Each observation's level, an integer from 0. */
   readonly levels: ArrayLike<number>;
   /** How many levels. Default one more than the largest in `levels`. */
   readonly count?: number;
@@ -185,10 +185,10 @@ const buildFactors = (count: number, random: ReadonlyArray<RandomEffect>): Facto
     (acc, effect) => {
       require(effect.levels.length === count, `${effect.name} needs ${count} levels`);
       const levels = effect.count ?? Math.max(1, Codes.countOf(effect.levels));
-      require(Codes.areLevels(
+      require(Codes.within(
         effect.levels,
         levels,
-      ), `${effect.name}'s levels must be integers below ${levels}`);
+      ), `${effect.name}'s levels must be integers in [0, ${levels})`);
       const cols = effect.design?.cols ?? 1;
       require(effect.design === undefined ||
         effect.design.rows === count, `${effect.name}'s design needs ${count} rows`);
@@ -390,7 +390,7 @@ const normals = (source: Source, count: number): Float64Array => {
  * Fails with a `NotConvergedError` when the optimisation stops short, or a
  * `Linalg.SingularMatrixError` when the fixed-effects design is
  * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree
- * or a level isn't an integer below the count.
+ * or a level isn't an integer from 0 below the count.
  *
  * @example
  * ```ts
@@ -621,7 +621,7 @@ const singular = () =>
  * Fails with a `NotConvergedError` when the search stops short, or a
  * `Linalg.SingularMatrixError` when the fixed-effects design is
  * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree
- * or a level isn't an integer below the count.
+ * or a level isn't an integer from 0 below the count.
  *
  * @example
  * ```ts
@@ -726,8 +726,9 @@ export const fitLinear = (
 
 /**
  * The mean response for new observations: fixed effects plus each factor's
- * conditional mode at the observation's level (zero for a level the fit did
- * not see, or a negative one).
+ * conditional mode at the observation's level (zero for a level past those the
+ * fit saw). Throws a `Linalg.DimensionError` when a level isn't an integer
+ * from 0.
  *
  * @example
  * ```ts
@@ -756,6 +757,12 @@ export const predict = (
 ): Float64Array => {
   require(design.cols === model.coefficients.length, "the design has the wrong number of columns");
   require(levels.length === model.random.length, "needs levels for every grouping factor");
+  Array.forEach(model.random, ({ name }, index) =>
+    require(Codes.within(
+      levels[index]?.levels ?? [],
+      Infinity,
+    ), `${name}'s levels must be integers from 0`),
+  );
   const link = Glm.links[model.link];
   const eta = Linalg.multiplyVector(design, model.coefficients);
   return Float64Array.from(eta, (index, row) => {

@@ -66,8 +66,8 @@ describe("invalid codes", () => {
     );
   });
 
-  it("multilevel models and samplers reject levels that aren't integers below the count", () => {
-    Array.forEach([1.5, Number.NaN, Infinity, 7], (level) => {
+  it("multilevel models and samplers reject levels that aren't integers from 0 below the count", () => {
+    Array.forEach([-1, 1.5, Number.NaN, Infinity, 7], (level) => {
       const random = [{ name: "area", levels: withLevel(level), count: 3 }];
       assert.throws(
         () => Multilevel.fit(ones(6), votes, random, { family: "binomial" }),
@@ -96,11 +96,11 @@ describe("invalid codes", () => {
     const sample = { vote: votes, area: withLevel(2) };
     const cells = { area: [0, 1, 2], n: [5, 5, 5] };
     Array.forEach(methods, (method) =>
-      Array.forEach([1.5, Number.NaN], (code) => {
+      Array.forEach([-1, 1.5, Number.NaN], (code) => {
         assert.throws(
           () => Mrp.run({ ...config, method }, { ...sample, area: withLevel(code) }, cells, stream),
           Mrp.ConfigError,
-          "area must hold integer codes in the sample",
+          "area must hold integers from 0 in the sample",
         );
         assert.throws(
           () => Mrp.run({ ...config, method }, sample, { ...cells, area: [0, 1, code] }, stream),
@@ -116,27 +116,19 @@ describe("invalid codes", () => {
     );
   });
 
-  it("a negative level is a row without a group, in every model", () => {
-    const random = [{ name: "area", levels: withLevel(-1) }];
+  it("predictions reject them, and give a level the fit did not see no effect", () => {
+    const random = [{ name: "area", levels: withLevel(2) }];
     const fit = assertSuccess(Multilevel.fit(ones(6), votes, random, { family: "binomial" }));
-    assert.strictEqual(fit.random[0]?.modes.length, 3);
-    const { draws } = Mcmc.logistic(ones(6), votes, { stream, random, warmup: 1, draws: 2 });
-    assert.deepStrictEqual(draws.parameters, [
-      "beta[0]",
-      "sigma[area]",
-      "area[0]",
-      "area[1]",
-      "area[2]",
-    ]);
-    Array.forEach(methods, (method) => {
-      const run = Mrp.run(
-        { ...config, method },
-        { vote: votes, area: withLevel(-1) },
-        { area: [0, 1, 2], n: [5, 5, 5] },
-        stream,
-      );
-      assert.strictEqual(assertSuccess(run).estimates.length, 3);
-    });
+    Array.forEach([-1, 0.5, Number.NaN], (level) =>
+      assert.throws(
+        () => Multilevel.predict(fit, ones(1), [{ levels: [level] }]),
+        Linalg.DimensionError,
+        "area",
+      ),
+    );
+    const [unseen] = Multilevel.predict(fit, ones(1), [{ levels: [3] }]);
+    const fixed = 1 / (1 + Math.exp(-(fit.coefficients[0] ?? Number.NaN)));
+    assert.closeTo(unseen ?? Number.NaN, fixed, 1e-12);
   });
 
   it("the Cox model rejects strata it would leave out", () => {

@@ -165,7 +165,7 @@ export const Config = Schema.Struct({
   }),
   /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
   fixed: Schema.Array(Schema.String),
-  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. A negative code has no intercept. */
+  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. */
   random: Schema.Array(Schema.String),
   method: Method,
   raking: Schema.optional(Raking),
@@ -302,8 +302,8 @@ const levelsOf = (sample: Columns, cells: Columns, name: string): number =>
   Math.max(
     ...Array.map([[sample, "sample"] as const, [cells, "cells"] as const], ([columns, where]) => {
       const column = columnOf(columns, name, where);
-      if (!Codes.areLevels(column, Infinity))
-        throw new ConfigError({ reason: `${name} must hold integer codes in the ${where}` });
+      if (!Codes.within(column, Infinity))
+        throw new ConfigError({ reason: `${name} must hold integers from 0 in the ${where}` });
       return Codes.countOf(column);
     }),
   );
@@ -543,7 +543,7 @@ const directEstimates = (
  * give every chain the same `Distribution.fromRandom`.
  *
  * Fails as the fitting method does; throws a `ConfigError` when a named
- * column is missing or its codes aren't integers.
+ * column is missing or its codes aren't integers from 0.
  *
  * @example
  * ```ts
@@ -587,7 +587,7 @@ export const run = (
   );
   const counts = Array.map(config.random, (name) => levelsOf(sample, cells, name));
   const areaColumn = columnOf(cells, config.cells.area, "cells");
-  if (!Codes.within(areaColumn, 0, Infinity))
+  if (!Codes.within(areaColumn, Infinity))
     throw new ConfigError({
       reason: `${config.cells.area} must hold integers from 0 in the cells`,
     });

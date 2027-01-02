@@ -205,9 +205,7 @@ export const logisticSweep = (
     }
     let used = momentum;
     for (const intercepts of factors) {
-      const level = intercepts.index[row]!;
-      if (level < 0) continue;
-      columns[used] = intercepts.start + level;
+      columns[used] = intercepts.start + intercepts.index[row]!;
       values[used++] = 1;
     }
     let eta = 0;
@@ -261,10 +259,7 @@ const predictInto = (model: Logistic, theta: Float64Array, eta: Float64Array): v
     let sum = 0;
     for (let column = 0; column < columns; column++)
       sum += design[row * columns + column]! * theta[column]!;
-    for (const intercepts of factors) {
-      const level = intercepts.index[row]!;
-      if (level >= 0) sum += theta[intercepts.start + level]!;
-    }
+    for (const intercepts of factors) sum += theta[intercepts.start + intercepts.index[row]!]!;
     eta[row] = sum;
   }
 };
