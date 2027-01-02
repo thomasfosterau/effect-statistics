@@ -39,7 +39,7 @@ const assertConverged = (draws: Draws.Draws) =>
     assert.isAbove(Draws.essBulk(draws, parameter), 400, `${parameter} bulk ESS`);
   });
 
-const { exact, multilevel } = fixtures;
+const { exact, multilevel, multinomialExact, multinomialMultilevel } = fixtures;
 const exactDesign = Linalg.fromRows(Array.map(exact.x, (xEntry) => [1, xEntry]));
 
 describe("Mcmc", () => {
@@ -127,6 +127,87 @@ describe("Mcmc", () => {
     assertWithinMcse(draws, "sigma[g]", multilevel.sigma, 4, 0.01);
     Array.forEach(multilevel.effects, (effect, index) =>
       assertWithinMcse(draws, `g[${index}]`, effect, 4, 0.01),
+    );
+  });
+
+  it("the multinomial logit with two categories is the logistic model, draw for draw", () => {
+    const options = {
+      stream,
+      random: [{ name: "g", levels: multilevel.g, count: 15 }],
+      warmup: 20,
+      draws: 20,
+      chains: 2,
+    };
+    const design = Linalg.fromRows(Array.map(multilevel.x, (xEntry) => [1, xEntry]));
+    const binary = Mcmc.logistic(design, multilevel.y, options);
+    const multinomial = Mcmc.multinomialLogit(design, multilevel.y, options);
+    assert.deepStrictEqual(multinomial.draws.data, binary.draws.data);
+    assert.deepStrictEqual(multinomial.draws.parameters.slice(0, 4), [
+      "beta[1,0]",
+      "beta[1,1]",
+      "sigma[1,g]",
+      "g[1,0]",
+    ]);
+  });
+
+  it("the multinomial logit recovers an exact posterior from weighted categories", () => {
+    const { counts, mean, sd, x: covariates } = multinomialExact;
+    const design = Linalg.fromRows(
+      Array.flatMap(covariates, (value) => Array.makeBy(3, () => [1, value])),
+    );
+    const { draws } = Mcmc.multinomialLogit(
+      design,
+      Array.flatMap(covariates, () => [0, 1, 2]),
+      { stream, weights: Array.flatten(counts), warmup: 500, draws: 2000 },
+    );
+    assertConverged(draws);
+    Array.forEach(Draws.summarise(draws), (summary, index) => {
+      const expected = sd[index] ?? 0;
+      assertWithinMcse(draws, summary.parameter, mean[index] ?? 0, 4);
+      assert.closeTo(summary.standardDeviation, expected, 0.06 * expected, summary.parameter);
+    });
+  });
+
+  it("the multinomial logit with random intercepts matches PyMC's NUTS", () => {
+    const reference = multinomialMultilevel;
+    const { draws } = Mcmc.multinomialLogit(
+      Linalg.fromRows(Array.map(reference.x, (value) => [1, value])),
+      reference.y,
+      {
+        stream,
+        random: [{ name: "g", levels: reference.g }],
+        warmup: 500,
+        draws: 2000,
+      },
+    );
+    const expected = [
+      ...Array.zip(Array.flatten(reference.beta), Array.flatten(reference.betaSd)),
+      ...Array.zip(reference.sigma, reference.sigmaSd),
+      ...Array.zip(Array.flatten(reference.effects), Array.flatten(reference.effectsSd)),
+    ];
+    assert.strictEqual(draws.parameters.length, expected.length);
+    Array.forEach(Draws.summarise(draws), (summary, index) => {
+      const [mean, sd] = expected[index] ?? [Number.NaN, Number.NaN];
+      assert.isBelow(summary.rhat, 1.02, `${summary.parameter} R-hat`);
+      // The reference has 20,000 draws, whose own Monte Carlo error is up to 0.014 standard deviations.
+      assertWithinMcse(draws, summary.parameter, mean, 4, 4 * 0.014 * sd);
+      assert.closeTo(summary.standardDeviation, sd, 0.1 * sd, summary.parameter);
+    });
+  }, 60_000);
+
+  it("the multinomial logit rejects outcomes and weights it can't count", () => {
+    const design = Linalg.fromRows([[1], [1]]);
+    Array.forEach([[0, -1], [0, 1.5], [0, 3], [0, Number.NaN], [0]], (responses) =>
+      assert.throws(
+        () => Mcmc.multinomialLogit(design, responses, { stream, categories: 3 }),
+        Draws.DrawsError,
+      ),
+    );
+    Array.forEach([[1, 0.5], [1, -1], [1]], (weights) =>
+      assert.throws(
+        () => Mcmc.multinomialLogit(design, [0, 1], { stream, weights }),
+        Draws.DrawsError,
+      ),
     );
   });
 });

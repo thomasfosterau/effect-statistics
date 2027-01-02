@@ -2,9 +2,9 @@
  * Markov chain Monte Carlo: adaptive random-walk Metropolis and slice
  * sampling for any log density, NUTS and static HMC for one with a gradient,
  * blocked Gibbs sampling that composes them, and Pólya-Gamma Gibbs sampling
- * for logistic models with random intercepts. Every sampler runs several chains, each on
- * its own keyed stream, into `Draws`, whose R-hat and effective sample sizes
- * say whether to trust them.
+ * for logistic and multinomial logit models with random intercepts. Every
+ * sampler runs several chains, each on its own keyed stream, into `Draws`,
+ * whose R-hat and effective sample sizes say whether to trust them.
  *
  * @example
  * ```ts
@@ -288,6 +288,45 @@ export interface LogisticOptions extends Omit<ChainOptions, "parameters"> {
   readonly sigmaRate?: number;
 }
 
+/** Each factor's levels, placed one after another from `first` in `θ`. */
+const interceptsOf = (
+  random: ReadonlyArray<RandomIntercept>,
+  rows: number,
+  first: number,
+): ReadonlyArray<Kernel.Intercepts> => {
+  const [, factors] = Array.mapAccum(random, first, (start, randomIntercept) => {
+    require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
+    const index = Int32Array.from(randomIntercept.levels);
+    const levels = randomIntercept.count ?? Math.max(0, ...index) + 1;
+    return [start + levels, { index, levels, start }];
+  });
+  return factors;
+};
+
+const logisticModel = (
+  design: Linalg.Matrix,
+  trials: Int32Array,
+  kappa: Float64Array,
+  factors: ReadonlyArray<Kernel.Intercepts>,
+  options: Pick<LogisticOptions, "priorSd" | "sigmaRate">,
+): Kernel.Logistic => ({
+  x: design.data,
+  n: design.rows,
+  p: design.cols,
+  trials,
+  kappa,
+  offset: new Float64Array(design.rows),
+  factors,
+  priorPrecision: Float64Array.from({ length: design.cols }, (_, innerIndex) => {
+    const sd = Predicate.isNumber(options.priorSd)
+      ? options.priorSd
+      : (options.priorSd?.[innerIndex] ?? 2.5);
+    return 1 / (sd * sd);
+  }),
+  rate: options.sigmaRate ?? 1,
+  m: design.cols + factors.reduce((total, factor) => total + factor.levels, 0),
+});
+
 /**
  * Pólya-Gamma Gibbs sampling for a logistic (binomial) regression with
  * normal priors on the coefficients and optional random intercepts (Polson,
@@ -323,31 +362,14 @@ export const logistic = (
   require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
   const trials = Int32Array.from({ length: rows }, (_, row) => options.trials?.[row] ?? 1);
   const random = options.random ?? [];
-  const [, factors] = Array.mapAccum(random, cols, (start, randomIntercept) => {
-    require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
-    const index = Int32Array.from(randomIntercept.levels);
-    const levels = randomIntercept.count ?? Math.max(0, ...index) + 1;
-    return [start + levels, { index, levels, start }];
-  });
-  const model: Kernel.Logistic = {
-    x: design.data,
-    n: rows,
-    p: cols,
+  const factors = interceptsOf(random, rows, cols);
+  const model = logisticModel(
+    design,
     trials,
-    kappa: Float64Array.from(
-      { length: rows },
-      (_, row) => (responses[row] ?? 0) - (trials[row] ?? 1) / 2,
-    ),
+    Float64Array.from({ length: rows }, (_, row) => (responses[row] ?? 0) - (trials[row] ?? 1) / 2),
     factors,
-    priorPrecision: Float64Array.from({ length: cols }, (_, innerIndex) => {
-      const sd = Predicate.isNumber(options.priorSd)
-        ? options.priorSd
-        : (options.priorSd?.[innerIndex] ?? 2.5);
-      return 1 / (sd * sd);
-    }),
-    rate: options.sigmaRate ?? 1,
-    m: cols + factors.reduce((total, factor) => total + factor.levels, 0),
-  };
+    options,
+  );
   const parameters = [
     ...Array.makeBy(cols, (innerIndex) => `beta[${innerIndex}]`),
     ...Array.map(random, (randomIntercept) => `sigma[${randomIntercept.name}]`),
@@ -369,6 +391,115 @@ export const logistic = (
       row.set(theta.subarray(0, cols));
       row.set(sigma, cols);
       row.set(theta.subarray(cols), cols + factors.length);
+    });
+    return 1;
+  });
+};
+
+/**
+ * Priors and data for `multinomialLogit`.
+ *
+ * @category models
+ * @since 0.3.0
+ */
+export interface MultinomialLogitOptions extends Omit<LogisticOptions, "trials"> {
+  /** How many categories. Default one more than the largest in `responses`. */
+  readonly categories?: number;
+  /** How many times each observation occurs, as whole numbers. Default 1. */
+  readonly weights?: ArrayLike<number>;
+}
+
+/**
+ * Pólya-Gamma Gibbs sampling for a multinomial logit, the full posterior of
+ * the model `Glm.multinomialLogit` fits, with optional random intercepts.
+ * `responses` are categories from 0, and category 0 is the reference: every
+ * other category has its own coefficients and intercepts, for its log odds
+ * against category 0. Each sweep updates one category at a time given the
+ * rest, as a logistic model (Holmes and Held, 2006; Polson, Scott and Windle,
+ * 2013).
+ *
+ * The priors are `logistic`'s, independently for each category, so they
+ * depend on which category is the reference. Pick a common one: a rare
+ * reference also mixes slowly.
+ *
+ * Parameters are `beta[k,j]`, `sigma[k,name]` and `name[k,level]` for each
+ * category `k` from 1.
+ *
+ * @example
+ * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
+ * import * as Mcmc from "@thomasfosterau/effect-statistics/Mcmc"
+ *
+ * // Votes for three parties in two regions: 45, 35 and 20, then 30, 30 and 40.
+ * const x = Linalg.fromRows([[1, 0], [1, 0], [1, 0], [1, 1], [1, 1], [1, 1]])
+ * Mcmc.multinomialLogit(x, [0, 1, 2, 0, 1, 2], {
+ *   weights: [45, 35, 20, 30, 30, 40],
+ *   stream: (chain) => Random.philox(3, { stream: chain }),
+ * }).draws.parameters // ["beta[1,0]", "beta[1,1]", "beta[2,0]", "beta[2,1]"]
+ * ```
+ *
+ * @category samplers
+ * @since 0.3.0
+ */
+export const multinomialLogit = (
+  design: Linalg.Matrix,
+  responses: ArrayLike<number>,
+  options: MultinomialLogitOptions,
+): Sampled => {
+  const { cols, rows } = design;
+  require(responses.length === rows, `responses needs ${rows} entries, got ${responses.length}`);
+  const outcomes = globalThis.Array.from(responses);
+  const categories =
+    options.categories ?? Array.reduce(outcomes, 1, (largest, code) => Math.max(largest, code)) + 1;
+  require(Number.isInteger(categories) && categories >= 2, "needs at least two categories");
+  require(Array.every(
+    outcomes,
+    (code) => Number.isInteger(code) && code >= 0 && code < categories,
+  ), `responses must be integers in [0, ${categories})`);
+  const counts = options.weights ?? new Float64Array(rows).fill(1);
+  require(counts.length === rows, `weights needs ${rows} entries, got ${counts.length}`);
+  require(Array.every(
+    globalThis.Array.from(counts),
+    (count) => Number.isInteger(count) && count >= 0,
+  ), "weights must be whole numbers, 0 or more");
+  const trials = Int32Array.from(counts);
+  const random = options.random ?? [];
+  const factors = interceptsOf(random, rows, cols);
+  const codes = Array.range(1, categories - 1);
+  const kappas = Array.map(codes, (code) =>
+    Float64Array.from(trials, (count, row) => (outcomes[row] === code ? count : 0) - count / 2),
+  );
+  const parameters = [
+    ...codes.flatMap((code) => Array.makeBy(cols, (column) => `beta[${code},${column}]`)),
+    ...codes.flatMap((code) => Array.map(random, ({ name }) => `sigma[${code},${name}]`)),
+    ...codes.flatMap((code) =>
+      random.flatMap(({ name }, index) =>
+        Array.makeBy(factors[index]?.levels ?? 0, (level) => `${name}[${code},${level}]`),
+      ),
+    ),
+  ];
+  const width = parameters.length;
+  return runChains({ ...options, parameters }, width, (source, warmup, draws, out) => {
+    const states = Array.map(kappas, (kappa): Kernel.CategoryState => {
+      const model = logisticModel(design, trials, kappa, factors, options);
+      return {
+        model,
+        theta: new Float64Array(model.m),
+        sigma: Float64Array.from(factors, () => 1),
+        eta: new Float64Array(rows),
+      };
+    });
+    const effects = codes.length * (cols + factors.length);
+    Array.forEach(Array.range(1, warmup + draws), (time) => {
+      Kernel.multinomialSweep(states, source);
+      if (time <= warmup) return;
+      const row = out.subarray((time - warmup - 1) * width, (time - warmup) * width);
+      Array.forEach(states, ({ model, sigma, theta }, index) => {
+        row.set(theta.subarray(0, cols), index * cols);
+        row.set(sigma, codes.length * cols + index * factors.length);
+        row.set(theta.subarray(cols), effects + index * (model.m - cols));
+      });
     });
     return 1;
   });

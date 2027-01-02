@@ -114,6 +114,8 @@ export interface Logistic {
   readonly trials: Int32Array;
   /** `yᵢ − nᵢ/2`. */
   readonly kappa: Float64Array;
+  /** Subtracted from each linear predictor: 0 unless the model is one category of a multinomial. */
+  readonly offset: Float64Array;
   readonly factors: ReadonlyArray<Intercepts>;
   /** The coefficients' prior precisions. */
   readonly priorPrecision: Float64Array;
@@ -210,10 +212,12 @@ export const logisticSweep = (
     }
     let eta = 0;
     for (let index = 0; index < used; index++) eta += values[index]! * theta[columns[index]!]!;
-    const omega = polyaGamma(source, model.trials[row]!, eta);
+    const offset = model.offset[row]!;
+    const omega = polyaGamma(source, model.trials[row]!, eta - offset);
+    const target = model.kappa[row]! + omega * offset;
     for (let index = 0; index < used; index++) {
       const ca = columns[index]!;
-      rhs[ca]! += values[index]! * model.kappa[row]!;
+      rhs[ca]! += values[index]! * target;
       for (let other = 0; other < used; other++)
         precision[ca * size + columns[other]!]! += omega * values[index]! * values[other]!;
     }
@@ -237,5 +241,57 @@ export const logisticSweep = (
     for (let level = 0; level < intercepts.levels; level++)
       squares += theta[intercepts.start + level]! ** 2;
     sigma[inner] = sigmaStep(source, sigma[inner]!, intercepts.levels, squares, model.rate);
+  }
+};
+
+/** One category's state in a multinomial chain. */
+export interface CategoryState {
+  /** Its model, whose `offset` the sweep overwrites, so each chain needs its own. */
+  readonly model: Logistic;
+  readonly theta: Float64Array;
+  readonly sigma: Float64Array;
+  /** Its linear predictor for each observation, kept current by the sweep. */
+  readonly eta: Float64Array;
+}
+
+/** Writes `X·β` plus the intercepts at `theta` into `eta`. */
+const predictInto = (model: Logistic, theta: Float64Array, eta: Float64Array): void => {
+  const { factors, n: count, p: columns, x: design } = model;
+  for (let row = 0; row < count; row++) {
+    let sum = 0;
+    for (let column = 0; column < columns; column++)
+      sum += design[row * columns + column]! * theta[column]!;
+    for (const intercepts of factors) {
+      const level = intercepts.index[row]!;
+      if (level >= 0) sum += theta[intercepts.start + level]!;
+    }
+    eta[row] = sum;
+  }
+};
+
+/** Writes `log Σₖ≠ⱼ exp(ηₖ)` over the categories other than `state`, the reference's `η = 0` included. */
+const offsetFromOthers = (states: ReadonlyArray<CategoryState>, state: CategoryState): void => {
+  const { offset } = state.model;
+  for (let row = 0; row < offset.length; row++) {
+    let largest = 0;
+    for (const other of states) if (other !== state) largest = Math.max(largest, other.eta[row]!);
+    let sum = Math.exp(-largest);
+    for (const other of states) if (other !== state) sum += Math.exp(other.eta[row]! - largest);
+    offset[row] = largest + Math.log(sum);
+  }
+};
+
+/**
+ * One Gibbs sweep of a multinomial logit whose reference category has a
+ * linear predictor of 0. Given the others, category `j` is a logistic model
+ * with offset `log Σₖ≠ⱼ exp(ηₖ)` (Holmes and Held, 2006), so each category in
+ * turn takes a `logisticSweep`.
+ */
+export const multinomialSweep = (states: ReadonlyArray<CategoryState>, source: Source): void => {
+  for (const state of states) {
+    const { eta, model, sigma, theta } = state;
+    offsetFromOthers(states, state);
+    logisticSweep(model, source, theta, sigma);
+    predictInto(model, theta, eta);
   }
 };
