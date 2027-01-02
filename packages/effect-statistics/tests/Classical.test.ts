@@ -33,6 +33,40 @@ describe("rank tests", () => {
     );
   });
 
+  it("exact upper tails keep their precision, mirroring the lower ones", () => {
+    Array.forEach([30, 45], (count) => {
+      const low = Array.makeBy(count, (index) => index);
+      const high = Array.makeBy(count, (index) => 100 + index);
+      // Of the C(2n, n) orderings, one separates the samples this way round.
+      const orderings = Array.reduce(
+        low,
+        1,
+        (total, index) => (total * (count + 1 + index)) / (index + 1),
+      );
+      assertClose(
+        Test.mannWhitney(high, low, { alternative: "greater" }).pValue,
+        1 / orderings,
+        1e-12,
+        `greater, ${count}`,
+      );
+      assertClose(
+        Test.mannWhitney(low, high, { alternative: "less" }).pValue,
+        1 / orderings,
+        1e-12,
+        `less, ${count}`,
+      );
+      assertClose(Test.mannWhitney(high, low).pValue, 2 / orderings, 1e-12, `two-sided, ${count}`);
+      // Kendall's test shares the tail: one permutation of n! is fully concordant.
+      const permutations = Array.reduce(low, 1, (total, index) => total * (index + 1));
+      assertClose(
+        Test.kendallTest(low, high, { alternative: "greater" }).pValue,
+        1 / permutations,
+        1e-12,
+        `Kendall, ${count}`,
+      );
+    });
+  });
+
   it("Wilcoxon signed-rank matches R", () => {
     assertOutcome(Test.wilcoxonSignedRank(fx.d), fx.srExact, "exact");
     assertOutcome(
@@ -78,6 +112,34 @@ const assertAnova = (
   assert.strictEqual(actual.residual.df, expected.df[length]);
   assertClose(actual.residual.sumSq, expected.sumSq[length] ?? 0, 1e-9, `${label} residual`);
 };
+
+describe("a NaN in the sample", () => {
+  const xs = [5, Number.NaN, 1, 4, 2];
+  const ys = [0, 2.5, 3, 7, 9];
+  const cases = Array.cartesian(["less", "greater", "twoSided"] as const, [true, false]).map(
+    ([alternative, exact]) => ({ alternative, exact }),
+  );
+
+  it.each(cases)("gives the rank tests a NaN p-value ($alternative, exact: $exact)", (options) => {
+    assert.isNaN(Test.mannWhitney(xs, ys, options).pValue, "mannWhitney, first sample");
+    assert.isNaN(Test.mannWhitney(ys, xs, options).pValue, "mannWhitney, second sample");
+    assert.isNaN(Test.wilcoxonSignedRank(xs, options).pValue, "wilcoxonSignedRank");
+    // No positive value, so no rank enters V.
+    const negative = Test.wilcoxonSignedRank([-1, Number.NaN, -3], options);
+    assert.isNaN(negative.pValue, "wilcoxonSignedRank, all negative");
+    assert.isNaN(Test.pairedWilcoxon(ys, xs, options).pValue, "pairedWilcoxon");
+    assert.isNaN(Test.spearmanTest(xs, ys, options).pValue, "spearmanTest, first sample");
+    assert.isNaN(Test.spearmanTest(ys, xs, options).pValue, "spearmanTest, second sample");
+    assert.isNaN(Test.kendallTest(xs, ys, options).pValue, "kendallTest, first sample");
+    assert.isNaN(Test.kendallTest(ys, xs, options).pValue, "kendallTest, second sample");
+  });
+
+  it("gives Kruskal–Wallis a NaN statistic and p-value", () => {
+    const outcome = Test.kruskalWallis([xs, ys]);
+    assert.isNaN(outcome.statistic);
+    assert.isNaN(outcome.pValue);
+  });
+});
 
 describe("ANOVA", () => {
   it("one-way matches R", () => {

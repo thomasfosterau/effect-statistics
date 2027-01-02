@@ -16,7 +16,8 @@ export default defineConfig({
     "*.{js,ts,json,md,yaml,yml}": "vp check --fix",
   },
   fmt: {
-    ignorePatterns,
+    // Julia's package manager writes the manifest in its own layout.
+    ignorePatterns: [...ignorePatterns, "**/Manifest.toml"],
   },
   lint: {
     ignorePatterns,

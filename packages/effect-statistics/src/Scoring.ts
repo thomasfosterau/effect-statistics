@@ -7,8 +7,8 @@
  * @since 0.2.0
  */
 import * as Array from "effect/Array";
-import * as Order from "effect/Order";
 import * as Special from "./internal/special.ts";
+import * as Summary from "./internal/summary.ts";
 
 const average = (xs: ReadonlyArray<number>): number =>
   Array.reduce(xs, 0, (total, value) => total + value) / xs.length;
@@ -99,7 +99,7 @@ export const crpsNormal = (mean: number, sd: number, outcome: number): number =>
  * @since 0.2.0
  */
 export const crpsDraws = (draws: ArrayLike<number>, outcome: number): number => {
-  const sorted = Array.sort(globalThis.Array.from(draws), Order.Number);
+  const sorted = globalThis.Array.from(Summary.sortedNaNFirst(draws));
   const count = sorted.length;
   const spread = Array.reduce(
     sorted,

@@ -39,7 +39,7 @@ const sampleVariance = (design: ArrayLike<number>): number => {
 export const rankNormalise = (chains: Chains): Chains => {
   const all = Float64Array.from(chains.flatMap((chain) => Array.from(chain)));
   const total = all.length;
-  const order = Array.from({ length: total }, (_, row) => row).sort(
+  const order = Uint32Array.from(all, (_, row) => row).sort(
     (left, right) => all[left]! - all[right]!,
   );
   const ranks = new Float64Array(total);
@@ -144,14 +144,12 @@ export const essBasic = (chains: Chains): number => {
   return total / Math.max(tau, 1 / Math.log10(total));
 };
 
-/** Type 7 quantile of all draws together. */
-export const pooledQuantile = (chains: Chains, parameters: number): number => {
-  const all = Float64Array.from(chains.flatMap((chain) => Array.from(chain))).sort();
-  const product = (all.length - 1) * parameters;
+/** Type 7 quantile of all draws together, already `sorted`. */
+export const pooledQuantile = (sorted: Float64Array, probability: number): number => {
+  const product = (sorted.length - 1) * probability;
   const lo = Math.floor(product);
-  return (
-    all[lo]! + (product - lo) * ((all[Math.min(lo + 1, all.length - 1)] ?? all[lo]!) - all[lo]!)
-  );
+  const value = sorted[lo]!;
+  return value + (product - lo) * ((sorted[Math.min(lo + 1, sorted.length - 1)] ?? value) - value);
 };
 
 /** Indicators of `x ≤ q`, chain by chain. */

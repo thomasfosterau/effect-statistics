@@ -31,6 +31,15 @@ describe("Summary: ranks and robust statistics", () => {
       assertClose(Summary.ranks(value, method), fixtures.ranks[method], 0, method),
     ));
 
+  it("a NaN makes every rank NaN, for every tie method", () =>
+    Array.forEach(["average", "min", "max", "dense", "ordinal"] as const, (method) =>
+      assert.deepStrictEqual(
+        Summary.ranks([3, Number.NaN, 1, 2], method),
+        new Float64Array(4).fill(Number.NaN),
+        method,
+      ),
+    ));
+
   it("frequencies, mode, MAD, IQR and trimmed and winsorised means match R and SciPy", () => {
     const frequencies = Summary.frequencies([2, 1, 2, 3, 2]);
     assert.deepStrictEqual(globalThis.Array.from(frequencies.values), [1, 2, 3]);
@@ -43,6 +52,14 @@ describe("Summary: ranks and robust statistics", () => {
     assert.closeTo(Summary.trimmedMean(value, 0.25), fixtures.trimmed25, 1e-14);
     assert.closeTo(Summary.winsorizedMean(value, 0.1), fixtures.winsorized, 1e-14);
     assert.strictEqual(Summary.trimmedMean([1, 2, 3, 4, 100], 0.5), 3);
+  });
+
+  it("trimmed and winsorised means count a NaN among the lowest values", () => {
+    // Sorted: NaN, NaN, 1, 2, 3, 4, 5, 6, 7, 30.
+    const values = [7, Number.NaN, 30, 2, 6, 1, Number.NaN, 4, 5, 3];
+    assert.strictEqual(Summary.trimmedMean(values, 0.2), (1 + 2 + 3 + 4 + 5 + 6) / 6);
+    assert.isNaN(Summary.trimmedMean(values, 0.1));
+    assert.isNaN(Summary.winsorizedMean(values, 0.1));
   });
 
   it("autocorrelations and partial autocorrelations match R's acf and pacf", () => {

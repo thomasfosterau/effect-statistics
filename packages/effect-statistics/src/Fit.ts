@@ -8,12 +8,12 @@
  * @since 0.3.0
  */
 import * as Array from "effect/Array";
-import * as Order from "effect/Order";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Distribution from "./Distribution.ts";
 import * as Special from "./internal/special.ts";
+import * as Summary from "./internal/summary.ts";
 import * as Optimise from "./Optimise.ts";
 
 /**
@@ -431,7 +431,7 @@ export const maximumLikelihood = (
 };
 
 const median = (xs: ReadonlyArray<number>) => {
-  const sorted = Array.sort(xs, Order.Number);
+  const sorted = Summary.sortedNaNFirst(xs);
   const count = sorted.length;
   return (
     ((sorted[Math.floor((count - 1) / 2)] ?? 0) + (sorted[Math.ceil((count - 1) / 2)] ?? 0)) / 2

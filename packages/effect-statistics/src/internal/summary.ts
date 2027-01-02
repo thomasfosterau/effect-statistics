@@ -626,3 +626,14 @@ export const byGroup = (
 /** A sorted copy. */
 export const sortedCopy = (values: ArrayLike<number>): Float64Array =>
   Float64Array.from(values).sort();
+
+/** A sorted copy with any NaN first, as Effect's `Order.Number` sorts it, rather than last. */
+export const sortedNaNFirst = (values: ArrayLike<number>): Float64Array => {
+  const sorted = sortedCopy(values);
+  const count = sorted.length;
+  let finish = count;
+  while (finish > 0 && Number.isNaN(sorted[finish - 1]!)) finish--;
+  if (finish === count) return sorted;
+  sorted.copyWithin(count - finish, 0, finish);
+  return sorted.fill(Number.NaN, 0, count - finish);
+};
