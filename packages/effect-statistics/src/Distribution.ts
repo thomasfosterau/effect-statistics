@@ -198,6 +198,9 @@ const isPositive = (value: number) => Number.isFinite(value) && value > 0;
 const isProbability = (probability: number) => probability >= 0 && probability <= 1;
 const isCount = (count: number) => Number.isSafeInteger(count) && count >= 0;
 
+/** Undoes rounding past 0 or 1; `NaN` stays `NaN`. */
+const toProbability = (value: number) => Math.min(1, Math.max(0, value));
+
 /** `NaN` unless `probability` is a probability. */
 const guard =
   (transform: (p: number) => number) =>
@@ -236,40 +239,41 @@ const univariate = (spec: Spec): Univariate => {
   const discreteSearch = (holds: (k: number) => boolean, probability: number) =>
     Search.smallestInteger(holds, guess(probability), lower, upper);
   const fuzz = 1 - 64 * Number.EPSILON;
-  const quantile =
+  // The top of the support always qualifies; a family's own CDF may be NaN there.
+  const findQuantile =
     spec.quantile ??
     (spec.discrete
       ? (probability: number) =>
-          probability === 0
-            ? lower
-            : probability === 1
-              ? upper
-              : discreteSearch(
-                  (component) => spec.cdf(component) >= probability * fuzz,
-                  probability,
-                )
-      : (probability: number) =>
-          probability === 0
-            ? lower
-            : probability === 1
-              ? upper
-              : Search.crossing(spec.cdf, probability, lower, upper));
-  const inverseSurvival =
+          discreteSearch(
+            (component) => component >= upper || spec.cdf(component) >= probability * fuzz,
+            probability,
+          )
+      : (probability: number) => Search.crossing(spec.cdf, probability, lower, upper));
+  const findInverseSurvival =
     spec.inverseSurvival ??
     (spec.discrete
       ? (value: number) =>
-          value === 1
-            ? lower
-            : value === 0
-              ? upper
-              : discreteSearch((component) => survival(component) <= value / fuzz, 1 - value)
-      : (value: number) => quantile(1 - value));
+          discreteSearch(
+            (component) => component >= upper || survival(component) <= value / fuzz,
+            1 - value,
+          )
+      : (value: number) => Search.crossing((point) => -survival(point), -value, lower, upper));
+  // Rounding can put a quantile just outside the support.
+  const clamp = (value: number) => Math.min(upper, Math.max(lower, value));
+  const quantile = (probability: number) =>
+    probability === 0 ? lower : probability === 1 ? upper : clamp(findQuantile(probability));
+  const inverseSurvival = (value: number) =>
+    value === 1 ? lower : value === 0 ? upper : clamp(findInverseSurvival(value));
   const logDensity = spec.discrete
     ? (value: number) =>
         Number.isInteger(value) && value >= lower && value <= upper
           ? spec.logDensity(value)
           : -Infinity
-    : (value: number) => (value >= lower && value <= upper ? spec.logDensity(value) : -Infinity);
+    : (value: number) =>
+        // At an infinity a family's own terms can cancel to NaN.
+        Number.isFinite(value) && value >= lower && value <= upper
+          ? spec.logDensity(value)
+          : -Infinity;
   const described = {
     discrete: spec.discrete,
     mean: spec.mean,
@@ -317,7 +321,7 @@ const univariate = (spec: Spec): Univariate => {
           ? 0
           : value >= upper
             ? 1
-            : spec.cdf(spec.discrete ? Math.floor(value) : value),
+            : toProbability(spec.cdf(spec.discrete ? Math.floor(value) : value)),
     survival: (value) =>
       Number.isNaN(value)
         ? Number.NaN
@@ -325,7 +329,7 @@ const univariate = (spec: Spec): Univariate => {
           ? 1
           : value >= upper
             ? 0
-            : survival(spec.discrete ? Math.floor(value) : value),
+            : toProbability(survival(spec.discrete ? Math.floor(value) : value)),
     quantile: guard(quantile),
     inverseSurvival: guard(inverseSurvival),
   };
@@ -2115,8 +2119,8 @@ export const truncated = (distribution: Univariate, lower: number, upper: number
       return quantileAt(drawn, 1 - drawn);
     },
     logDensity: (value) => currentDistribution.logDensity(value) - logMass,
-    cdf: (value) => Math.min(1, Math.max(0, cdf(value))),
-    survival: (value) => Math.min(1, Math.max(0, survival(value))),
+    cdf,
+    survival,
     quantile: (probability) => quantileAt(probability, 1 - probability),
     inverseSurvival: (quantile) => quantileAt(1 - quantile, quantile),
   });
@@ -2243,8 +2247,12 @@ export const mixture = (
       difference ** 4
     );
   });
-  const lower = Math.min(...components.map((component) => component.support[0]));
-  const upper = Math.max(...components.map((component) => component.support[1]));
+  // A component of zero weight contributes no values.
+  const supports = components
+    .filter((_, index) => (probabilities[index] ?? 0) > 0)
+    .map((component) => component.support);
+  const lower = Math.min(...supports.map(([from]) => from));
+  const upper = Math.max(...supports.map(([, to]) => to));
   const cdf = (value: number) => sum((current) => current.cdf(value));
   const survival = (value: number) => sum((current) => current.survival(value));
   const bracket = (transform: (c: Univariate) => number) => {

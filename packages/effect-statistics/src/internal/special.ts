@@ -326,7 +326,7 @@ export const gammaPInverse = (
     value =
       probability < statistic
         ? (probability / statistic) ** (1 / amount)
-        : 1 - Math.log1p(-(probability - statistic) / (1 - statistic));
+        : 1 - Math.log(difference / (1 - statistic));
   }
   for (let column = 0; column < 100; column++) {
     if (value <= 0) return 0;
@@ -728,6 +728,10 @@ export interface BrentResult {
   readonly converged: boolean;
 }
 
+/** Both positive or both negative. Their product would underflow to 0 for tiny values. */
+const sameSign = (left: number, right: number): boolean =>
+  (left > 0 && right > 0) || (left < 0 && right < 0);
+
 /**
  * The root of `f` in `[lo, hi]`, where `f(lo)` and `f(hi)` differ in sign, by
  * Brent's method.
@@ -746,13 +750,13 @@ export const brent = (
   let fb = transform(currentHiIn);
   if (fa === 0) return { root: currentLoIn, iterations: 0, converged: true };
   if (fb === 0) return { root: currentHiIn, iterations: 0, converged: true };
-  if (fa * fb > 0) return { root: Number.NaN, iterations: 0, converged: false };
+  if (sameSign(fa, fb)) return { root: Number.NaN, iterations: 0, converged: false };
   let third = currentLoIn;
   let fc = fa;
   let difference = currentHiIn - currentLoIn;
   let exponent = difference;
   for (let row = 1; row <= maxIterations; row++) {
-    if (fb * fc > 0) {
+    if (sameSign(fb, fc)) {
       third = currentLoIn;
       fc = fa;
       difference = currentHiIn - currentLoIn;
