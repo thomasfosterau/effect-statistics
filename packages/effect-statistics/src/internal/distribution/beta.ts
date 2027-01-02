@@ -31,30 +31,33 @@ export const beta = (left: number, right: number): Univariate => {
   require(isPositive(left), "Beta", `a must be finite and > 0, got ${left}`);
   require(isPositive(right), "Beta", `b must be finite and > 0, got ${right}`);
   const sum = left + right;
-  const lnBeta = Special.logBeta(left, right);
   const logNormaliser = Math.log(sum - 1);
+  // The binomial's form needs shapes above 1, and loses digits of one much smaller than the other.
+  const isLopsided = left <= 2 || right <= 2 || sum >= 1e5;
   return univariate({
     tag: "Beta",
     discrete: false,
     support: [0, 1],
     mean: left / sum,
-    variance: (left * right) / (sum * sum * (sum + 1)),
+    variance: ((left / sum) * (right / sum)) / (sum + 1),
     mode: betaMode(left, right),
-    skewness: (2 * (right - left) * Math.sqrt(sum + 1)) / ((sum + 2) * Math.sqrt(left * right)),
+    skewness: 2 * ((right - left) / (sum + 2)) * Math.sqrt((sum + 1) / left / right),
     kurtosis:
-      (6 * ((left - right) ** 2 * (sum + 1) - left * right * (sum + 2))) /
-      (left * right * (sum + 2) * (sum + 3)),
+      (6 * (((left - right) / left) * ((left - right) / right) * ((sum + 1) / (sum + 2)) - 1)) /
+      (sum + 3),
     entropy:
-      lnBeta -
-      (left - 1) * Special.digamma(left) -
-      (right - 1) * Special.digamma(right) +
-      (sum - 2) * Special.digamma(sum),
+      Special.betaEntropyCore(left, right) +
+      Special.digamma(left) +
+      Special.digamma(right) -
+      2 * Special.digamma(sum),
     sample: (source) => Sampling.beta(source, left, right),
     logDensity: (value) => {
       if (value === 0) return left < 1 ? Infinity : left === 1 ? Math.log(right) : -Infinity;
       if (value === 1) return right < 1 ? Infinity : right === 1 ? Math.log(left) : -Infinity;
-      return left <= 2 || right <= 2
-        ? (left - 1) * Math.log(value) + (right - 1) * Math.log1p(-value) - lnBeta
+      return isLopsided
+        ? Special.logBetaPrefix(left, right, value, 1 - value) -
+            Math.log(value) -
+            Math.log1p(-value)
         : logNormaliser + Special.logBinomialRaw(left - 1, sum - 2, value, 1 - value);
     },
     cdf: (value) => Special.betaI(left, right, value),
@@ -92,7 +95,7 @@ const betaPrimeSpec = (tag: string, first: number, second: number, scale: number
   const difference = first + second - 1;
   const fraction = (value: number): [number, number] => {
     const quotient = value / scale;
-    return [quotient / (1 + quotient), 1 / (1 + quotient)];
+    return [quotient === Infinity ? 1 : quotient / (1 + quotient), 1 / (1 + quotient)];
   };
   return {
     tag,
@@ -101,24 +104,26 @@ const betaPrimeSpec = (tag: string, first: number, second: number, scale: number
     mean: second > 1 ? (scale * first) / (second - 1) : Infinity,
     variance:
       second > 2
-        ? (scale * scale * first * difference) / ((second - 2) * (second - 1) ** 2)
+        ? ((scale * first) / (second - 1)) * (scale / (second - 1)) * (difference / (second - 2))
         : Infinity,
     mode: first >= 1 ? (scale * (first - 1)) / (second + 1) : 0,
     skewness:
       second > 3
         ? ((2 * (2 * first + second - 1)) / (second - 3)) *
-          Math.sqrt((second - 2) / (first * difference))
+          Math.sqrt((second - 2) / difference / first)
         : Number.NaN,
     kurtosis:
       second > 4
-        ? (6 * (first * difference * (5 * second - 11) + (second - 1) ** 2 * (second - 2))) /
-          (first * difference * (second - 3) * (second - 4))
+        ? 6 *
+          ((5 * second - 11) / (second - 3) / (second - 4) +
+            (((second - 1) / difference) *
+              ((second - 1) / (second - 3)) *
+              ((second - 2) / (second - 4))) /
+              first)
         : Number.NaN,
     entropy:
       logScale +
-      lnBeta +
-      first * Special.digammaStep(first, second) +
-      second * Special.digammaStep(second, first) +
+      Special.betaEntropyCore(first, second) +
       Special.digamma(first) -
       Special.digamma(second),
     sample: (source) =>
@@ -127,6 +132,8 @@ const betaPrimeSpec = (tag: string, first: number, second: number, scale: number
       const quotient = value / scale;
       if (quotient === 0)
         return first < 1 ? Infinity : first === 1 ? -lnBeta - logScale : -Infinity;
+      if (first >= 10 && second >= 10)
+        return Special.logBetaPrefix(first, second, ...fraction(value)) - Math.log(value);
       return (
         (first - 1) * Math.log(quotient) -
         (first + second) * Math.log1p(quotient) -

@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import { legendre } from "./numerics.ts";
 
 const EPS = 2.220446049250313e-16;
 const FPMIN = 1e-300;
@@ -141,6 +142,28 @@ export const digammaStep = (value: number, step: number): number => {
   );
 };
 
+/** What is left of a shape's terms in `betaEntropyCore` once Stirling's leading parts cancel. */
+const entropyRest = (value: number): number => stirlerr(value) + value * digammaTail(value);
+
+/**
+ * `ln B(a, b) + a (ψ(a + b) − ψ(a)) + b (ψ(a + b) − ψ(b))`, the part of a beta
+ * variable's entropy whose terms grow with the shapes and cancel.
+ */
+export const betaEntropyCore = (left: number, right: number): number => {
+  const sum = left + right;
+  if (Math.min(left, right) < 15)
+    return (
+      logBeta(left, right) + left * digammaStep(left, right) + right * digammaStep(right, left)
+    );
+  return (
+    LN_SQRT_2PI +
+    0.5 * (1 + Math.log(sum / left) - Math.log(right)) +
+    entropyRest(left) +
+    entropyRest(right) -
+    entropyRest(sum)
+  );
+};
+
 /** `ψ′(x)`, the trigamma function. */
 export const trigamma = (xIn: number): number => {
   let currentXIn = xIn;
@@ -167,7 +190,8 @@ export const trigamma = (xIn: number): number => {
 
 /** `ln(1 + t) − t`, accurate for small `t`. */
 export const log1pmx = (statistic: number): number => {
-  if (Math.abs(statistic) > 0.25) return Math.log1p(statistic) - statistic;
+  // Negated so that NaN, for which the series never settles, leaves here too.
+  if (!(Math.abs(statistic) <= 0.25)) return Math.log1p(statistic) - statistic;
   // ln(1 + t) = 2 atanh(y) with y = t / (2 + t); its leading term 2y − t is −t² / (2 + t).
   const quotient = statistic / (2 + statistic);
   const y2 = quotient * quotient;
@@ -426,8 +450,14 @@ export const gammaPInverse = (
 };
 
 /** `ln(x^a (1 − x)^b / B(a, b))`, without cancellation for large `first` and `second`. */
-const logBetaPrefix = (first: number, second: number, value: number, response: number): number => {
-  if (Math.min(first, second) < 10) {
+export const logBetaPrefix = (
+  first: number,
+  second: number,
+  value: number,
+  response: number,
+): number => {
+  // `bd0` would overflow for an `x` this close to an end.
+  if (Math.min(first, second) < 10 || Math.min(value, response) < 1e-100) {
     const lnX = value < 0.5 ? Math.log(value) : Math.log1p(-response);
     const lnY = response < 0.5 ? Math.log(response) : Math.log1p(-value);
     return first * lnX + second * lnY - logBetaOfShape(first, second);
@@ -467,18 +497,20 @@ const betaContinuedFraction = (first: number, second: number, value: number): nu
   return step;
 };
 
-/** `I_x(a, b)` by its continued fraction, for `value` below the mean. */
+/** `I_x(a, b)` for `value` below the mean, by its continued fraction unless both shapes are large. */
 const betaLowerTail = (first: number, second: number, value: number, response: number): number =>
-  (Math.exp(logBetaPrefix(first, second, value, response)) *
-    betaContinuedFraction(first, second, value)) /
-  first;
+  Math.min(first, second) >= SMOOTH_SHAPE
+    ? betaByQuadrature(first, second, value, response)
+    : (Math.exp(logBetaPrefix(first, second, value, response)) *
+        betaContinuedFraction(first, second, value)) /
+      first;
 
 // From here `a` is large enough, next to `b`, for the gamma form of `I_x(a, b)`.
 const LARGE_SHAPE = 1e5;
 
 /** Whether what `betaByGamma` leaves out for `I_x(large, other)` is below an ulp. */
 const isLopsided = (large: number, other: number): boolean =>
-  large >= LARGE_SHAPE && other * other * other <= 1e-7 * large * large;
+  large >= LARGE_SHAPE && (other / large) * (other / large) * other <= 1e-7;
 
 /**
  * `I_x(a, b)` for a large `a`, or its complement, where the continued fraction
@@ -497,6 +529,47 @@ const betaByGamma = (
   const tail = -shape * (value < 0.5 ? Math.log(value) : Math.log1p(-difference));
   const correction = ((other / shape) * ((other * other - 1) / shape)) / 24;
   return (gammaTail(other, tail) + correction * gammaTail(other + 2, tail)) / (1 + correction);
+};
+
+// Where both shapes are at least this, `betaLowerTail` integrates the density.
+const SMOOTH_SHAPE = 1e4;
+const TAIL_POINTS = 32;
+const TAIL_RULE = /* @__PURE__ */ legendre(TAIL_POINTS);
+
+/**
+ * `I_x(a, b)` for `x` below the mean and two large shapes, by Gauss–Legendre
+ * quadrature of the density from `x` down, relative to its value there. In
+ * units of the density's width it is close to `exp(−λt − t²/2)`, so a fixed
+ * rule does; the continued fraction takes about `√a` steps, and loses digits.
+ */
+const betaByQuadrature = (
+  first: number,
+  second: number,
+  value: number,
+  response: number,
+): number => {
+  const density = Math.exp(logBetaPrefix(first, second, value, response));
+  if (density === 0) return 0;
+  const [nodes, weights] = TAIL_RULE;
+  const left = (first - 1) / value;
+  const right = (second - 1) / response;
+  const width = 1 / Math.sqrt(left / value + right / response);
+  const slope = (left - right) * width;
+  // Where the integrand has fallen to e⁻⁴⁵.
+  const half = 45 / (slope + Math.sqrt(slope * slope + 90));
+  let sum = 0;
+  for (let index = 0; index < TAIL_POINTS; index++) {
+    const distance = half * (1 + nodes[index]!);
+    const step = distance * width;
+    sum +=
+      weights[index]! *
+      Math.exp(
+        -slope * distance +
+          (first - 1) * log1pmx(-step / value) +
+          (second - 1) * log1pmx(step / response),
+      );
+  }
+  return density * ((width / value) * (half / response)) * sum;
 };
 
 /**
@@ -569,7 +642,8 @@ export const betaIInverse = (
   if (probability > 0.5) {
     const complement = betaIInverseLower(second, first, difference, probability);
     // This close to 1 it has lost digits of `x`, which `p` still has unless `q` is tiny.
-    if (complement < 0.999 || difference < 0.01) return 1 - complement;
+    if (complement < 0.999 || (difference < 0.01 && Math.min(first, second) < SMOOTH_SHAPE))
+      return 1 - complement;
   }
   return betaIInverseLower(first, second, probability, difference);
 };
@@ -623,15 +697,20 @@ const betaIInverseLower = (
   }
   if (!(value > 0 && value < 1)) value = 0.5;
   const lnBeta = logBetaOfShape(first, second);
+  const isSmooth = Math.min(first, second) >= SMOOTH_SHAPE;
   let lo = 0;
   let hi = 1;
   for (let column = 0; column < 200; column++) {
     const reached = betaI(first, second, value);
-    const err = reached - probability;
+    // The smaller tail, so the error is relative to it.
+    const err =
+      probability > 0.5 ? quantile - betaIComplement(first, second, value) : reached - probability;
     if (err === 0) return value;
     if (err < 0) lo = value;
     else hi = value;
-    const density = Math.exp(a1 * Math.log(value) + b1 * Math.log1p(-value) - lnBeta);
+    const density = isSmooth
+      ? Math.exp(logBetaPrefix(first, second, value, 1 - value)) / value / (1 - value)
+      : Math.exp(a1 * Math.log(value) + b1 * Math.log1p(-value) - lnBeta);
     let next: number;
     if (reached < 0.5 * probability || reached > 2 * probability) {
       // Far from a tail's root Halley's steps are tiny. Newton's on `ln I` in `ln x`, nearly a

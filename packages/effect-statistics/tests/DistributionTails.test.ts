@@ -340,3 +340,70 @@ describe("very many degrees of freedom", () => {
       ),
     ));
 });
+
+/** Both degrees of freedom, a value below the mode, and the CDF, log density and entropy. */
+const largeFs: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+  [3e4, 2e5, 0.9825280081263633, 0.022398879225205573, 1.819241089412579, -3.3191002408428796],
+  [1e6, 1e6, 0.9960079840319361, 0.02275005096163173, 3.299665320540204, -4.795669065217519],
+  [1e8, 4e6, 0.9985597767201543, 0.022786056984513157, 4.318994392594553, -5.815779656019237],
+  [1e12, 3e12, 0.9999967340163429, 0.02275008786374413, 10.406158486878955, -11.906157398254043],
+  [1e18, 1e16, 0.99999997157466, 0.022750132838566393, 15.150193525736784, -16.650193455041137],
+];
+
+describe("two very large beta shapes", () => {
+  it("F has the right CDF, quantiles, density and entropy", () =>
+    Array.forEach(largeFs, ([d1, d2, value, probability, logDensity, entropy]) => {
+      const fisher = Distribution.f(d1, d2);
+      const label = `F(${d1}, ${d2})`;
+      // A neighbouring double of `value` moves the CDF by about √d ulps.
+      const tolerance = 1e-12 + 1e-15 * Math.sqrt(Math.min(d1, d2));
+      assertRelative(fisher.cdf(value), probability, tolerance, `${label} CDF`);
+      assertRelative(fisher.survival(value), 1 - probability, tolerance, `${label} survival`);
+      assertRelative(fisher.quantile(probability), value, 1e-14, `${label} quantile`);
+      assertRelative(fisher.inverseSurvival(1 - probability), value, 1e-14, `${label} inverse`);
+      assertRelative(fisher.logDensity(value), logDensity, tolerance, `${label} log density`);
+      assertRelative(fisher.entropy, entropy, 1e-13, `${label} entropy`);
+    }));
+
+  it("equal shapes keep the symmetry, and the normal's limit", () =>
+    Array.forEach([1e4, 1e5, 1e8, 1e14, 1e18, 1e100], (shape) => {
+      const beta = Distribution.beta(shape, shape);
+      const entropyOfNormal = 0.5 * Math.log((2 * Math.PI * Math.E) / 8 / shape);
+      assertRelative(beta.cdf(0.5), 0.5, 1e-13, `beta(${shape}) at ½`);
+      assertRelative(Distribution.f(shape, shape).cdf(1), 0.5, 1e-13, `F(${shape}) at 1`);
+      assertRelative(beta.entropy, entropyOfNormal, 1 / shape + 1e-13, `beta(${shape}) entropy`);
+    }));
+
+  it("the CDF is continuous where the method changes", () =>
+    Array.forEach([-3, -0.5, 0, 0.5, 3], (zScore) => {
+      const at = (shape: number) =>
+        Special.betaI(shape, 1e6, (shape + zScore * Math.sqrt(shape)) / (shape + 1e6));
+      assertRelative(at(1e4 * (1 - 1e-9)), at(1e4), 1e-8, `z = ${zScore}`);
+    }));
+
+  it("moments don't overflow", () => {
+    const fisher = Distribution.f(5, 1e160);
+    assertRelative(fisher.variance, 0.4, 1e-14, "F variance");
+    assertRelative(fisher.kurtosis, 2.4, 1e-14, "F kurtosis");
+    const beta = Distribution.beta(1e120, 3e120);
+    assertRelative(beta.variance, 3 / 64 / 1e120, 1e-14, "beta variance");
+    assertRelative(beta.kurtosis, (6 * (4 / 3 - 1)) / 4e120, 1e-14, "beta kurtosis");
+  });
+
+  it("a beta's density keeps its digits when one shape is much larger", () =>
+    // x = 1 − 2⁻⁵³ with a ln x = −1e18 · 2⁻⁵³, and B(a, 5) = 4! / a⁵ to a double.
+    assertRelative(
+      Distribution.beta(1e18, 5).logDensity(1 - 2 ** -53),
+      -1e18 * 2 ** -53 - 4 * 53 * Math.LN2 + 5 * Math.log(1e18) - Math.log(24),
+      1e-14,
+      "beta(1e18, 5)",
+    ));
+
+  it("values at the ends of the doubles give a result", () => {
+    const fisher = Distribution.f(1e160, 1e160);
+    assert.strictEqual(fisher.cdf(1e308), 1);
+    assert.strictEqual(fisher.cdf(1e-300), 0);
+    assert.isNaN(fisher.logDensity(Number.NaN));
+    assert.strictEqual(Distribution.f(1e160, 20).logDensity(1e308), -Infinity);
+  });
+});
