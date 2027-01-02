@@ -132,3 +132,8 @@ describe("cross-validation", () => {
 
 it("posterior predictive p counts ties as extreme", () =>
   assert.strictEqual(Validation.posteriorPredictiveP(2, [1, 2, 3, 4]), 0.75));
+
+it("posterior predictive p is NaN when a statistic is", () => {
+  assert.isNaN(Validation.posteriorPredictiveP(Number.NaN, [1, 2]));
+  assert.isNaN(Validation.posteriorPredictiveP(1, [Number.NaN, 2]));
+});

@@ -12,7 +12,7 @@ export interface Lu {
   readonly pivots: Int32Array;
   /** `det(P)`: `1` or `−1`. */
   readonly sign: number;
-  /** Whether a pivot was negligible next to the matrix's largest entry. */
+  /** Whether a pivot was `NaN` or within the tolerance, by default negligible next to the largest entry. */
   readonly singular: boolean;
 }
 
@@ -85,15 +85,18 @@ const LU_BLOCK = 4;
  * `dgetrf`: each panel of columns is eliminated on its own, then the rows of
  * `U` right of it, then the trailing matrix in one block update. Every entry
  * still gets the unblocked algorithm's updates, one at a time in the same
- * order. Stops at the first negligible pivot: a singular factor's `lu` and
- * `pivots` mean nothing.
+ * order. Stops at the first pivot that is at most `tolerance` in size, or
+ * `NaN`: a singular factor's `lu` is only part-reduced, and can't be solved with.
  */
-export const lu = (matrix: Float64Array, columns: number): Lu => {
+export const lu = (
+  matrix: Float64Array,
+  columns: number,
+  tolerance: number = columns * EPS * maxAbs(matrix),
+): Lu => {
   const workspaceResult = workspace(columns * columns);
   const data = workspaceResult.data;
   data.set(matrix);
   const pivots = Int32Array.from({ length: columns }, (_, index) => index);
-  const tolerance = columns * EPS * maxAbs(matrix);
   const row = new Float64Array(columns);
   let sign = 1;
   for (let k0 = 0; k0 < columns; k0 += LU_BLOCK) {
@@ -300,9 +303,49 @@ const luSolveSimd = (
   return out;
 };
 
-/** `det(A)` from its LU. */
+/** `2⁵¹²`: a power of two, so scaling by it is exact. */
+const SCALE = 2 ** 512;
+
+/**
+ * `det(A)` from its LU. The running product is kept within `2^±256`, with the
+ * powers of two taken out counted apart, so it overflows or underflows only
+ * when the determinant does.
+ */
 export const luDeterminant = (field: Lu): number => {
   let det = field.sign;
-  for (let row = 0; row < field.n; row++) det *= field.lu[row * field.n + row]!;
+  let exponent = 0;
+  for (let row = 0; row < field.n; row++) {
+    let pivot = field.lu[row * field.n + row]!;
+    if (!Number.isFinite(pivot)) return det * pivot;
+    while (Math.abs(pivot) > 2 ** 256) {
+      pivot /= SCALE;
+      exponent++;
+    }
+    while (pivot !== 0 && Math.abs(pivot) < 2 ** -256) {
+      pivot *= SCALE;
+      exponent--;
+    }
+    det *= pivot;
+    if (Math.abs(det) > 2 ** 256) {
+      det /= SCALE;
+      exponent++;
+    } else if (det !== 0 && Math.abs(det) < 2 ** -256) {
+      det *= SCALE;
+      exponent--;
+    }
+  }
+  for (; exponent > 0; exponent--) det *= SCALE;
+  for (; exponent < 0; exponent++) det /= SCALE;
   return det;
+};
+
+/**
+ * `det(A)` of any square matrix: `0` only at a pivot that is exactly zero, and
+ * `NaN` if an entry left at that point isn't finite, as the elimination stops
+ * before it reaches the product.
+ */
+export const determinant = (matrix: Float64Array, columns: number): number => {
+  const field = lu(matrix, columns, 0);
+  if (!field.singular) return luDeterminant(field);
+  return field.lu.every(Number.isFinite) ? 0 : Number.NaN;
 };

@@ -322,7 +322,8 @@ export const crossValidate = (
 /**
  * The posterior predictive p-value of a test statistic: the share of
  * replicated data sets whose statistic is at least the observed one. Values
- * near 0 or 1 flag a feature of the data the model misses.
+ * near 0 or 1 flag a feature of the data the model misses. `NaN` if the observed
+ * statistic or any replicate is.
  *
  * @example
  * ```ts
@@ -336,5 +337,9 @@ export const crossValidate = (
  */
 export const posteriorPredictiveP = (observed: number, replicated: ArrayLike<number>): number =>
   Array.reduce(globalThis.Array.from(replicated), 0, (result, value) =>
-    value >= observed ? result + 1 : result,
+    Number.isNaN(value) || Number.isNaN(observed)
+      ? Number.NaN
+      : value >= observed
+        ? result + 1
+        : result,
   ) / replicated.length;

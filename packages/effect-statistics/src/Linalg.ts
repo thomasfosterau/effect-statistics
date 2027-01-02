@@ -486,7 +486,12 @@ export const inverse = (matrix: Matrix): Result.Result<Matrix, SingularMatrixErr
 };
 
 /**
- * The determinant, by LU; `0` for a singular matrix.
+ * The determinant, by LU; not finite for a matrix with a `NaN` or an
+ * infinity.
+ *
+ * It is `0` when the elimination meets a pivot of exactly zero. Rounding can
+ * leave a tiny number instead for a singular matrix, so test for singularity
+ * with `lu`, `solve` or `inverse`, which fail when a pivot is negligible.
  *
  * Throws a `DimensionError` unless `matrix` is square.
  *
@@ -501,8 +506,8 @@ export const inverse = (matrix: Matrix): Result.Result<Matrix, SingularMatrixErr
  * @since 0.2.0
  */
 export const determinant = (matrix: Matrix): number => {
-  const luOfResult = luOf(matrix, "determinant");
-  return luOfResult.singular ? 0 : Kernel.luDeterminant(luOfResult);
+  requireSquare(matrix, "determinant");
+  return Kernel.determinant(matrix.data, matrix.rows);
 };
 
 /**
