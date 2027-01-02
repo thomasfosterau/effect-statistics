@@ -84,7 +84,7 @@ describe("Draws", () => {
     Array.forEach(positions, ([chain, position]) => {
       const draws = contaminated(101, chain, position, Number.NaN);
       const [summary] = Draws.summarise(draws);
-      if (summary === undefined) return assert.fail("no summary");
+      if (summary === undefined) assert.fail("no summary");
       const { parameter, ...fields } = summary;
       assert.strictEqual(parameter, "x");
       Array.forEach(Record.toEntries(fields), ([field, value]) =>
@@ -103,7 +103,7 @@ describe("Draws", () => {
       ([[chain, position], value]) => {
         const draws = contaminated(101, chain, position, value);
         const [summary] = Draws.summarise(draws);
-        if (summary === undefined) return assert.fail("no summary");
+        if (summary === undefined) assert.fail("no summary");
         assert.deepStrictEqual(
           [summary.rhat, summary.essBulk, summary.essTail, summary.mcseMean],
           Array.replicate(Number.NaN, 4),
