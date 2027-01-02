@@ -29,7 +29,6 @@
  * @since 0.3.0
  */
 import * as Array from "effect/Array";
-import * as Order from "effect/Order";
 import type { Source } from "./Distribution.ts";
 import * as Kernel from "./internal/resample.ts";
 import * as Special from "./internal/special.ts";
@@ -189,7 +188,7 @@ export const interval = (
   const level = options.level ?? 0.95;
   const alternative = options.alternative ?? "twoSided";
   const alpha = alternative === "twoSided" ? (1 - level) / 2 : 1 - level;
-  const sorted = Float64Array.from(Array.sort(globalThis.Array.from(replicates), Order.Number));
+  const sorted = Summary.sortedNaNFirst(replicates);
   const at = (parameters: number) => Summary.quantileSorted(sorted, parameters, 7);
   const [p1, p2] =
     method.method === "bca"

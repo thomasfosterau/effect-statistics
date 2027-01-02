@@ -397,6 +397,26 @@ export const interval = (
       ];
 };
 
+/** R-hat from the split chains and their rank normalisation. */
+const rhatOf = (halves: Kernel.Chains, normalised: Kernel.Chains): number =>
+  Math.max(
+    Kernel.rhatBasic(normalised),
+    Kernel.rhatBasic(Kernel.rankNormalise(Kernel.fold(halves))),
+  );
+
+/** The tail effective sample size from the chains and all their draws, sorted. */
+const essTailOf = (chains: Kernel.Chains, sorted: Float64Array): number => {
+  const essBelow = (probability: number) =>
+    Kernel.essBasic(
+      Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(sorted, probability))),
+    );
+  return Math.min(essBelow(0.05), essBelow(0.95));
+};
+
+/** The standard error of the mean from the sum of squares of `count` draws, and the split chains. */
+const mcseMeanOf = (m2: number, count: number, halves: Kernel.Chains): number =>
+  Math.sqrt(m2 / (count - 1)) / Math.sqrt(Kernel.essBasic(halves));
+
 /**
  * The rank-normalised split R-hat: the larger of the bulk and tail (folded)
  * values. Near 1 when the chains agree; above 1.01 suggests running longer.
@@ -414,11 +434,8 @@ export const interval = (
  * @since 0.2.0
  */
 export const rhat = (draws: Draws, parameter: string | number): number => {
-  const chains = Kernel.split(chainsOf(draws, parameter));
-  return Math.max(
-    Kernel.rhatBasic(Kernel.rankNormalise(chains)),
-    Kernel.rhatBasic(Kernel.rankNormalise(Kernel.fold(chains))),
-  );
+  const halves = Kernel.split(chainsOf(draws, parameter));
+  return rhatOf(halves, Kernel.rankNormalise(halves));
 };
 
 /**
@@ -454,13 +471,8 @@ export const essBulk = (draws: Draws, parameter: string | number): number =>
  * @category diagnostics
  * @since 0.2.0
  */
-export const essTail = (draws: Draws, parameter: string | number): number => {
-  const chains = chainsOf(draws, parameter);
-  return Math.min(
-    Kernel.essBasic(Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(chains, 0.05)))),
-    Kernel.essBasic(Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(chains, 0.95)))),
-  );
-};
+export const essTail = (draws: Draws, parameter: string | number): number =>
+  essTailOf(chainsOf(draws, parameter), Summary.sortedCopy(values(draws, parameter)));
 
 /**
  * The Monte Carlo standard error of the mean: the standard deviation over
@@ -479,12 +491,9 @@ export const essTail = (draws: Draws, parameter: string | number): number => {
  * @since 0.2.0
  */
 export const mcseMean = (draws: Draws, parameter: string | number): number => {
-  const chains = chainsOf(draws, parameter);
   const all = values(draws, parameter);
-  const accumulated = Summary.accumulate(all);
-  return (
-    Math.sqrt(accumulated.m2 / (all.length - 1)) / Math.sqrt(Kernel.essBasic(Kernel.split(chains)))
-  );
+  const halves = Kernel.split(chainsOf(draws, parameter));
+  return mcseMeanOf(Summary.accumulate(all).m2, all.length, halves);
 };
 
 /**
@@ -542,6 +551,9 @@ export const summarise = (draws: Draws): Array<ParameterSummary> =>
     const all = values(draws, parameter);
     const accumulated = Summary.accumulate(all);
     const sorted = Summary.sortedCopy(all);
+    const chains = chainsOf(draws, parameter);
+    const halves = Kernel.split(chains);
+    const normalised = Kernel.rankNormalise(halves);
     return {
       parameter,
       mean: accumulated.mean,
@@ -549,9 +561,9 @@ export const summarise = (draws: Draws): Array<ParameterSummary> =>
       q5: Summary.quantileSorted(sorted, 0.05, 7),
       median: Summary.quantileSorted(sorted, 0.5, 7),
       q95: Summary.quantileSorted(sorted, 0.95, 7),
-      rhat: rhat(draws, parameter),
-      essBulk: essBulk(draws, parameter),
-      essTail: essTail(draws, parameter),
-      mcseMean: mcseMean(draws, parameter),
+      rhat: rhatOf(halves, normalised),
+      essBulk: Kernel.essBasic(normalised),
+      essTail: essTailOf(chains, sorted),
+      mcseMean: mcseMeanOf(accumulated.m2, all.length, halves),
     };
   });

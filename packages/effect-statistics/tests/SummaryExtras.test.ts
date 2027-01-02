@@ -54,6 +54,14 @@ describe("Summary: ranks and robust statistics", () => {
     assert.strictEqual(Summary.trimmedMean([1, 2, 3, 4, 100], 0.5), 3);
   });
 
+  it("trimmed and winsorised means count a NaN among the lowest values", () => {
+    // Sorted: NaN, NaN, 1, 2, 3, 4, 5, 6, 7, 30.
+    const values = [7, Number.NaN, 30, 2, 6, 1, Number.NaN, 4, 5, 3];
+    assert.strictEqual(Summary.trimmedMean(values, 0.2), (1 + 2 + 3 + 4 + 5 + 6) / 6);
+    assert.isNaN(Summary.trimmedMean(values, 0.1));
+    assert.isNaN(Summary.winsorizedMean(values, 0.1));
+  });
+
   it("autocorrelations and partial autocorrelations match R's acf and pacf", () => {
     assertClose(Summary.autocorrelation(fixtures.ar, 10), fixtures.acf, 1e-12, "acf");
     assertClose(Summary.partialAutocorrelation(fixtures.ar, 10), fixtures.pacf, 1e-12, "pacf");

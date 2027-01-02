@@ -6,13 +6,13 @@
  * @since 0.2.0
  */
 import * as Array from "effect/Array";
-import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Distribution from "./Distribution.ts";
 import * as Kernel from "./internal/classical.ts";
 import * as Ks from "./internal/ks.ts";
 import * as Special from "./internal/special.ts";
+import * as Summary from "./internal/summary.ts";
 import * as Linalg from "./Linalg.ts";
 
 /**
@@ -303,9 +303,6 @@ export interface KolmogorovSmirnov {
   readonly exact: boolean;
 }
 
-const sorted = (xs: ArrayLike<number>): Float64Array =>
-  Float64Array.from(Array.sort(globalThis.Array.from(xs), Order.Number));
-
 const clampP = (probability: number): number => Math.min(1, Math.max(0, probability));
 
 /**
@@ -331,7 +328,7 @@ export const kolmogorovSmirnov = (
   options: { readonly exact?: boolean } = {},
 ): KolmogorovSmirnov => {
   const count = design.length;
-  const statistic = Ks.oneSampleStatistic(sorted(design), cdf);
+  const statistic = Ks.oneSampleStatistic(Summary.sortedNaNFirst(design), cdf);
   const exact = options.exact ?? count < 100;
   const below = exact
     ? Ks.kolmogorovExact(count, statistic)
@@ -361,7 +358,10 @@ export const kolmogorovSmirnovTwoSample = (
 ): KolmogorovSmirnov => {
   const firstCount = design.length;
   const secondCount = responses.length;
-  const statistic = Ks.twoSampleStatistic(sorted(design), sorted(responses));
+  const statistic = Ks.twoSampleStatistic(
+    Summary.sortedNaNFirst(design),
+    Summary.sortedNaNFirst(responses),
+  );
   const exact = options.exact ?? firstCount * secondCount < 10_000;
   const below = exact
     ? Ks.smirnovExact(firstCount, secondCount, statistic)
@@ -1036,7 +1036,7 @@ export const fisherExact = (
  */
 export const andersonDarling = (design: ArrayLike<number>): Outcome => {
   const count = design.length;
-  const statistic = Kernel.andersonDarling(sorted(design));
+  const statistic = Kernel.andersonDarling(Summary.sortedNaNFirst(design));
   const aa = (1 + 0.75 / count + 2.25 / (count * count)) * statistic;
   const pValue =
     aa < 0.2
@@ -1066,7 +1066,7 @@ export const andersonDarling = (design: ArrayLike<number>): Outcome => {
  * @since 0.3.0
  */
 export const shapiroWilk = (design: ArrayLike<number>): Outcome => {
-  const result = Kernel.shapiroWilk(sorted(design));
+  const result = Kernel.shapiroWilk(Summary.sortedNaNFirst(design));
   return { statistic: result.w, pValue: result.pValue };
 };
 

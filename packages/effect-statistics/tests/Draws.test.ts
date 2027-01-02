@@ -35,6 +35,30 @@ describe("Draws", () => {
       assertRelative(source.mcseMean, fixture.mcseMean, 1e-9, `${fixture.name} mcseMean`);
     }));
 
+  it("summarise agrees exactly with each diagnostic alone, for even and odd chains and for ties", () => {
+    const source = seeded(11);
+    Array.forEach([40, 41], (length) => {
+      const chains = Array.makeBy(3, () => [
+        Array.makeBy(length, () => source.nextDouble()),
+        Array.makeBy(length, () => Math.floor(source.nextDouble() * 4)),
+      ]);
+      const draws = Draws.fromChains(["continuous", "tied"], chains);
+      Array.forEach(Draws.summarise(draws), (summary) => {
+        const { parameter } = summary;
+        assert.deepStrictEqual(
+          [summary.rhat, summary.essBulk, summary.essTail, summary.mcseMean],
+          [
+            Draws.rhat(draws, parameter),
+            Draws.essBulk(draws, parameter),
+            Draws.essTail(draws, parameter),
+            Draws.mcseMean(draws, parameter),
+          ],
+          `${parameter}, ${length} draws`,
+        );
+      });
+    });
+  });
+
   it("intervals, event probabilities and count distributions", () => {
     const rows = Draws.fromRows(
       ["x"],
