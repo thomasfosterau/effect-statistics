@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
+import * as Codes from "./internal/codes.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Hmc from "./internal/hmc.ts";
 import * as Kernel from "./internal/mcmc.ts";
@@ -265,7 +266,7 @@ export const slice = (
  */
 export interface RandomIntercept {
   readonly name: string;
-  /** Each observation's level, from 0. */
+  /** Each observation's level, an integer from 0. A negative level contributes no effect. */
   readonly levels: ArrayLike<number>;
   /** How many levels. Default one more than the largest. */
   readonly count?: number;
@@ -296,9 +297,12 @@ const interceptsOf = (
 ): ReadonlyArray<Kernel.Intercepts> => {
   const [, factors] = Array.mapAccum(random, first, (start, randomIntercept) => {
     require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
-    const index = Int32Array.from(randomIntercept.levels);
-    const levels = randomIntercept.count ?? Math.max(0, ...index) + 1;
-    return [start + levels, { index, levels, start }];
+    const levels = randomIntercept.count ?? Math.max(1, Codes.countOf(randomIntercept.levels));
+    require(Codes.areLevels(
+      randomIntercept.levels,
+      levels,
+    ), `${randomIntercept.name}'s levels must be integers below ${levels}`);
+    return [start + levels, { index: Int32Array.from(randomIntercept.levels), levels, start }];
   });
   return factors;
 };
