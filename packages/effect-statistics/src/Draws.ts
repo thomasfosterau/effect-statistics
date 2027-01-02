@@ -18,6 +18,7 @@
 import * as Array from "effect/Array";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Codes from "./internal/codes.ts";
 import * as Kernel from "./internal/draws.ts";
 import * as Summary from "./internal/summary.ts";
 
@@ -351,7 +352,7 @@ export const countDistribution = (
     counts,
     (code) => Number.isInteger(code) && code >= 0,
   ), "counts must be non-negative integers");
-  const out = new Float64Array(Math.max(...counts) + 1);
+  const out = new Float64Array(Codes.countOf(counts));
   Array.forEach(counts.slice(0, total), (code) => {
     out[code] = (out[code] ?? 0) + 1 / total;
   });

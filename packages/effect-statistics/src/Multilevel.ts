@@ -29,6 +29,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
+import * as Codes from "./internal/codes.ts";
 import * as Glm from "./internal/glm.ts";
 import * as Lmm from "./internal/lmm.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
@@ -183,17 +184,16 @@ const buildFactors = (count: number, random: ReadonlyArray<RandomEffect>): Facto
   }>(
     (acc, effect) => {
       require(effect.levels.length === count, `${effect.name} needs ${count} levels`);
-      const index = Int32Array.from(effect.levels);
-      const levels = effect.count ?? Math.max(0, ...index) + 1;
-      require(Array.every(
-        globalThis.Array.from(index),
-        (level) => Number.isInteger(level) && level < levels,
+      const levels = effect.count ?? Math.max(1, Codes.countOf(effect.levels));
+      require(Codes.areLevels(
+        effect.levels,
+        levels,
       ), `${effect.name}'s levels must be integers below ${levels}`);
       const cols = effect.design?.cols ?? 1;
       require(effect.design === undefined ||
         effect.design.rows === count, `${effect.name}'s design needs ${count} rows`);
       const factor: Kernel.Factor = {
-        index,
+        index: Int32Array.from(effect.levels),
         levels,
         r: cols,
         z: effect.design?.data ?? new Float64Array(count).fill(1),
@@ -389,7 +389,8 @@ const normals = (source: Source, count: number): Float64Array => {
  *
  * Fails with a `NotConvergedError` when the optimisation stops short, or a
  * `Linalg.SingularMatrixError` when the fixed-effects design is
- * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree.
+ * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree
+ * or a level isn't an integer below the count.
  *
  * @example
  * ```ts
@@ -619,7 +620,8 @@ const singular = () =>
  *
  * Fails with a `NotConvergedError` when the search stops short, or a
  * `Linalg.SingularMatrixError` when the fixed-effects design is
- * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree.
+ * rank-deficient. Throws a `Linalg.DimensionError` when lengths disagree
+ * or a level isn't an integer below the count.
  *
  * @example
  * ```ts

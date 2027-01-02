@@ -181,8 +181,7 @@ export const exponential = (data: ArrayLike<number>): Fitting =>
  */
 export const uniform = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Uniform", data, 2, isFinite, "finite"), (xs) => {
-    const lower = Math.min(...xs);
-    const upper = Math.max(...xs);
+    const [lower, upper] = Summary.extent(xs);
     return lower < upper
       ? Result.succeed(fitted(Distribution.uniform(lower, upper), { lower, upper }, xs))
       : Result.fail(new FitError({ family: "Uniform", reason: "every value is the same" }));
@@ -204,7 +203,7 @@ export const uniform = (data: ArrayLike<number>): Fitting =>
  */
 export const pareto = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("Pareto", data, 2, isPositive, "positive"), (xs) => {
-    const scale = Math.min(...xs);
+    const [scale] = Summary.extent(xs);
     const spread = Array.reduce(xs, 0, (total, value) => total + Math.log(value / scale));
     return spread > 0
       ? Result.succeed(

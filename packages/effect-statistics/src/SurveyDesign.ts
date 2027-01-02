@@ -25,6 +25,7 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Distribution from "./Distribution.ts";
 import * as Glm from "./Glm.ts";
+import * as Codes from "./internal/codes.ts";
 import * as Kernel from "./internal/survey.ts";
 import * as Linalg from "./Linalg.ts";
 import type * as Optimise from "./Optimise.ts";
@@ -138,8 +139,8 @@ export const make = (options: Options): Linearised => {
         `${stratumRow[row]}\u0000${options.clusters === undefined ? row : String(options.clusters[row])}`,
     ),
   );
-  const psus = Math.max(...psu, -1) + 1;
-  const strata = Math.max(...stratumRow, -1) + 1;
+  const psus = Math.max(0, Codes.countOf(psu));
+  const strata = Math.max(0, Codes.countOf(stratumRow));
   const psuStratum = new Int32Array(psus);
   psu.forEach((column, index) => {
     psuStratum[column] = stratumRow[index] ?? 0;

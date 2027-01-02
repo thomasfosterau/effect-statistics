@@ -22,6 +22,7 @@ import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Distribution from "./Distribution.ts";
+import * as Codes from "./internal/codes.ts";
 import * as Kernel from "./internal/glm.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Optimise from "./internal/optimise.ts";
@@ -707,12 +708,13 @@ export const multinomialLogit = (
 ): Result.Result<MultinomialSummary, NotConvergedError> => {
   const { cols, rows: count } = design;
   require(responses.length === count, `y needs ${count} entries, got ${responses.length}`);
-  const outcomes = Int32Array.from(responses);
-  const categories = options.categories ?? Math.max(...outcomes) + 1;
-  require(Array.every(
-    globalThis.Array.from(outcomes),
-    (code) => Number.isInteger(code) && code >= 0 && code < categories,
+  const categories = options.categories ?? Codes.countOf(responses);
+  require(Codes.within(
+    responses,
+    0,
+    categories,
   ), `outcomes must be integers in [0, ${categories})`);
+  const outcomes = Int32Array.from(responses);
   const weights = column(count, 1, "weights", options.weights);
   const product = (categories - 1) * cols;
   const outcome = Optimise.newton(

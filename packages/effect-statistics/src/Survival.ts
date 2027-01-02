@@ -19,6 +19,7 @@
 import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Codes from "./internal/codes.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Optimise from "./internal/optimise.ts";
 import * as Special from "./internal/special.ts";
@@ -449,7 +450,8 @@ export const cox = (
   checkTimes("cox", time, event, rows);
   const strata = options.strata ?? new Float64Array(rows);
   require(strata.length === rows, "cox", `needs ${rows} strata`);
-  const count = Math.max(0, ...globalThis.Array.from(strata)) + 1;
+  require(Codes.within(strata, 0, Infinity), "cox", "strata must be integers from 0");
+  const count = Math.max(1, Codes.countOf(strata));
   const means = Float64Array.from(
     { length: cols },
     (_, index) =>

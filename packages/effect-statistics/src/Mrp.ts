@@ -43,6 +43,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
+import * as Codes from "./internal/codes.ts";
 import * as InterceptLogit from "./internal/interceptLogit.ts";
 import * as Special from "./internal/special.ts";
 import * as Linalg from "./Linalg.ts";
@@ -164,7 +165,7 @@ export const Config = Schema.Struct({
   }),
   /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
   fixed: Schema.Array(Schema.String),
-  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. */
+  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. A negative code has no intercept. */
   random: Schema.Array(Schema.String),
   method: Method,
   raking: Schema.optional(Raking),
@@ -249,8 +250,8 @@ export interface Run extends Estimates {
 }
 
 /**
- * A column the configuration names is missing, or the columns disagree in
- * length: a defect in the caller.
+ * A column the configuration names is missing, the columns disagree in
+ * length, or a column of codes holds something else: a defect in the caller.
  *
  * @example
  * ```ts
@@ -296,11 +297,16 @@ const designOf = (columns: Columns, fixed: ReadonlyArray<string>, count: number,
     ]).slice(0, count),
   );
 
-const levelsOf = (sample: Columns, cells: Columns, name: string) =>
+/** How many levels a random column has across the sample and the cells. */
+const levelsOf = (sample: Columns, cells: Columns, name: string): number =>
   Math.max(
-    ...globalThis.Array.from(columnOf(sample, name, "sample")),
-    ...globalThis.Array.from(columnOf(cells, name, "cells")),
-  ) + 1;
+    ...Array.map([[sample, "sample"] as const, [cells, "cells"] as const], ([columns, where]) => {
+      const column = columnOf(columns, name, where);
+      if (!Codes.areLevels(column, Infinity))
+        throw new ConfigError({ reason: `${name} must hold integer codes in the ${where}` });
+      return Codes.countOf(column);
+    }),
+  );
 
 const trialsOf = (config: Config, sample: Columns, count: number): ArrayLike<number> =>
   config.outcome.trials === undefined
@@ -537,7 +543,7 @@ const directEstimates = (
  * give every chain the same `Distribution.fromRandom`.
  *
  * Fails as the fitting method does; throws a `ConfigError` when a named
- * column is missing.
+ * column is missing or its codes aren't integers.
  *
  * @example
  * ```ts
@@ -580,12 +586,16 @@ export const run = (
     "cells",
   );
   const counts = Array.map(config.random, (name) => levelsOf(sample, cells, name));
+  const areaColumn = columnOf(cells, config.cells.area, "cells");
+  if (!Codes.within(areaColumn, 0, Infinity))
+    throw new ConfigError({
+      reason: `${config.cells.area} must hold integers from 0 in the cells`,
+    });
   const design = designOf(sample, config.fixed, count, "sample");
   const level = config.cells.level ?? 0.9;
   return Result.map(fitDraws(config, sample, design, counts, stream), (parameterDraws) => {
     const predictions = cellDraws(config, cells, parameterDraws, cellCount);
-    const areaColumn = columnOf(cells, config.cells.area, "cells");
-    const areas = Math.max(...globalThis.Array.from(areaColumn)) + 1;
+    const areas = Codes.countOf(areaColumn);
     const cellCounts = columnOf(cells, config.cells.count, "cells");
     const areaDraws = Survey.poststratifyDraws(predictions, cellCounts, {
       index: areaColumn,

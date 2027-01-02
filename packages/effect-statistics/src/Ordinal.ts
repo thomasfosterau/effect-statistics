@@ -20,6 +20,7 @@
  */
 import * as Array from "effect/Array";
 import * as Result from "effect/Result";
+import * as Codes from "./internal/codes.ts";
 import * as LinalgKernel from "./internal/linalg.ts";
 import * as Optimise from "./internal/optimise.ts";
 import * as Kernel from "./internal/ordinal.ts";
@@ -98,11 +99,12 @@ export const fit = (
 ): Result.Result<Fit, NotConvergedError | Linalg.SingularMatrixError> => {
   const { rows, cols } = design;
   require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
-  require(Array.every(
-    globalThis.Array.from(responses),
-    (value) => Number.isInteger(value) && value >= 0,
-  ), "categories must be integers from 0");
-  const categories = options.categories ?? Math.max(...globalThis.Array.from(responses)) + 1;
+  const categories = options.categories ?? Codes.countOf(responses);
+  require(Codes.within(
+    responses,
+    0,
+    categories,
+  ), `categories must be integers in [0, ${categories})`);
   require(categories >= 2, "needs at least two categories");
   const weights = Float64Array.from({ length: rows }, (_, row) => options.weights?.[row] ?? 1);
   require(options.weights === undefined ||
