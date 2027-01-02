@@ -66,6 +66,37 @@ const EDGEWORTH = [
   0.2274, 0.2531, 0.1745, 0.0758, 0.1033, 0.3932, 0.0879, 0.0151, 0.0072, 0.0831, 0.0131, 4.6e-4,
 ] as const;
 
+/** Counts of Spearman's D = Σ(i − πᵢ)² over 0 … (n³ − n)/3, from every permutation by Heap's algorithm. */
+const spearmanCounts = (amount: number): Float64Array => {
+  const counts = new Float64Array((amount * (amount * amount - 1)) / 3 + 1);
+  const perm = Int32Array.from({ length: amount }, (_, index) => index);
+  const state = new Int32Array(amount);
+  let spread = 0;
+  counts[0] = 1;
+  let row = 0;
+  while (row < amount) {
+    if (state[row]! < row) {
+      const other = row % 2 === 0 ? 0 : state[row]!;
+      const otherEntry = perm[other]!;
+      const rowEntry = perm[row]!;
+      // Σ(i − πᵢ)² changes only through its cross terms when two entries swap.
+      spread += 2 * (row - other) * (rowEntry - otherEntry);
+      perm[other] = rowEntry;
+      perm[row] = otherEntry;
+      counts[spread] = counts[spread]! + 1;
+      state[row] = state[row]! + 1;
+      row = 0;
+    } else {
+      state[row] = 0;
+      row++;
+    }
+  }
+  return counts;
+};
+
+/** `spearmanCounts` by n, each counted on first use: n ≤ 9 keeps this under 700 numbers. */
+const spearmanTables: Array<Float64Array> = [];
+
 /** P(D ≥ d) for Spearman's D = Σ(rank differences)² under independence: exact up to n = 9, then Edgeworth (AS 89). */
 // fallow-ignore-next-line complexity -- AS 89 as R's prho.c runs it
 export const spearmanUpper = (amount: number, dimensions: number): number => {
@@ -73,33 +104,14 @@ export const spearmanUpper = (amount: number, dimensions: number): number => {
   const max = (amount * (amount * amount - 1)) / 3;
   if (dimensions > max) return 0;
   if (amount <= 9) {
-    // Heap's algorithm over every permutation.
-    const perm = Int32Array.from({ length: amount }, (_, index) => index);
-    const state = new Int32Array(amount);
-    const sumSq = () => {
-      let spread = 0;
-      for (let index = 0; index < amount; index++) spread += (index - perm[index]!) ** 2;
-      return spread;
-    };
-    let count = sumSq() >= dimensions ? 1 : 0;
-    let total = 1;
-    let row = 0;
-    while (row < amount) {
-      if (state[row]! < row) {
-        const stateEntry = row % 2 === 0 ? 0 : state[row]!;
-        const permEntry = perm[stateEntry]!;
-        perm[stateEntry] = perm[row]!;
-        perm[row] = permEntry;
-        if (sumSq() >= dimensions) count++;
-        total++;
-        state[row] = state[row]! + 1;
-        row = 0;
-      } else {
-        state[row] = 0;
-        row++;
-      }
+    const counts = (spearmanTables[amount] ??= spearmanCounts(amount));
+    let total = 0;
+    let above = 0;
+    for (let spread = 0; spread < counts.length; spread++) {
+      total += counts[spread]!;
+      if (spread >= dimensions) above += counts[spread]!;
     }
-    return count / total;
+    return above / total;
   }
   const [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12] = EDGEWORTH;
   const quotient = 1 / amount;

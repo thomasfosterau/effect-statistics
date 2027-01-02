@@ -164,6 +164,19 @@ describe("normality", () => {
     ));
 });
 
+const permutations = (items: ReadonlyArray<number>): ReadonlyArray<ReadonlyArray<number>> =>
+  Array.isReadonlyArrayEmpty(items)
+    ? [[]]
+    : Array.flatMap(items, (item) =>
+        Array.map(permutations(Array.filter(items, (other) => other !== item)), (rest) => [
+          item,
+          ...rest,
+        ]),
+      );
+
+const squaredDistance = (left: ReadonlyArray<number>, right: ReadonlyArray<number>): number =>
+  Array.reduce(left, 0, (total, value, index) => total + (value - (right[index] ?? 0)) ** 2);
+
 describe("correlation", () => {
   it("Pearson matches R, with the interval", () => {
     const pearsonTestResult = Test.pearsonTest(fx.xs, fx.ys);
@@ -189,6 +202,25 @@ describe("correlation", () => {
       assertClose(negative.pValue, expected.pValue, tolerance, "negative two-sided p");
     },
   );
+
+  it("Spearman's exact p-value counts the permutations at least as extreme, whatever sizes came before", () => {
+    const sizes = [4, 6, 3, 5, 6, 4];
+    Array.forEach(sizes, (size) => {
+      const identity = Array.makeBy(size, (index) => index);
+      const all = permutations(identity);
+      const spreads = Array.map(all, (permuted) => squaredDistance(identity, permuted));
+      Array.forEach(all, (permuted, index) => {
+        const spread = spreads[index] ?? Number.NaN;
+        const atLeast = Array.filter(spreads, (other) => other >= spread).length;
+        assertClose(
+          Test.spearmanTest(identity, permuted, { alternative: "less" }).pValue,
+          atLeast / all.length,
+          1e-15,
+          `n = ${size}, D = ${spread}`,
+        );
+      });
+    });
+  });
 
   it("Kendall matches R: exact and with ties", () => {
     const firstKendallTestResult = Test.kendallTest(fx.xs, fx.ys);
