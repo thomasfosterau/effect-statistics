@@ -164,7 +164,7 @@ describe("densities", () => {
       (univariate) =>
         Array.forEach([-Infinity, Infinity], (point) => {
           assert.strictEqual(univariate.density(point), 0, `${univariate._tag} at ${point}`);
-          assert.strictEqual(univariate.logDensity(point), -Infinity, `${univariate._tag}`);
+          assert.strictEqual(univariate.logDensity(point), -Infinity, univariate._tag);
         }),
     ));
 });

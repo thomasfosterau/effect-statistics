@@ -254,10 +254,10 @@ export const families: Array.NonEmptyReadonlyArray<Family> = [
   {
     name: "mixture",
     parameters: [location, spread, weight],
-    make: (mean = 0, sd = 1, weight = 0) =>
+    make: (mean = 0, sd = 1, first = 0) =>
       Distribution.mixture(
         [Distribution.normal(mean, sd), Distribution.logistic()],
-        [weight, 1 - weight],
+        [first, 1 - first],
       ),
   },
   {
