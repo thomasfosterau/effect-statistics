@@ -333,10 +333,10 @@ export const kolmogorovSmirnov = (
   const count = design.length;
   const statistic = Ks.oneSampleStatistic(sorted(design), cdf);
   const exact = options.exact ?? count < 100;
-  const below = exact
-    ? Ks.kolmogorovExact(count, statistic)
-    : Ks.kolmogorovLimit(Math.sqrt(count) * statistic);
-  return { statistic, pValue: clampP(1 - below), exact };
+  const pValue = exact
+    ? Ks.kolmogorovExactUpper(count, statistic)
+    : Ks.kolmogorovLimitUpper(Math.sqrt(count) * statistic);
+  return { statistic, pValue: clampP(pValue), exact };
 };
 
 /**
@@ -363,12 +363,12 @@ export const kolmogorovSmirnovTwoSample = (
   const secondCount = responses.length;
   const statistic = Ks.twoSampleStatistic(sorted(design), sorted(responses));
   const exact = options.exact ?? firstCount * secondCount < 10_000;
-  const below = exact
-    ? Ks.smirnovExact(firstCount, secondCount, statistic)
-    : Ks.kolmogorovLimit(
+  const pValue = exact
+    ? Ks.smirnovExactUpper(firstCount, secondCount, statistic)
+    : Ks.kolmogorovLimitUpper(
         Math.sqrt((firstCount * secondCount) / (firstCount + secondCount)) * statistic,
       );
-  return { statistic, pValue: clampP(1 - below), exact };
+  return { statistic, pValue: clampP(pValue), exact };
 };
 
 /**

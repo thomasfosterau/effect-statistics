@@ -93,6 +93,48 @@ describe("Test", () => {
     );
   });
 
+  /** `count` values in (0, 1] whose statistic against the uniform is `distance`. */
+  const strayingBy = (count: number, distance: number) =>
+    Array.makeBy(count, (index) => ((1 - distance) * (index + 1)) / count);
+  const uniformCdf = (quantile: number) => quantile;
+
+  it("the one-sample Kolmogorov–Smirnov p-value keeps its precision in the far tail", () => {
+    // Exact values: Marsaglia, Tsang and Wang's algorithm in 450-digit arithmetic.
+    // The 30 at 0.3 and 0.4 lie either side of the change of formula at 1e-4.
+    Array.forEach(
+      [
+        [5, 0.9, 2e-5],
+        [10, 0.99, 2e-20],
+        [30, 0.3, 0.006852243362912539],
+        [30, 0.4, 7.621035572702771e-5],
+        [30, 0.7, 2.9314301190865357e-15],
+        [99, 0.4, 8.29345974966281e-15],
+        [99, 0.9, 2.052595858615727e-99],
+      ] as const,
+      ([count, distance, expected]) => {
+        const actual = Test.kolmogorovSmirnov(strayingBy(count, distance), uniformCdf);
+        assert.isTrue(actual.exact);
+        assertRelative(actual.pValue, expected, 1e-11, `n = ${count}, D = ${distance}`);
+      },
+    );
+    // The limit: √n·D = 6.32, where the series is its leading term.
+    const limit = Test.kolmogorovSmirnov(strayingBy(1000, 0.2), uniformCdf);
+    assert.isFalse(limit.exact);
+    assertRelative(limit.pValue, 2 * Math.exp(-80), 1e-11, "limit");
+  });
+
+  it("the two-sample Kolmogorov–Smirnov p-value keeps its precision in the far tail", () => {
+    const low = Array.makeBy(90, (index) => index);
+    const separated = Array.makeBy(100, (index) => 1000 + index);
+    // Of the C(190, 90) orderings, only the two that separate the samples reach D = 1.
+    const orderings = Array.reduce(low, 1, (total, index) => (total * (101 + index)) / (index + 1));
+    const exact = Test.kolmogorovSmirnovTwoSample(low, separated);
+    assert.isTrue(exact.exact);
+    assertRelative(exact.pValue, 2 / orderings, 1e-12, "exact");
+    const limit = Test.kolmogorovSmirnovTwoSample(low, separated, { exact: false });
+    assertRelative(limit.pValue, 2 * Math.exp((-2 * 9000) / 190), 1e-12, "limit");
+  });
+
   it("Wilson and Clopper–Pearson intervals match prop.test and binom.test, at the edges too", () =>
     Array.forEach(fixtures.props, (prop) => {
       const label = `${prop.x}/${prop.n}`;
