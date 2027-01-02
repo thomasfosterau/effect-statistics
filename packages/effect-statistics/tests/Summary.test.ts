@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Linalg from "../src/Linalg.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary.json" with { type: "json" };
+import { between, extremeSample, sample, withPermutation } from "./helpers/arbitraries.ts";
 import { seeded } from "./helpers/source.ts";
 
 const samples: Record<string, ReadonlyArray<number>> = fixtures.samples;
@@ -75,6 +76,73 @@ describe("Summary", () => {
       });
     },
     { arbitrary: { seed: 5 } },
+  );
+
+  it.prop(
+    "quantiles stay within the sample, rise with p and ignore its order",
+    {
+      data: withPermutation(extremeSample(1, 40)),
+      p: between(0, 1),
+      step: between(0, 1),
+      type: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    },
+    ({ data: { permuted, xs }, p: probability, step, type }) => {
+      const ps = [0, probability, probability + (1 - probability) * step, 1];
+      const quantiles = globalThis.Array.from(Summary.quantiles(xs, ps, type));
+      const bounds = [Math.min(...xs), ...quantiles, Math.max(...xs)];
+      Array.forEach(Array.zip(bounds, bounds.slice(1)), ([lower, upper]) =>
+        assert.isAtMost(lower, upper),
+      );
+      // Adding 0 turns −0 into 0: the two are tied, so either may come first.
+      assert.deepStrictEqual(
+        Array.map(ps, (value) => Summary.quantile(permuted, value, type) + 0),
+        Array.map(quantiles, (value) => value + 0),
+      );
+    },
+    { arbitrary: { seed: 127, runs: 300 } },
+  );
+
+  it.prop(
+    "moments ignore the sample's order and add up over its parts",
+    { data: withPermutation(sample(2, 40)), at: between(0, 1) },
+    ({ at, data: { permuted, xs } }) => {
+      const whole = Summary.moments(xs);
+      const scale = Math.max(...Array.map(xs, Math.abs));
+      const cut = Math.round(at * xs.length);
+      assert.isAtLeast(whole.mean, Math.min(...xs) - 1e-15 * scale);
+      assert.isAtMost(whole.mean, Math.max(...xs) + 1e-15 * scale);
+      assert.isAtLeast(whole.m2, 0);
+      Array.forEach(
+        [
+          Summary.moments(permuted),
+          Summary.combine(Summary.moments(xs.slice(0, cut)), Summary.moments(xs.slice(cut))),
+        ],
+        (other) => {
+          assertRelativeClose(other.mean, whole.mean, 1e-14, "mean");
+          assertRelativeClose(other.m2, whole.m2, 1e-9, "m2");
+        },
+      );
+    },
+    { arbitrary: { seed: 127, runs: 300 } },
+  );
+
+  it.prop(
+    "ranks, frequencies and the ECDF account for every observation once",
+    { xs: extremeSample(1, 40) },
+    ({ xs }) => {
+      const count = xs.length;
+      const sum = (values: ArrayLike<number>) =>
+        Array.reduce(globalThis.Array.from(values), 0, (total, value) => total + value);
+      assert.strictEqual(sum(Summary.ranks(xs)), (count * (count + 1)) / 2);
+      const { counts, values } = Summary.frequencies(xs);
+      assert.strictEqual(sum(counts), count);
+      const cdf = Summary.ecdf(xs);
+      assert.strictEqual(cdf(Math.max(...xs)), 1);
+      Array.forEach(globalThis.Array.from(values), (value, index) =>
+        assert.closeTo(cdf(value), sum(counts.slice(0, index + 1)) / count, 1e-15),
+      );
+    },
+    { arbitrary: { seed: 127, runs: 300 } },
   );
 
   it("a NaN affects only its own group and empty groups still return NaN", () => {
