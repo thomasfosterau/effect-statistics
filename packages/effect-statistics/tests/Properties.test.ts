@@ -6,6 +6,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
+import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as Distribution from "../src/Distribution.ts";
@@ -19,10 +20,10 @@ import { assertSuccess } from "./helpers/result.ts";
 
 const options = { arbitrary: { seed: 127, runs: 100 } };
 
-/** Probabilities from 1e-6: some upper-tail quantiles lose smaller ones to `1 − q`. */
+/** Probabilities down to 1e-20, which an upper tail computed as `1 − q` would lose. */
 const probability = oneOf([
-  literal([1e-6, 1e-3, 0.5, 1 - 1e-3, 1 - 1e-6]),
-  between(1e-6, 1 - 1e-6),
+  literal([1e-20, 1e-12, 1e-6, 1e-3, 0.5, 1 - 1e-3, 1 - 1e-6]),
+  between(1e-15, 1 - 1e-15),
 ]);
 
 /** How far rounding can move a quantile: relative to it, or to the median where a location is added. */
@@ -31,6 +32,13 @@ const slackAt = (univariate: Distribution.Univariate, point: number) =>
   (univariate.support[0] === 0
     ? Math.abs(point)
     : Math.max(Math.abs(point), Math.abs(univariate.median)));
+
+/**
+ * Families whose tails are accurate to about 1e-15 absolutely rather than relatively: the
+ * von Mises CDF is a series, the triangular quantile is measured from the far bound, and the
+ * beta quantile's search can stop early in a far tail when one shape is large.
+ */
+const absolutelyAccurate = HashSet.make("VonMises", "Triangular", "Beta", "BetaPrime");
 
 /**
  * `point` is where the increasing `reached` first gets to `target`: it has not
@@ -45,8 +53,8 @@ const assertCrosses = (
   point: number,
   label: string,
 ) => {
-  // The von Mises CDF, a series, is accurate to about 1e-15 absolutely rather than relatively.
-  const tolerance = 1e-9 * Math.abs(target) + 1e-14;
+  const tolerance =
+    1e-9 * Math.abs(target) + (HashSet.has(absolutelyAccurate, univariate._tag) ? 1e-14 : 0);
   const slack = slackAt(univariate, point);
   const before = reached(univariate.discrete ? point - 1 : point - slack);
   const after = reached(univariate.discrete ? point : point + slack);
@@ -79,7 +87,14 @@ describe.each(families)("Distribution.$name", (family) => {
       Array.forEach(Array.zip(cdf, survival), ([below, above]) =>
         assert.closeTo(below + above, 1, 1e-13),
       );
+      Array.forEach([...cdf, ...survival], (value) => {
+        assert.isAtLeast(value, 0);
+        assert.isAtMost(value, 1);
+      });
       Array.forEach(xs, (point) => assert.isAtLeast(univariate.density(point), 0));
+      Array.forEach([-Infinity, Infinity], (point) =>
+        assert.strictEqual(univariate.density(point), 0),
+      );
     },
     options,
   );
@@ -93,8 +108,8 @@ describe.each(families)("Distribution.$name", (family) => {
       const quantile = univariate.quantile(target);
       const inverseSurvival = univariate.inverseSurvival(target);
       Array.forEach([quantile, inverseSurvival], (point) => {
-        assert.isAtLeast(point, lower - slackAt(univariate, point));
-        assert.isAtMost(point, upper + slackAt(univariate, point));
+        assert.isAtLeast(point, lower);
+        assert.isAtMost(point, upper);
       });
       assertCrosses(univariate, univariate.cdf, target, quantile, "quantile");
       assertCrosses(

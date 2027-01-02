@@ -25,19 +25,19 @@ const assertRelativeClose = (actual: number, expected: number, tolerance: number
 
 describe("Summary", () => {
   it("quantiles of all nine Hyndman–Fan types match NumPy's methods", () =>
-    Array.forEach(fixtures.quantiles, ({ sample, type, values }) => {
+    Array.forEach(fixtures.quantiles, ({ sample: name, type, values }) => {
       if (!isQuantileType(type)) {
         assert.fail(`bad type ${type}`);
         return;
       }
-      const xs = samples[sample] ?? [];
+      const xs = samples[name] ?? [];
       Array.forEach(fixtures.ps, (psEntry, index) => {
         const expected = values[index] ?? Number.NaN;
         assertRelativeClose(
           Summary.quantile(xs, psEntry, type),
           expected,
           1e-14,
-          `${sample} type ${type} p=${psEntry}`,
+          `${name} type ${type} p=${psEntry}`,
         );
       });
       const all = Summary.quantiles(xs, fixtures.ps, type);
@@ -46,7 +46,7 @@ describe("Summary", () => {
           all[index] ?? Number.NaN,
           values[index] ?? Number.NaN,
           1e-14,
-          `${sample} type ${type} p=${psEntry} (sorted)`,
+          `${name} type ${type} p=${psEntry} (sorted)`,
         ),
       );
     }));
