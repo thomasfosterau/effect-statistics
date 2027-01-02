@@ -1,10 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
+import * as Draws from "../src/Draws.ts";
 import * as Linalg from "../src/Linalg.ts";
 import * as Mrp from "../src/Mrp.ts";
 import * as Multilevel from "../src/Multilevel.ts";
 import fixtures from "./fixtures/mrp.json" with { type: "json" };
+import multinomial from "./fixtures/mrp-multinomial.json" with { type: "json" };
 import { assertSuccess } from "./helpers/result.ts";
 import { seeded } from "./helpers/source.ts";
 
@@ -180,5 +182,141 @@ describe("Mrp", () => {
       assert.isDefined(estimate.direct);
       assert.isTrue((estimate.direct ?? -1) >= 0 && (estimate.direct ?? 2) <= 1);
     });
+  });
+});
+
+describe("Mrp.runMultinomial", () => {
+  const config: Mrp.MultinomialConfig = {
+    outcome: { column: "party" },
+    fixed: ["female"],
+    random: ["state", "age"],
+    method: { _tag: "mcmc", chains: 4, warmup: 500, draws: 1500 },
+    cells: { count: "n", area: "state" },
+  };
+  const quick: Mrp.MultinomialConfig = {
+    ...config,
+    method: { _tag: "mcmc", chains: 1, warmup: 5, draws: 20 },
+  };
+
+  it("matches PyMC's posterior by state and overall", () => {
+    const run = assertSuccess(
+      Mrp.runMultinomial(config, multinomial.sample, multinomial.cells, stream),
+    );
+    const check = (
+      area: Mrp.AreaShares,
+      means: ReadonlyArray<number>,
+      sds: ReadonlyArray<number>,
+    ) => {
+      assert.strictEqual(area.shares.length, 3);
+      Array.forEach(area.shares, (share, category) => {
+        const sd = sds[category] ?? 0;
+        const name = `area ${area.area}, category ${category}`;
+        assert.strictEqual(share.category, category);
+        assert.closeTo(share.mean, means[category] ?? 0, 0.1 * sd, `${name} mean`);
+        assert.closeTo(share.standardDeviation, sd, 0.1 * sd, `${name} sd`);
+        assert.isTrue(share.lower < share.mean && share.mean < share.upper, `${name} interval`);
+      });
+    };
+    assert.strictEqual(run.estimates.length, multinomial.mean.length);
+    Array.forEach(run.estimates, (area, index) =>
+      check(area, multinomial.mean[index] ?? [], multinomial.sd[index] ?? []),
+    );
+    check(run.overall, multinomial.overallMean, multinomial.overallSd);
+  }, 60_000);
+
+  it("gives shares that sum to 1 in every draw of every area, as data", () => {
+    const run = assertSuccess(
+      Mrp.runMultinomial(quick, multinomial.sample, multinomial.cells, stream),
+    );
+    const areas = run.estimates.length;
+    assert.deepStrictEqual(run.areaDraws.parameters.slice(2, 4), ["area[0,2]", "area[1,0]"]);
+    Array.forEach(Array.range(0, areas - 1), (area) =>
+      assert.strictEqual(
+        Draws.probability(
+          run.areaDraws,
+          (row) =>
+            Math.abs(
+              row.subarray(3 * area, 3 * area + 3).reduce((total, share) => total + share, 0) - 1,
+            ) < 1e-12,
+        ),
+        1,
+      ),
+    );
+    const encoded = Schema.encodeSync(Mrp.MultinomialEstimates)(run);
+    assert.notProperty(encoded, "areaDraws");
+    assert.strictEqual(encoded.estimates.length, areas);
+  });
+
+  it("rakes counted rows as the respondents they stand for", () => {
+    // Party, age, state and respondents.
+    const rows = [
+      [0, 0, 0, 3],
+      [1, 0, 0, 2],
+      [2, 1, 0, 4],
+      [0, 1, 1, 5],
+      [1, 0, 1, 1],
+    ] as const;
+    const columns = (of: ReadonlyArray<ReadonlyArray<number>>) => ({
+      party: Array.map(of, (row) => row[0] ?? 0),
+      age: Array.map(of, (row) => row[1] ?? 0),
+      state: Array.map(of, (row) => row[2] ?? 0),
+      votes: Array.map(of, (row) => row[3] ?? 0),
+    });
+    const raked: Mrp.MultinomialConfig = {
+      ...quick,
+      fixed: [],
+      random: ["state"],
+      raking: [{ column: "age", targets: [60, 40] }],
+    };
+    // State 2 is in the population but not in the sample.
+    const census = { state: [0, 1, 2], n: [10, 20, 30] };
+    const direct = (of: Mrp.MultinomialConfig, sampled: Mrp.Columns) =>
+      Array.map(
+        assertSuccess(Mrp.runMultinomial(of, sampled, census, stream)).estimates,
+        ({ shares }) => Array.map(shares, (share) => share.direct ?? Number.NaN),
+      );
+    const counted = direct(
+      { ...raked, outcome: { column: "party", weights: "votes" } },
+      columns(rows),
+    );
+    const listed = direct(
+      raked,
+      columns(Array.flatMap(rows, (row) => Array.replicate(row, row[3]))),
+    );
+    // Raking gives each of the 6 in age 0 a weight of 10, and each of the 9 in age 1 a weight of 40/9.
+    const second = [200 / 9, 10, 0].map((weight) => weight / (200 / 9 + 10));
+    Array.forEach([0, 1, 2], (category) => {
+      assert.closeTo(counted[1]?.[category] ?? -1, second[category] ?? 0, 1e-9);
+      assert.closeTo(counted[0]?.[category] ?? -1, listed[0]?.[category] ?? 0, 1e-9);
+      assert.isNaN(counted[2]?.[category]);
+    });
+  });
+
+  it("decodes configs, keeps a category nobody chose, and rejects bad codes", () => {
+    const decoded = Schema.decodeSync(Mrp.MultinomialConfig)({
+      ...quick,
+      outcome: { column: "party", categories: 4 },
+    });
+    const run = assertSuccess(
+      Mrp.runMultinomial(decoded, multinomial.sample, multinomial.cells, stream),
+    );
+    assert.strictEqual(run.overall.shares.length, 4);
+    Array.forEach(
+      [
+        { ...quick, outcome: { column: "region" } },
+        { ...quick, outcome: { column: "party", categories: 2 } },
+        { ...quick, outcome: { column: "party", weights: "missing" } },
+      ],
+      (bad) =>
+        assert.throws(
+          () => Mrp.runMultinomial(bad, multinomial.sample, multinomial.cells, stream),
+          Mrp.ConfigError,
+        ),
+    );
+    const state = Array.map(multinomial.sample.state, (code, row) => (row === 0 ? -1 : code));
+    assert.throws(
+      () => Mrp.runMultinomial(quick, { ...multinomial.sample, state }, multinomial.cells, stream),
+      Mrp.ConfigError,
+    );
   });
 });

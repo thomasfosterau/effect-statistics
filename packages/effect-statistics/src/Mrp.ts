@@ -5,6 +5,8 @@
  * model, predicts every cell for every posterior draw, and weights the cells
  * up to areas. Changing the method or the effects is a new `Config`, not new
  * code; every method yields `Draws`, so the rest of the pipeline is shared.
+ * `runMultinomial` does the same for an outcome with several categories, such
+ * as vote shares across parties.
  *
  * @example
  * ```ts
@@ -45,6 +47,7 @@ import type { Source } from "./Distribution.ts";
 import * as Draws from "./Draws.ts";
 import * as Codes from "./internal/codes.ts";
 import * as InterceptLogit from "./internal/interceptLogit.ts";
+import * as Kernel from "./internal/mrp.ts";
 import * as Special from "./internal/special.ts";
 import * as Linalg from "./Linalg.ts";
 import * as Mcmc from "./Mcmc.ts";
@@ -59,6 +62,14 @@ const priors = {
   /** The rate of the random effects' scale prior. Default 1. */
   sigmaRate: Schema.optional(Schema.Finite),
 };
+
+const GibbsMethod = Schema.TaggedStruct("mcmc", {
+  chains: Schema.Int,
+  warmup: Schema.Int,
+  /** Draws per chain. */
+  draws: Schema.Int,
+  ...priors,
+});
 
 /**
  * How to fit the multilevel model.
@@ -90,13 +101,7 @@ export const Method = Schema.Union([
     /** Approximate posterior draws to take. */
     draws: Schema.Int,
   }),
-  Schema.TaggedStruct("mcmc", {
-    chains: Schema.Int,
-    warmup: Schema.Int,
-    /** Draws per chain. */
-    draws: Schema.Int,
-    ...priors,
-  }),
+  GibbsMethod,
   Schema.TaggedStruct("nuts", {
     chains: Schema.Int,
     warmup: Schema.Int,
@@ -150,6 +155,22 @@ export const Raking = Schema.Array(
  */
 export type Raking = typeof Raking.Type;
 
+const effects = {
+  /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
+  fixed: Schema.Array(Schema.String),
+  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. A negative code has no intercept. */
+  random: Schema.Array(Schema.String),
+};
+
+const Cells = Schema.Struct({
+  /** The cells' population counts. */
+  count: Schema.String,
+  /** The integer-coded area column to estimate for (codes from 0). */
+  area: Schema.String,
+  /** The interval's level. Default 0.9. */
+  level: Schema.optional(Schema.Finite),
+});
+
 /**
  * An MRP pipeline, as data.
  *
@@ -163,20 +184,10 @@ export const Config = Schema.Struct({
     family: Schema.optional(Schema.Literal("binomial")),
     trials: Schema.optional(Schema.String),
   }),
-  /** Numeric columns with fixed effects, after an intercept. Present in both the sample and the cells. */
-  fixed: Schema.Array(Schema.String),
-  /** Integer-coded columns (codes from 0) with random intercepts. Present in both. A negative code has no intercept. */
-  random: Schema.Array(Schema.String),
+  ...effects,
   method: Method,
   raking: Schema.optional(Raking),
-  cells: Schema.Struct({
-    /** The cells' population counts. */
-    count: Schema.String,
-    /** The integer-coded area column to estimate for (codes from 0). */
-    area: Schema.String,
-    /** The interval's level. Default 0.9. */
-    level: Schema.optional(Schema.Finite),
-  }),
+  cells: Cells,
 });
 
 /**
@@ -184,6 +195,38 @@ export const Config = Schema.Struct({
  * @since 0.2.0
  */
 export type Config = typeof Config.Type;
+
+/**
+ * An MRP pipeline for an outcome with several categories, as data: the
+ * `Config` of `runMultinomial`.
+ *
+ * @category config
+ * @since 0.3.0
+ */
+export const MultinomialConfig = Schema.Struct({
+  outcome: Schema.Struct({
+    /**
+     * The sample's outcome: a category from 0. Category 0 is the model's
+     * reference, so make it a common one (see `Mcmc.multinomialLogit`).
+     */
+    column: Schema.String,
+    /** How many categories. Default one more than the largest in the sample. */
+    categories: Schema.optional(Schema.Int),
+    /** A column of how many respondents each row stands for, as whole numbers. Default 1 each. */
+    weights: Schema.optional(Schema.String),
+  }),
+  ...effects,
+  /** Pólya-Gamma Gibbs sampling, with `Method`'s priors on each category after the first. */
+  method: GibbsMethod,
+  raking: Schema.optional(Raking),
+  cells: Cells,
+});
+
+/**
+ * @category config
+ * @since 0.3.0
+ */
+export type MultinomialConfig = typeof MultinomialConfig.Type;
 
 /**
  * Columns of numbers by name: a sample, or a population frame's cells.
@@ -250,6 +293,82 @@ export interface Run extends Estimates {
 }
 
 /**
+ * One category's estimated share of an area's population.
+ *
+ * @category results
+ * @since 0.3.0
+ */
+export const ShareEstimate = Schema.Struct({
+  category: Schema.Int,
+  /** The posterior mean of the category's share. */
+  mean: Schema.Finite,
+  standardDeviation: Schema.Finite,
+  /** The central interval at the configured level. */
+  lower: Schema.Finite,
+  upper: Schema.Finite,
+  /** The raked sample's weighted share, when raking targets were given and the area was sampled. */
+  direct: Schema.optional(Schema.Finite),
+});
+
+/**
+ * @category results
+ * @since 0.3.0
+ */
+export type ShareEstimate = typeof ShareEstimate.Type;
+
+/**
+ * One area's estimates, one for each category in order. Their means sum to 1.
+ *
+ * @category results
+ * @since 0.3.0
+ */
+export const AreaShares = Schema.Struct({
+  area: Schema.Int,
+  shares: Schema.Array(ShareEstimate),
+});
+
+/**
+ * @category results
+ * @since 0.3.0
+ */
+export type AreaShares = typeof AreaShares.Type;
+
+/**
+ * The estimates of `runMultinomial`, as data.
+ *
+ * @category results
+ * @since 0.3.0
+ */
+export const MultinomialEstimates = Schema.Struct({
+  method: Schema.Literal("mcmc"),
+  estimates: Schema.Array(AreaShares),
+  /** The population-wide estimates, with an `area` of -1. */
+  overall: AreaShares,
+});
+
+/**
+ * @category results
+ * @since 0.3.0
+ */
+export type MultinomialEstimates = typeof MultinomialEstimates.Type;
+
+/**
+ * A multinomial run's estimates, plus the draws behind them.
+ *
+ * @category results
+ * @since 0.3.0
+ */
+export interface MultinomialRun extends MultinomialEstimates {
+  /**
+   * Draws of each area's shares, `area[a,k]` for category `k`. They sum to 1
+   * in each draw, so `Draws.probability` gives the chance a category leads.
+   */
+  readonly areaDraws: Draws.Draws;
+  /** Draws of the model's parameters, named as `Mcmc.multinomialLogit` does. */
+  readonly parameterDraws: Draws.Draws;
+}
+
+/**
  * A column the configuration names is missing, the columns disagree in
  * length, or a column of codes holds something else: a defect in the caller.
  *
@@ -296,6 +415,21 @@ const designOf = (columns: Columns, fixed: ReadonlyArray<string>, count: number,
       ...Array.map(fixed, (field) => columnOf(columns, field, where)[row] ?? 0),
     ]).slice(0, count),
   );
+
+/** A column of categories or areas. */
+const codesOf = (
+  columns: Columns,
+  name: string,
+  where: string,
+  count = Infinity,
+): ArrayLike<number> => {
+  const column = columnOf(columns, name, where);
+  if (!Codes.within(column, 0, count)) {
+    const range = count === Infinity ? "from 0" : `from 0 to ${count - 1}`;
+    throw new ConfigError({ reason: `${name} must hold integers ${range} in the ${where}` });
+  }
+  return column;
+};
 
 /** How many levels a random column has across the sample and the cells. */
 const levelsOf = (sample: Columns, cells: Columns, name: string): number =>
@@ -488,7 +622,7 @@ const cellDraws = (
   return out;
 };
 
-const summarise = (draws: Draws.Draws, parameter: string, area: number, level: number) => {
+const summarise = (draws: Draws.Draws, parameter: string, level: number) => {
   const values = Draws.values(draws, parameter);
   const count = values.length;
   const mean =
@@ -497,7 +631,7 @@ const summarise = (draws: Draws.Draws, parameter: string, area: number, level: n
     Array.reduce(globalThis.Array.from(values), 0, (total, value) => total + (value - mean) ** 2) /
     Math.max(1, count - 1);
   const [lower, upper] = Draws.interval(draws, parameter, level);
-  return { area, mean, standardDeviation: Math.sqrt(variance), lower, upper };
+  return { mean, standardDeviation: Math.sqrt(variance), lower, upper };
 };
 
 const directEstimates = (
@@ -586,11 +720,7 @@ export const run = (
     "cells",
   );
   const counts = Array.map(config.random, (name) => levelsOf(sample, cells, name));
-  const areaColumn = columnOf(cells, config.cells.area, "cells");
-  if (!Codes.within(areaColumn, 0, Infinity))
-    throw new ConfigError({
-      reason: `${config.cells.area} must hold integers from 0 in the cells`,
-    });
+  const areaColumn = codesOf(cells, config.cells.area, "cells");
   const design = designOf(sample, config.fixed, count, "sample");
   const level = config.cells.level ?? 0.9;
   return Result.map(fitDraws(config, sample, design, counts, stream), (parameterDraws) => {
@@ -607,15 +737,244 @@ export const run = (
     return {
       method: config.method._tag,
       estimates: Array.makeBy(areas, (index) => {
-        const estimate = summarise(areaDraws, `area[${index}]`, index, level);
+        const estimate = { area: index, ...summarise(areaDraws, `area[${index}]`, level) };
         return Option.match(Option.flatten(Array.get(direct, index)), {
           onNone: () => estimate,
           onSome: (dimensions) => ({ ...estimate, direct: dimensions }),
         });
       }),
-      overall: summarise(overallDraws, "population", -1, level),
+      overall: { area: -1, ...summarise(overallDraws, "population", level) },
       areaDraws,
       parameterDraws,
     };
+  });
+};
+
+/** Each row's weight after raking, or `None` when raking doesn't converge. */
+const rakedWeights = (
+  raking: Raking,
+  sample: Columns,
+  weights: ArrayLike<number>,
+): Option.Option<Float64Array> =>
+  Result.getSuccess(
+    Survey.rake(
+      weights,
+      Array.map(raking, ({ column, targets }) => ({
+        categories: columnOf(sample, column, "sample"),
+        targets,
+      })),
+    ),
+  );
+
+/** The weighted share of each category in each area, `areas × categories`: `NaN` for an unsampled area. */
+const directShares = (
+  outcomes: ArrayLike<number>,
+  area: ArrayLike<number>,
+  weights: Float64Array,
+  areas: number,
+  categories: number,
+): Float64Array => {
+  const shares = new Float64Array(areas * categories);
+  const totals = new Float64Array(areas);
+  Array.forEach(globalThis.Array.from(weights), (weight, row) => {
+    const index = area[row] ?? -1;
+    if (index < 0 || index >= areas) return;
+    const at = index * categories + (outcomes[row] ?? 0);
+    shares[at] = (shares[at] ?? 0) + weight;
+    totals[index] = (totals[index] ?? 0) + weight;
+  });
+  return shares.map((share, at) => share / (totals[Math.floor(at / categories)] ?? 0));
+};
+
+/** The cells as the post-stratification kernel reads them. */
+const frameOf = (
+  config: MultinomialConfig,
+  cells: Columns,
+  cellCount: number,
+  categories: number,
+  counts: ReadonlyArray<number>,
+  area: ArrayLike<number>,
+): Kernel.Frame => {
+  const [levels, starts] = Array.mapAccum(counts, 0, (start, count) => [start + count, start]);
+  const factors = Array.map(config.random, (name) => columnOf(cells, name, "cells"));
+  const design = designOf(cells, config.fixed, cellCount, "cells");
+  return {
+    cells: cellCount,
+    categories,
+    x: design.data,
+    p: config.fixed.length + 1,
+    intercepts: Int32Array.from({ length: cellCount * factors.length }, (_, at) => {
+      const factor = at % factors.length;
+      const level = factors[factor]?.[Math.floor(at / factors.length)] ?? 0;
+      return (starts[factor] ?? 0) + level;
+    }),
+    factors: factors.length,
+    levels,
+    counts: Float64Array.from(columnOf(cells, config.cells.count, "cells")),
+    area: Int32Array.from(area),
+    areas: Codes.countOf(area),
+  };
+};
+
+const rowOf = ({ data, parameters }: Draws.Draws, row: number): Float64Array =>
+  data.subarray(row * parameters.length, (row + 1) * parameters.length);
+
+/** Draws of each area's shares, and of the whole population's. */
+const shareDraws = (frame: Kernel.Frame, draws: Draws.Draws) => {
+  const { areas: areaCount, categories } = frame;
+  const named = (names: ReadonlyArray<string>) => Draws.make(draws.chains, draws.draws, names);
+  const areas = named(
+    Array.makeBy(
+      areaCount * categories,
+      (at) => `area[${Math.floor(at / categories)},${at % categories}]`,
+    ),
+  );
+  const overall = named(Array.makeBy(categories, (category) => `population[${category}]`));
+  Array.forEach(
+    Array.makeBy(draws.chains * draws.draws, (row) => row),
+    (row) => Kernel.poststratify(frame, rowOf(draws, row), rowOf(areas, row), rowOf(overall, row)),
+  );
+  return { areas, overall };
+};
+
+/**
+ * Runs an MRP pipeline for an outcome with several categories, such as vote
+ * shares across parties: fits a multinomial logit with random intercepts to
+ * `sample`, predicts every category's share of each of `cells` in each draw,
+ * and post-stratifies by the area column. `stream` keys each chain's
+ * randomness, as in `run`.
+ *
+ * Sampling can't fail, so today the `Result` is always a success: it leaves
+ * room for fitting methods that can. Throws a `ConfigError` when a named
+ * column is missing or its codes aren't integers, and a `DrawsError` when the
+ * weights aren't whole numbers.
+ *
+ * @example
+ * ```ts
+ * import { Result } from "effect"
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
+ * import * as Draws from "@thomasfosterau/effect-statistics/Draws"
+ * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
+ *
+ * // Votes for three parties in two regions, counted: 45, 35 and 20, then 30, 30 and 40.
+ * const sample = {
+ *   party: [0, 1, 2, 0, 1, 2],
+ *   region: [0, 0, 0, 1, 1, 1],
+ *   votes: [45, 35, 20, 30, 30, 40],
+ * }
+ * const run = Mrp.runMultinomial(
+ *   {
+ *     outcome: { column: "party", weights: "votes" },
+ *     fixed: [],
+ *     random: ["region"],
+ *     method: { _tag: "mcmc", chains: 4, warmup: 500, draws: 1000 },
+ *     cells: { count: "n", area: "region" },
+ *   },
+ *   sample,
+ *   { region: [0, 1], n: [1_000, 3_000] },
+ *   (chain) => Random.philox(1, { stream: chain }),
+ * )
+ * // The chance that party 2 leads in region 1, from draws of area[0,0], area[0,1], …, area[1,2].
+ * Result.map(run, ({ areaDraws }) =>
+ *   Draws.probability(areaDraws, ([, , , a = 0, b = 0, c = 0]) => c > Math.max(a, b)),
+ * )
+ * ```
+ *
+ * @category running
+ * @since 0.3.0
+ */
+export const runMultinomial = (
+  config: MultinomialConfig,
+  sample: Columns,
+  cells: Columns,
+  stream: (chain: number) => Source,
+): Result.Result<MultinomialRun, NotConvergedError | Linalg.SingularMatrixError> => {
+  const { cells: cellColumns, fixed, method, outcome, raking, random } = config;
+  const count = lengthOf(
+    sample,
+    [
+      outcome.column,
+      ...fixed,
+      ...random,
+      ...(outcome.weights === undefined ? [] : [outcome.weights]),
+      ...(raking === undefined ? [] : [cellColumns.area, ...Array.map(raking, (by) => by.column)]),
+    ],
+    "sample",
+  );
+  const cellCount = lengthOf(
+    cells,
+    [cellColumns.count, cellColumns.area, ...fixed, ...random],
+    "cells",
+  );
+  const outcomes = codesOf(sample, outcome.column, "sample", outcome.categories);
+  const categories = outcome.categories ?? Math.max(2, Codes.countOf(outcomes));
+  const weights =
+    outcome.weights === undefined
+      ? new Float64Array(count).fill(1)
+      : columnOf(sample, outcome.weights, "sample");
+  const counts = Array.map(random, (name) =>
+    Math.max(
+      Codes.countOf(codesOf(sample, name, "sample")),
+      Codes.countOf(codesOf(cells, name, "cells")),
+    ),
+  );
+  const areaColumn = codesOf(cells, cellColumns.area, "cells");
+  const frame = frameOf(config, cells, cellCount, categories, counts, areaColumn);
+  const parameterDraws = Mcmc.multinomialLogit(designOf(sample, fixed, count, "sample"), outcomes, {
+    stream,
+    categories,
+    weights,
+    random: Array.map(random, (name, index) => ({
+      name,
+      levels: columnOf(sample, name, "sample"),
+      count: counts[index] ?? 0,
+    })),
+    chains: method.chains,
+    warmup: method.warmup,
+    draws: method.draws,
+    priorSd: method.priorSd ?? 2.5,
+    sigmaRate: method.sigmaRate ?? 1,
+  }).draws;
+  const { areas: areaDraws, overall } = shareDraws(frame, parameterDraws);
+  const raked = Option.flatMap(Option.fromUndefinedOr(raking), (margins) =>
+    rakedWeights(margins, sample, weights),
+  );
+  const direct = Option.map(raked, (respondents) =>
+    directShares(
+      outcomes,
+      columnOf(sample, cellColumns.area, "sample"),
+      respondents,
+      frame.areas,
+      categories,
+    ),
+  );
+  const level = cellColumns.level ?? 0.9;
+  const shareOf = (draws: Draws.Draws, parameter: string, category: number): ShareEstimate => ({
+    category,
+    ...summarise(draws, parameter, level),
+  });
+  return Result.succeed({
+    method: method._tag,
+    estimates: Array.makeBy(frame.areas, (area) => ({
+      area,
+      shares: Array.makeBy(categories, (category) => {
+        const estimate = shareOf(areaDraws, `area[${area},${category}]`, category);
+        return Option.match(
+          Option.filter(
+            Option.map(direct, (shares) => shares[area * categories + category] ?? Number.NaN),
+            Number.isFinite,
+          ),
+          { onNone: () => estimate, onSome: (share) => ({ ...estimate, direct: share }) },
+        );
+      }),
+    })),
+    overall: {
+      area: -1,
+      shares: Array.makeBy(categories, (category) =>
+        shareOf(overall, `population[${category}]`, category),
+      ),
+    },
+    areaDraws,
+    parameterDraws,
   });
 };
