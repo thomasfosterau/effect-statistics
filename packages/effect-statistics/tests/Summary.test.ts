@@ -287,6 +287,47 @@ describe("Summary", () => {
     assert.throws(() => Summary.ecdf(xs, [1]), Summary.SummaryError);
   });
 
+  it("quantiles of a sample with infinities interpolate to an infinity, not to NaN", () => {
+    const quantileOf = (
+      xs: ReadonlyArray<number>,
+      probability: number,
+      type: Summary.QuantileType,
+    ) => [
+      Summary.quantile(xs, probability, type),
+      Summary.quantiles(xs, [probability], type)[0],
+      Summary.groupQuantile([0, 0, 0], xs, 1, probability)[0],
+    ];
+    const same = (value: number) => [value, value, value];
+    assert.deepStrictEqual(quantileOf([1, Infinity, Infinity], 0.9, 7), same(Infinity));
+    assert.deepStrictEqual(quantileOf([-Infinity, -Infinity, 1], 0.1, 7), same(-Infinity));
+    assert.deepStrictEqual(quantileOf([-Infinity, 0, 1], 0.25, 7), same(-Infinity));
+    assert.deepStrictEqual(quantileOf([0, 1, Infinity], 0.75, 7), same(Infinity));
+    assert.strictEqual(Summary.quantile([Infinity], 0, 2), Infinity);
+    // Halfway between opposite infinities is undefined; between opposite huge values it isn't.
+    assert.deepStrictEqual(quantileOf([-Infinity, Infinity, Infinity], 0.25, 7), same(Number.NaN));
+    assert.strictEqual(Summary.median([-Number.MAX_VALUE, Number.MAX_VALUE]), 0);
+  });
+
+  it.prop(
+    "quantiles of a sample with infinities of one sign stay within it and rise with p",
+    {
+      finite: Schema.Array(Schema.Finite),
+      infinities: Schema.Literals([1, 2, 5]),
+      sign: Schema.Literals([-1, 1]),
+      type: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    },
+    ({ finite, infinities, sign, type }) => {
+      const xs = [...finite, ...Array.replicate(sign * Infinity, infinities)];
+      const ps = Array.makeBy(21, (step) => step / 20);
+      const quantiles = globalThis.Array.from(Summary.quantiles(xs, ps, type));
+      const bounds = [Math.min(...xs), ...quantiles, Math.max(...xs)];
+      Array.forEach(Array.zip(bounds, bounds.slice(1)), ([lower, upper]) =>
+        assert.isAtMost(lower, upper),
+      );
+    },
+    { arbitrary: { seed: 162, runs: 300 } },
+  );
+
   it("selection leaves its input alone and agrees with sorting on large samples", () => {
     const source = seeded(1);
     const xs = Float64Array.from({ length: 10_001 }, () => source.nextDouble());
@@ -472,6 +513,68 @@ describe("Summary", () => {
     assert.closeTo(Linalg.get(matrix, 0, 0), 5 / 3, 1e-15);
     assert.closeTo(Linalg.get(matrix, 2, 1), Summary.covariance([2, 1, 4, 3], [0, 0, 1, 1]), 1e-15);
   });
+
+  it("correlation keeps its digits at any scale", () => {
+    const expected = 9 / Math.sqrt(84);
+    const pattern = [1, 2, 4];
+    Array.forEach([1e-322, 1e-170, 1e-9, 1, 1e200, 4e307], (scale) =>
+      assert.closeTo(
+        Summary.correlation(
+          Array.map(pattern, (value) => value * scale),
+          [1, 2, 3],
+        ),
+        expected,
+        1e-15,
+        `${scale}`,
+      ),
+    );
+    // The rounding error of the mean is as large as the deviations.
+    assert.closeTo(Summary.correlation([1, 1 + Number.EPSILON], [0, 1]), 1, 1e-15);
+    assert.isNaN(Summary.correlation([1, 2, Infinity], [1, 2, 3]));
+    assert.isNaN(Summary.correlation([0.1, 0.1, 0.1], [1, 2, 4]));
+    assert.isNaN(Summary.correlation([], []));
+    assert.throws(() => Summary.correlation([1, 2], [1]), Summary.SummaryError);
+  });
+
+  it("weighted correlation ignores the weights' scale and observations of weight 0", () => {
+    const xs = [1, 2, 4, 7];
+    const ys = [2, 1, 5, 4];
+    const weights = [1, 2, 3, 4];
+    const expected = Summary.correlation(xs, ys, weights);
+    // The weights may sum to 1, or to less.
+    Array.forEach([0.1, 0.01, 1e-300, 1e300], (scale) =>
+      assert.closeTo(
+        Summary.correlation(
+          xs,
+          ys,
+          Array.map(weights, (weight) => weight * scale),
+        ),
+        expected,
+        1e-15,
+        `${scale}`,
+      ),
+    );
+    assert.strictEqual(
+      Summary.correlation([...xs, 1e300], [...ys, -1e300], [...weights, 0]),
+      expected,
+    );
+    assert.isNaN(Summary.correlation([...xs, Number.NaN], [...ys, 1], [...weights, 0]));
+  });
+
+  it.prop(
+    "a correlation is in [-1, 1] or NaN, and is symmetric",
+    { pairs: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])) },
+    ({ pairs }) => {
+      const xs = Array.map(pairs, ([first]) => first);
+      const ys = Array.map(pairs, ([, second]) => second);
+      const correlation = Summary.correlation(xs, ys);
+      const varies = (values: ReadonlyArray<number>) => values.some((value) => value !== values[0]);
+      if (varies(xs) && varies(ys)) assert.isAtMost(Math.abs(correlation), 1);
+      else assert.isNaN(correlation);
+      assert.deepStrictEqual(Summary.correlation(ys, xs), correlation);
+    },
+    { arbitrary: { seed: 162, runs: 1000 } },
+  );
 
   it("Gini and Lorenz, plain and grouped", () => {
     assert.strictEqual(Summary.gini([5, 5, 5]), 0);

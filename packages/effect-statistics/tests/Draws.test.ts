@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Distribution from "../src/Distribution.ts";
 import * as Draws from "../src/Draws.ts";
@@ -61,6 +62,65 @@ describe("Draws", () => {
       });
     });
   });
+
+  const uniforms = (length: number) => {
+    const source = seeded(164);
+    return Array.makeBy(2, () => Array.makeBy(length, () => source.nextDouble()));
+  };
+
+  /** Two chains of uniforms with one draw replaced. */
+  const contaminated = (length: number, chain: number, position: number, value: number) =>
+    Draws.fromChains(
+      ["x"],
+      Array.map(uniforms(length), (draws, index) => [
+        Array.map(draws, (draw, row) => (index === chain && row === position ? value : draw)),
+      ]),
+    );
+
+  // 50 is the middle draw of 101, which splitting the chains drops.
+  const positions = Array.cartesian([0, 1], [0, 37, 50, 100]);
+
+  it("a NaN in any position of any chain makes every field of the summary NaN", () =>
+    Array.forEach(positions, ([chain, position]) => {
+      const draws = contaminated(101, chain, position, Number.NaN);
+      const [summary] = Draws.summarise(draws);
+      if (summary === undefined) return assert.fail("no summary");
+      const { parameter, ...fields } = summary;
+      assert.strictEqual(parameter, "x");
+      Array.forEach(Record.toEntries(fields), ([field, value]) =>
+        assert.isNaN(value, `${field}, draw ${position} of chain ${chain}`),
+      );
+      assert.isNaN(Draws.rhat(draws, "x"));
+      assert.isNaN(Draws.essBulk(draws, "x"));
+      assert.isNaN(Draws.essTail(draws, "x"));
+      assert.deepStrictEqual(Draws.interval(draws, "x"), [Number.NaN, Number.NaN]);
+      assert.deepStrictEqual(Draws.interval(draws, "x", 0.9, "hdi"), [Number.NaN, Number.NaN]);
+    }));
+
+  it("an infinite draw makes the diagnostics NaN but is ordered by the quantiles", () =>
+    Array.forEach(
+      Array.cartesian(positions, [Infinity, -Infinity]),
+      ([[chain, position], value]) => {
+        const draws = contaminated(101, chain, position, value);
+        const [summary] = Draws.summarise(draws);
+        if (summary === undefined) return assert.fail("no summary");
+        assert.deepStrictEqual(
+          [summary.rhat, summary.essBulk, summary.essTail, summary.mcseMean],
+          Array.replicate(Number.NaN, 4),
+        );
+        assert.isNaN(Draws.rhat(draws, "x"));
+        assert.isNaN(Draws.essBulk(draws, "x"));
+        assert.isNaN(Draws.essTail(draws, "x"));
+        // So large a finite draw has the same rank as the infinity.
+        const [finite] = Draws.summarise(
+          contaminated(101, chain, position, Math.sign(value) * 1e9),
+        );
+        assert.deepStrictEqual(
+          [summary.q5, summary.median, summary.q95],
+          [finite?.q5, finite?.median, finite?.q95],
+        );
+      },
+    ));
 
   it("intervals, event probabilities and count distributions", () => {
     const rows = Draws.fromRows(
