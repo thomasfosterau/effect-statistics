@@ -26,7 +26,10 @@ const assertRelativeClose = (actual: number, expected: number, tolerance: number
 describe("Summary", () => {
   it("quantiles of all nine Hyndman–Fan types match NumPy's methods", () =>
     Array.forEach(fixtures.quantiles, ({ sample, type, values }) => {
-      if (!isQuantileType(type)) return assert.fail(`bad type ${type}`);
+      if (!isQuantileType(type)) {
+        assert.fail(`bad type ${type}`);
+        return;
+      }
       const xs = samples[sample] ?? [];
       Array.forEach(fixtures.ps, (psEntry, index) => {
         const expected = values[index] ?? Number.NaN;

@@ -34,9 +34,9 @@ describe("Smc", { timeout: 60_000 }, () => {
                 result + Distribution.normal(position[index] ?? 0, 1).logDensity(response),
             ),
           ),
-        samplePrior: (source, out) => {
-          out[0] = prior.sample(source);
-          out[1] = prior.sample(source);
+        samplePrior: (uniform, out) => {
+          out[0] = prior.sample(uniform);
+          out[1] = prior.sample(uniform);
         },
       },
       { parameters: ["a", "b"], source: seeded(2) },
@@ -168,11 +168,11 @@ describe("Smc", { timeout: 60_000 }, () => {
     const filter = Smc.particleFilter(
       {
         dimension: 1,
-        initial: (source, out) => {
-          out[0] = Distribution.normal(0, 2).sample(source);
+        initial: (uniform, out) => {
+          out[0] = Distribution.normal(0, 2).sample(uniform);
         },
-        transition: (from, to, _t, source) => {
-          to[0] = (from[0] ?? 0) + step.sample(source);
+        transition: (from, to, _t, uniform) => {
+          to[0] = (from[0] ?? 0) + step.sample(uniform);
         },
         logObservation: (state, time) =>
           Distribution.normal(state[0] ?? 0, 1).logDensity(ys[time] ?? 0),

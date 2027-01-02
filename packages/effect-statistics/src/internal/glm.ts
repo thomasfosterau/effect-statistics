@@ -411,7 +411,8 @@ export const irls = (
     }
     predict(problem, next, eta, mu);
     let dev = totalDeviance(problem, mu);
-    for (let halvings = 0; !Number.isFinite(dev) && it > 1 && halvings < 30; halvings++) {
+    const maxHalvings = it > 1 ? 30 : 0;
+    for (let halvings = 0; !Number.isFinite(dev) && halvings < maxHalvings; halvings++) {
       for (let column = 0; column < columns; column++)
         next[column] = (next[column]! + beta[column]!) / 2;
       predict(problem, next, eta, mu);

@@ -947,11 +947,11 @@ export const proportionTest = (
     : Array.makeBy(length, () => sum(value) / sum(count));
   const yates =
     options.correct === false || length > 2 ? 0 : yatesCorrection(value, count, makeByValue, given);
+  const cell = (offset: number, exponent: number) =>
+    (Math.abs(offset - exponent) - yates) ** 2 / exponent;
   const statistic = Array.reduce(value, 0, (total, xi, index) => {
     const ni = count[index] ?? 0;
     const pi = makeByValue[index] ?? 0;
-    const cell = (offset: number, exponent: number) =>
-      (Math.abs(offset - exponent) - yates) ** 2 / exponent;
     return total + cell(xi, ni * pi) + cell(ni - xi, ni * (1 - pi));
   });
   const df = given ? length : length - 1;

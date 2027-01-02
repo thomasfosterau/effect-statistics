@@ -1085,16 +1085,16 @@ export const generalisedLeastSquares = (
     );
     return Result.map(
       Linalg.leastSquares(Linalg.make(count, cols, whitenedX), whitenedY),
-      (fit): Gls => {
+      (solution): Gls => {
         const residualDf = count - cols;
-        const sigma = Math.sqrt(fit.residualSumOfSquares / residualDf);
-        const unscaled = Kernel.unscaledCovariance(fit.r.data, cols);
+        const sigma = Math.sqrt(solution.residualSumOfSquares / residualDf);
+        const unscaled = Kernel.unscaledCovariance(solution.r.data, cols);
         const covariance = rows(
           unscaled.map((value) => value * sigma * sigma),
           cols,
         );
         return {
-          coefficients: globalThis.Array.from(fit.solution),
+          coefficients: globalThis.Array.from(solution.solution),
           standardErrors: Array.makeBy(cols, (row) => Math.sqrt(covariance[row]?.[row] ?? 0)),
           covariance,
           sigma,

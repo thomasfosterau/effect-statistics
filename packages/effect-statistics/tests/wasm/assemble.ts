@@ -43,7 +43,10 @@ export const committed = (name: string): string =>
   readFileSync(new URL(`${name}.ts`, directory), "utf8");
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  for (const name of modules()) {
-    writeFileSync(new URL(`${name}.ts`, directory), render(name, await assemble(name)));
-  }
+  await Promise.all(
+    modules().map(async (name) => {
+      const bytes = await assemble(name);
+      writeFileSync(new URL(`${name}.ts`, directory), render(name, bytes));
+    }),
+  );
 }

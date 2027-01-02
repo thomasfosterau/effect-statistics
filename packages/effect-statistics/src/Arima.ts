@@ -107,6 +107,10 @@ const validate = (count: number, options: Options): void => {
     throw new RangeError("Arima: each regressor must be as long as the series");
 };
 
+/** `prefix1`, `prefix2`, … for `count` coefficients. */
+const label = (prefix: string, count: number): Array<string> =>
+  Array.from({ length: count }, (_, row) => `${prefix}${row + 1}`);
+
 const layout = (count: number, options: Options): Layout => {
   validate(count, options);
   const [parameters, dimensions, position] = options.order;
@@ -115,8 +119,6 @@ const layout = (count: number, options: Options): Layout => {
   const xreg = options.xreg ?? [];
   const mean = options.includeMean ?? dimensions + sd === 0;
   const regressors = mean ? [Float64Array.from({ length: count }, () => 1), ...xreg] : xreg;
-  const label = (prefix: string, offset: number) =>
-    Array.from({ length: offset }, (_, row) => `${prefix}${row + 1}`);
   return {
     p: parameters,
     q: position,

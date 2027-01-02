@@ -405,21 +405,21 @@ export const mean = (design: Design, variables: ReadonlyArray<ArrayLike<number>>
   checkColumns(design, variables, "mean");
   const length = variables.length;
   const estimate = (weights: Float64Array) => {
-    const total = sum(weights, () => 1);
+    const size = sum(weights, () => 1);
     return Float64Array.from(
       variables,
-      (responses) => sum(weights, (row) => responses[row] ?? 0) / total,
+      (responses) => sum(weights, (row) => responses[row] ?? 0) / size,
     );
   };
   return evaluate(design, {
     k: length,
     estimate,
     influence: (weights, theta) => {
-      const total = sum(weights, () => 1);
+      const size = sum(weights, () => 1);
       return influenceOf(
         weights,
         length,
-        (row, amount) => ((variables[amount]?.[row] ?? 0) - (theta[amount] ?? 0)) / total,
+        (row, amount) => ((variables[amount]?.[row] ?? 0) - (theta[amount] ?? 0)) / size,
       );
     },
   });
@@ -483,10 +483,10 @@ const weightedQuantile =
     order: ReadonlyArray<number>,
     design: ArrayLike<number>,
     weights: ArrayLike<number>,
-    total: number,
+    size: number,
   ) =>
   (parameters: number) => {
-    const target = parameters * total;
+    const target = parameters * size;
     const found = order.reduce<{ readonly cumulative: number; readonly value: number }>(
       (acc, row) => {
         if (acc.cumulative >= target && Number.isFinite(acc.value)) return acc;

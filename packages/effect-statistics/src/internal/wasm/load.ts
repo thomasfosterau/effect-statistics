@@ -65,8 +65,8 @@ export const instantiate = <Exports extends object>(
 /** Throws a `RangeError` when the memory can't grow that far. */
 const growBy = Option.liftThrowable((memory: Memory, pages: number) => memory.grow(pages));
 
-/** Whether `memory` holds at least `bytes`, growing it if need be. */
-export const reserve = (memory: Memory, bytes: number): boolean => {
-  const missing = bytes - memory.buffer.byteLength;
+/** Whether `memory` holds at least `size` bytes, growing it if need be. */
+export const reserve = (memory: Memory, size: number): boolean => {
+  const missing = size - memory.buffer.byteLength;
   return missing <= 0 || Option.isSome(growBy(memory, Math.ceil(missing / 65536)));
 };

@@ -28,3 +28,5 @@ node tests/peers/report.ts results
 ```
 
 A new case goes in every harness under the same name, built from the same inputs.
+
+Every version is pinned, so the weekly numbers move only when effect-statistics, the runner or a pin does: Python and its packages in the workflow and `requirements.txt`, R and Julia in the workflow, and Julia's packages in `Manifest.toml`. Dependabot doesn't cover the last three; to move Julia's packages, run `julia --project=tests/peers -e 'using Pkg; Pkg.update()'` with the workflow's Julia and commit the manifest.

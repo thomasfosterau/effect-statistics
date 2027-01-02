@@ -153,6 +153,14 @@ export const hermite = (count: number): readonly [Float64Array, Float64Array] =>
 export const interval = (xs: ArrayLike<number>, statistic: number): number =>
   Math.min(Math.max(upperBound(xs, statistic) - 1, 0), xs.length - 2);
 
+/** PCHIP's one-sided slope at an end point, from the nearest two intervals and secants. */
+const edge = (h0: number, h1: number, m0: number, m1: number): number => {
+  const quotient = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
+  if (Math.sign(quotient) !== Math.sign(m0)) return 0;
+  if (Math.sign(m0) !== Math.sign(m1) && Math.abs(quotient) > 3 * Math.abs(m0)) return 3 * m0;
+  return quotient;
+};
+
 /** SciPy's PCHIP slopes: weighted harmonic means of the secants, zero at extrema, with its one-sided end rule. */
 // fallow-ignore-next-line complexity -- Fritsch–Butland's cases and the end rule as SciPy writes them
 export const pchipSlopes = (xs: ArrayLike<number>, ys: ArrayLike<number>): Float64Array => {
@@ -173,12 +181,6 @@ export const pchipSlopes = (xs: ArrayLike<number>, ys: ArrayLike<number>): Float
     const w2 = hessian[inner]! + 2 * hessian[inner - 1]!;
     diagonal[inner] = (w1 + w2) / (w1 / m0 + w2 / m1);
   }
-  const edge = (h0: number, h1: number, m0: number, m1: number) => {
-    const quotient = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
-    if (Math.sign(quotient) !== Math.sign(m0)) return 0;
-    if (Math.sign(m0) !== Math.sign(m1) && Math.abs(quotient) > 3 * Math.abs(m0)) return 3 * m0;
-    return quotient;
-  };
   diagonal[0] = edge(hessian[0]!, hessian[1]!, matrix[0]!, matrix[1]!);
   diagonal[count - 1] = edge(
     hessian[count - 2]!,

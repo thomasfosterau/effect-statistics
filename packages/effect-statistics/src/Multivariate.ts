@@ -138,7 +138,7 @@ export const pca = (matrix: Linalg.Matrix, options: PcaOptions = {}): Pca => {
       Math.min(rows, cols), "pca", `components must be 1 to ${Math.min(rows, cols)}`);
   const { mean, sd, centred } = centring(matrix, options.scale ?? false);
   const eigen = Linalg.eigenSymmetric(crossProduct(centred));
-  const all = Float64Array.from(eigen.values).reverse();
+  const all = eigen.values.toReversed();
   const total = Array.reduce(all, 0, (result, value) => result + Math.max(value, 0));
   const components = Linalg.make(
     optionsComponents,
@@ -250,9 +250,9 @@ export const factorAnalysisFromCovariance = (
     );
   });
   const lower = options.lower ?? 0.005;
+  const toPsi = (target: Float64Array) =>
+    Float64Array.from(target, (index) => lower + (1 - lower) * Special.expit(index));
   return Result.flatMap(Linalg.inverse(Linalg.make(rows, rows, singular)), (inverse) => {
-    const toPsi = (target: Float64Array) =>
-      Float64Array.from(target, (index) => lower + (1 - lower) * Special.expit(index));
     const start = Float64Array.from({ length: rows }, (_, index) => {
       const psi = (1 - (0.5 * currentFactors) / rows) / Linalg.get(inverse, index, index);
       const quotient = (Math.min(Math.max(psi, lower + 1e-6), 1 - 1e-6) - lower) / (1 - lower);

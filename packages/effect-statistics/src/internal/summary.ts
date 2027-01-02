@@ -138,26 +138,26 @@ const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
     weight2 += value * value;
     sum += value * values[row]!;
   }
-  let mean = weight > 0 ? sum / weight : Number.NaN;
+  let centre = weight > 0 ? sum / weight : Number.NaN;
   let correction = 0;
   for (let row = 0; row < valuesLength; row++) {
     const value = weights[row]!;
-    if (value !== 0) correction += value * (values[row]! - mean);
+    if (value !== 0) correction += value * (values[row]! - centre);
   }
-  if (weight > 0) mean += correction / weight;
+  if (weight > 0) centre += correction / weight;
   let m2 = 0;
   let m3 = 0;
   let m4 = 0;
   for (let row = 0; row < valuesLength; row++) {
     const value = weights[row]!;
     if (value === 0) continue;
-    const difference = values[row]! - mean;
+    const difference = values[row]! - centre;
     const d2 = difference * difference;
     m2 += value * d2;
     m3 += value * d2 * difference;
     m4 += value * d2 * d2;
   }
-  return { count, weight, weight2, mean, m2, m3, m4 };
+  return { count, weight, weight2, mean: centre, m2, m3, m4 };
 };
 
 /** The moments of `values` (weighted by `weights`, if given), in two passes for stability. */
@@ -175,7 +175,7 @@ export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
   const nb = right.weight;
   const delta = right.mean - left.mean;
   const d2 = delta * delta;
-  const mean = left.mean + (delta * nb) / sum;
+  const centre = left.mean + (delta * nb) / sum;
   const m2 = left.m2 + right.m2 + (d2 * na * nb) / sum;
   const m3 =
     left.m3 +
@@ -192,7 +192,7 @@ export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
     count: left.count + right.count,
     weight: sum,
     weight2: left.weight2 + right.weight2,
-    mean,
+    mean: centre,
     m2,
     m3,
     m4,

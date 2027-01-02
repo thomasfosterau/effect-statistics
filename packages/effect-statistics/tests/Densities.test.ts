@@ -75,7 +75,10 @@ describe("Distribution densities, CDFs and quantiles", () => {
 
   it("match SciPy on every family, tails included", () =>
     Array.forEach(fixtures, (fixture) => {
-      if (!isFamily(fixture.name)) return assert.fail(`unknown family ${fixture.name}`);
+      if (!isFamily(fixture.name)) {
+        assert.fail(`unknown family ${fixture.name}`);
+        return;
+      }
       const univariate = constructors[fixture.name](fixture.params);
       const label = `${fixture.name}(${fixture.params.join(", ")})`;
       if (fixture.mean !== null) assertClose(univariate.mean, fixture.mean, 1e-12, `${label} mean`);

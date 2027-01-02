@@ -1324,6 +1324,9 @@ export const cauchy = (location = 0, scale = 1): Univariate => {
   });
 };
 
+/** The standard Laplace's tail probability beyond `statistic >= 0`. */
+const laplaceTail = (statistic: number): number => 0.5 * Math.exp(-statistic);
+
 /**
  * The Laplace (double exponential) distribution with location `μ` and scale
  * `b`: density `e^{−|x − μ|/b} / 2b`. Sampled by inversion.
@@ -1344,7 +1347,6 @@ export const cauchy = (location = 0, scale = 1): Univariate => {
 export const laplace = (location = 0, scale = 1): Univariate => {
   requireLocationScale("Laplace", location, scale);
   const callback = (value: number) => (value - location) / scale;
-  const lower = (statistic: number) => 0.5 * Math.exp(-statistic);
   const quantile = (probability: number) =>
     probability < 0.5
       ? location + scale * Math.log(2 * probability)
@@ -1362,9 +1364,10 @@ export const laplace = (location = 0, scale = 1): Univariate => {
     entropy: Math.log(2 * scale) + 1,
     sample: (source) => quantile(source.nextDouble()),
     logDensity: (value) => -Math.log(2 * scale) - Math.abs(callback(value)),
-    cdf: (value) => (callback(value) < 0 ? lower(-callback(value)) : 1 - lower(callback(value))),
+    cdf: (value) =>
+      callback(value) < 0 ? laplaceTail(-callback(value)) : 1 - laplaceTail(callback(value)),
     survival: (value) =>
-      callback(value) > 0 ? lower(callback(value)) : 1 - lower(-callback(value)),
+      callback(value) > 0 ? laplaceTail(callback(value)) : 1 - laplaceTail(-callback(value)),
     quantile,
     inverseSurvival: (value) => 2 * location - quantile(value),
   });
@@ -2131,6 +2134,13 @@ interface Moments {
   readonly variance: number;
 }
 
+/** The standard normal density, zero at the infinities. */
+const phi = (value: number): number =>
+  Number.isFinite(value) ? Math.exp(-0.5 * value * value - Special.LN_SQRT_2PI) : 0;
+
+/** `z φ(z)`, zero at the infinities. */
+const zPhi = (value: number): number => (Number.isFinite(value) ? value * phi(value) : 0);
+
 const truncatedMoments = (
   data: Univariate,
   lo: number,
@@ -2141,16 +2151,13 @@ const truncatedMoments = (
   if (normals.has(data)) {
     const sd = Math.sqrt(data.variance);
     if (sd === 0) return { mean: data.mean, variance: 0 };
-    const alpha = (lo - data.mean) / sd;
-    const beta = (hi - data.mean) / sd;
-    const phi = (value: number) =>
-      Number.isFinite(value) ? Math.exp(-0.5 * value * value - Special.LN_SQRT_2PI) : 0;
-    const zPhi = (value: number) => (Number.isFinite(value) ? value * phi(value) : 0);
+    const lower = (lo - data.mean) / sd;
+    const upper = (hi - data.mean) / sd;
     const zScore = Math.exp(logMass);
-    const shift = (phi(alpha) - phi(beta)) / zScore;
+    const shift = (phi(lower) - phi(upper)) / zScore;
     return {
       mean: data.mean + sd * shift,
-      variance: data.variance * (1 + (zPhi(alpha) - zPhi(beta)) / zScore - shift * shift),
+      variance: data.variance * (1 + (zPhi(lower) - zPhi(upper)) / zScore - shift * shift),
     };
   }
   if (data.discrete) {

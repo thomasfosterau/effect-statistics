@@ -261,8 +261,8 @@ describe("Autodiff", () => {
         [0.2, 1.1, -0.5],
       ],
     ];
-    Array.forEach(families, ([name, recorded, reference, at]) =>
-      assertGradient(name, recorded, reference, at),
+    Array.forEach(families, ([name, recorded, reference, point]) =>
+      assertGradient(name, recorded, reference, point),
     );
 
     const value = [0.2, 0.3, 0.5];

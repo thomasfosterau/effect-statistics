@@ -15,13 +15,13 @@ const tolerance = 1e-14;
 const assertRelative = (
   actual: ArrayLike<number>,
   expected: ReadonlyArray<number>,
-  tolerance: number,
+  within: number,
   label: string,
 ) =>
   Array.forEach(expected, (exponent, index) =>
     assert.isAtMost(
       Math.abs((actual[index] ?? Number.NaN) - exponent),
-      tolerance * Math.max(1, Math.abs(exponent)),
+      within * Math.max(1, Math.abs(exponent)),
       `${label}[${index}]: ${actual[index]} vs ${exponent}`,
     ),
   );
