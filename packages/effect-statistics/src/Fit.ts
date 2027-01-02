@@ -92,6 +92,8 @@ const checked = (
   return Result.succeed(xs);
 };
 
+const isConstant = (xs: ReadonlyArray<number>) => Array.every(xs, (value) => value === xs[0]);
+
 const isFinite = (value: number) => Number.isFinite(value);
 const isPositive = (value: number) => Number.isFinite(value) && value > 0;
 const isCount = (value: number) => Number.isSafeInteger(value) && value >= 0;
@@ -118,7 +120,8 @@ export const normal = (data: ArrayLike<number>): Fitting =>
   });
 
 /**
- * The lognormal's maximum-likelihood fit: the normal's fit to the logs.
+ * The lognormal's maximum-likelihood fit: the normal's fit to the logs. Fails
+ * when every value is the same.
  *
  * @example
  * ```ts
@@ -131,15 +134,19 @@ export const normal = (data: ArrayLike<number>): Fitting =>
  * @since 0.3.0
  */
 export const lognormal = (data: ArrayLike<number>): Fitting =>
-  Result.map(checked("Lognormal", data, 2, isPositive, "positive"), (xs) => {
+  Result.flatMap(checked("Lognormal", data, 2, isPositive, "positive"), (xs) => {
     const logs = Array.map(xs, Math.log);
+    if (isConstant(logs)) {
+      return Result.fail(new FitError({ family: "Lognormal", reason: "every value is the same" }));
+    }
     const mu = mean(logs);
     const sigma = Math.sqrt(centralMoment(logs, mu, 2));
-    return fitted(Distribution.lognormal(mu, sigma), { mu, sigma }, xs);
+    return Result.succeed(fitted(Distribution.lognormal(mu, sigma), { mu, sigma }, xs));
   });
 
 /**
- * The exponential's maximum-likelihood fit: one over the mean.
+ * The exponential's maximum-likelihood fit: one over the mean. Fails when the
+ * mean is 0, or too close to it for a finite rate.
  *
  * @example
  * ```ts
@@ -152,7 +159,7 @@ export const lognormal = (data: ArrayLike<number>): Fitting =>
  * @since 0.3.0
  */
 export const exponential = (data: ArrayLike<number>): Fitting =>
-  Result.map(
+  Result.flatMap(
     checked(
       "Exponential",
       data,
@@ -161,8 +168,12 @@ export const exponential = (data: ArrayLike<number>): Fitting =>
       "non-negative",
     ),
     (xs) => {
-      const rate = 1 / mean(xs);
-      return fitted(Distribution.exponential(rate), { rate }, xs);
+      const rate = 1 / Summary.mean(Summary.toFloat64(xs));
+      return Number.isFinite(rate)
+        ? Result.succeed(fitted(Distribution.exponential(rate), { rate }, xs))
+        : Result.fail(
+            new FitError({ family: "Exponential", reason: "the mean is too close to 0" }),
+          );
     },
   );
 
@@ -439,8 +450,7 @@ const median = (xs: ReadonlyArray<number>) => {
 
 /**
  * The largest degrees of freedom a Student-t fit gives: its CDF is then within
- * 1e-8 of the normal's. Far above this the likelihood is flat, and the
- * incomplete beta function behind the CDF loses accuracy.
+ * 1e-8 of the normal's. Far above this the likelihood is flat.
  */
 const MAX_DF = 1e8;
 
@@ -482,7 +492,7 @@ const unitOf = (xs: ReadonlyArray<number>): number => {
  */
 export const studentT = (data: ArrayLike<number>): Fitting =>
   Result.flatMap(checked("StudentT", data, 3, isFinite, "finite"), (xs): Fitting => {
-    if (Array.every(xs, (value) => value === xs[0])) {
+    if (isConstant(xs)) {
       return Result.fail(new FitError({ family: "StudentT", reason: "every value is the same" }));
     }
     const unit = unitOf(xs);

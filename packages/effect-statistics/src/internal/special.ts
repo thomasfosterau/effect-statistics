@@ -103,6 +103,15 @@ export const logBeta = (left: number, right: number): number => {
   return logGamma(left) + logGamma(right) - logGamma(sum);
 };
 
+/** `ln x − 1 / (2x) − ψ(x)` for `x ≥ 12`, by its asymptotic series. */
+const digammaTail = (value: number): number => {
+  const quotient = 1 / (value * value);
+  return (
+    quotient *
+    (1 / 12 - quotient * (1 / 120 - quotient * (1 / 252 - quotient * (1 / 240 - quotient / 132))))
+  );
+};
+
 /** `ψ(x)`, the digamma function. */
 export const digamma = (xIn: number): number => {
   let currentXIn = xIn;
@@ -117,13 +126,18 @@ export const digamma = (xIn: number): number => {
     result -= 1 / currentXIn;
     currentXIn += 1;
   }
-  const quotient = 1 / (currentXIn * currentXIn);
+  return result + Math.log(currentXIn) - 0.5 / currentXIn - digammaTail(currentXIn);
+};
+
+/** `ψ(x + step) − ψ(x)` for positive arguments, without cancellation for a large `x`. */
+export const digammaStep = (value: number, step: number): number => {
+  const raised = value + step;
+  if (value < 12) return digamma(raised) - digamma(value);
   return (
-    result +
-    Math.log(currentXIn) -
-    0.5 / currentXIn -
-    quotient *
-      (1 / 12 - quotient * (1 / 120 - quotient * (1 / 252 - quotient * (1 / 240 - quotient / 132))))
+    Math.log1p(step / value) +
+    (0.5 * (step / value)) / raised +
+    digammaTail(value) -
+    digammaTail(raised)
   );
 };
 
@@ -459,6 +473,32 @@ const betaLowerTail = (first: number, second: number, value: number, response: n
     betaContinuedFraction(first, second, value)) /
   first;
 
+// From here `a` is large enough, next to `b`, for the gamma form of `I_x(a, b)`.
+const LARGE_SHAPE = 1e5;
+
+/** Whether what `betaByGamma` leaves out for `I_x(large, other)` is below an ulp. */
+const isLopsided = (large: number, other: number): boolean =>
+  large >= LARGE_SHAPE && other * other * other <= 1e-7 * large * large;
+
+/**
+ * `I_x(a, b)` for a large `a`, or its complement, where the continued fraction
+ * loses digits. With `T = a + (b − 1) / 2` and `v = −T ln x`, the integrand is
+ * that of the gamma function's tail at `v` times `1 + (b − 1) v² / (24 T²) + …`
+ * (after DiDonato and Morris, 1992, algorithm BGRAT).
+ */
+const betaByGamma = (
+  large: number,
+  other: number,
+  value: number,
+  difference: number,
+  gammaTail: (amount: number, value: number) => number,
+): number => {
+  const shape = large + (other - 1) / 2;
+  const tail = -shape * (value < 0.5 ? Math.log(value) : Math.log1p(-difference));
+  const correction = ((other / shape) * ((other * other - 1) / shape)) / 24;
+  return (gammaTail(other, tail) + correction * gammaTail(other + 2, tail)) / (1 + correction);
+};
+
 /**
  * The regularised incomplete beta function `I_x(a, b)`. Pass `y = 1 − x` when
  * it is known more exactly than `1 − x`.
@@ -472,6 +512,8 @@ export const betaI = (
   if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 0;
   if (difference <= 0) return 1;
+  if (isLopsided(first, second)) return betaByGamma(first, second, value, difference, gammaQ);
+  if (isLopsided(second, first)) return betaByGamma(second, first, difference, value, gammaP);
   return value < (first + 1) / (first + second + 2)
     ? betaLowerTail(first, second, value, difference)
     : 1 - betaLowerTail(second, first, difference, value);
@@ -487,9 +529,26 @@ export const betaIComplement = (
   if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 1;
   if (difference <= 0) return 0;
+  if (isLopsided(first, second)) return betaByGamma(first, second, value, difference, gammaP);
+  if (isLopsided(second, first)) return betaByGamma(second, first, difference, value, gammaQ);
   return value < (first + 1) / (first + second + 2)
     ? 1 - betaLowerTail(first, second, value, difference)
     : betaLowerTail(second, first, difference, value);
+};
+
+/**
+ * `−ln x` for the `x` with `1 − I_x(large, other) = p`: the gamma function's
+ * quantile, moved by the first-order effect of `betaByGamma`'s correction.
+ */
+const betaInverseByGamma = (
+  large: number,
+  other: number,
+  probability: number,
+  difference: number,
+): number => {
+  const shape = large + (other - 1) / 2;
+  const tail = gammaPInverse(other, probability, difference);
+  return (tail / shape) * (1 + (((other - 1) / shape) * ((other + 1 + tail) / shape)) / 24);
 };
 
 /** `x` with `I_x(a, b) = p` (given `q = 1 − p` exactly). Halley's method with a bracket. */
@@ -502,6 +561,10 @@ export const betaIInverse = (
   if (Number.isNaN(first) || Number.isNaN(second) || Number.isNaN(probability)) return Number.NaN;
   if (probability <= 0) return 0;
   if (difference <= 0) return 1;
+  if (isLopsided(first, second))
+    return Math.exp(-betaInverseByGamma(first, second, difference, probability));
+  if (isLopsided(second, first))
+    return -Math.expm1(-betaInverseByGamma(second, first, probability, difference));
   // Solve the smaller tail: I_x(a, b) = p or, by symmetry, I_{1−x}(b, a) = q.
   if (probability > 0.5) {
     const complement = betaIInverseLower(second, first, difference, probability);
@@ -1014,12 +1077,19 @@ export const logMultivariateGamma = (probability: number, amount: number): numbe
   return sum;
 };
 
+// Above this, the normal's quantile with its `1 / ν` correction starts closer than Hill's.
+const NEARLY_NORMAL_DF = 1e6;
+
 /**
  * Hill's approximation (ACM Algorithm 396) to the Student t quantile with
  * two-sided tail probability `P` (so `P(|T| > t) = P`), for `ν ≥ 1`: a start
  * for Newton's method, good to a few significant digits or better.
  */
 const studentTQuantileStart = (df: number, twoSided: number): number => {
+  if (df > NEARLY_NORMAL_DF) {
+    const normal = -normalQuantile(0.5 * twoSided);
+    return normal + (normal * (normal * normal + 1)) / (4 * df);
+  }
   const firstQuotient = 1 / (df - 0.5);
   const secondQuotient = 48 / (firstQuotient * firstQuotient);
   let sum =
