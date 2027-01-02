@@ -53,9 +53,10 @@ The core of [effect-statistics](../../README.md), with no native or platform dep
 A distribution is a value with `sample(source)` and, for numbers, `fill(source, typedArray)`, `mean`, `variance`, `logDensity`, `density`, `cdf`, `survival`, `quantile` and `inverseSurvival`. Densities use Loader's saddle-point method (as R's `dbinom` does), and CDFs and quantiles go through the incomplete gamma and beta functions, so they stay accurate in the tails and for large parameters; the tests check them against SciPy and mpmath. A source is anything with `nextDouble()`: effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. `Distribution.sample` and `Distribution.samples` run as Effects that draw from the `Random` service, so `Random.withSeed` (or effect-ext's `Random.withGenerator`) makes them reproducible.
 
 ```ts
+import * as Random from "@thomasfosterau/effect-ext/Random";
 import * as Distribution from "@thomasfosterau/effect-statistics/Distribution";
 
-const source = { nextDouble: Math.random };
+const source = Random.philox(1);
 Distribution.binomial(1_000_000, 0.52).sample(source); // exact for any n
 Distribution.categorical([0.45, 0.35, 0.2]).fill(source, new Uint8Array(10_000));
 ```

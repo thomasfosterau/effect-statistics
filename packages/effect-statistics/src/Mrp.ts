@@ -8,7 +8,8 @@
  *
  * @example
  * ```ts
- * import { Result } from "effect"
+ * import { Effect, Random, Result } from "effect"
+ * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
  *
  * const config: Mrp.Config = {
@@ -25,7 +26,11 @@
  *   state: [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2],
  * }
  * const census = { female: [1, 0, 1, 0, 1, 0], state: [0, 0, 1, 1, 2, 2], n: [52, 48, 30, 31, 9, 10] }
- * const result = Mrp.run(config, sample, census, () => ({ nextDouble: Math.random }))
+ * // Drawing from Effect's Random service, so `Random.withSeed` reproduces the run.
+ * const program = Effect.map(Effect.service(Random.Random), (random) =>
+ *   Mrp.run(config, sample, census, () => Distribution.fromRandom(random)),
+ * )
+ * const result = Effect.runSync(program.pipe(Random.withSeed("census")))
  * Result.map(result, (r) => r.estimates) // one row per state
  * ```
  *
@@ -387,13 +392,15 @@ const directEstimates = (
  * Runs an MRP pipeline: fits the configured model to `sample`, draws from
  * its posterior, predicts each of `cells` in each draw, and post-stratifies
  * by the area column. `stream` keys each chain's randomness (the Laplace
- * method uses chain 0).
+ * method uses chain 0), as in `Mcmc`; to draw from Effect's `Random` service,
+ * give every chain the same `Distribution.fromRandom`.
  *
  * Fails as the fitting method does; throws a `ConfigError` when a named
  * column is missing.
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Mrp from "@thomasfosterau/effect-statistics/Mrp"
  *
  * const sample = { y: [1, 0, 1, 1, 0, 1], area: [0, 0, 1, 1, 2, 2] }
@@ -408,7 +415,7 @@ const directEstimates = (
  *   },
  *   sample,
  *   cells,
- *   () => ({ nextDouble: Math.random }),
+ *   (chain) => Random.philox(1, { stream: chain }),
  * )
  * ```
  *

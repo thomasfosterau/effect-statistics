@@ -12,14 +12,15 @@
  * @example
  * ```ts
  * import { Effect, Random } from "effect"
+ * import { philox } from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * const height = Distribution.normal(170, 10)
  * height.cdf(180) // 0.841…
  * height.quantile(0.975) // 189.6…
  *
- * // Any `{ nextDouble(): number }` is a source, such as effect-ext's generators.
- * const source = { nextDouble: Math.random }
+ * // Any `{ nextDouble(): number }` is a source, such as effect-ext's seeded generators.
+ * const source = philox(1)
  * height.sample(source)
  * height.fill(source, new Float64Array(1000))
  *
@@ -348,9 +349,10 @@ const normals = new WeakSet<Univariate>();
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
- * Distribution.normal().sample({ nextDouble: Math.random }) // standard normal
+ * Distribution.normal().sample(Random.philox(1)) // standard normal
  * Distribution.normal().quantile(0.975) // 1.959963984540054
  * ```
  *
@@ -790,10 +792,11 @@ export const pareto = (shape: number, scale = 1): Univariate => {
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * const votes = Distribution.binomial(10_000, 0.52)
- * votes.sample({ nextDouble: Math.random }) // about 5200
+ * votes.sample(Random.philox(1)) // about 5200
  * votes.cdf(5_000) // P(at most 5,000)
  * ```
  *
@@ -831,9 +834,10 @@ export const binomial = (count: number, probability: number): Univariate => {
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
- * Distribution.poisson(4).fill({ nextDouble: Math.random }, new Int32Array(100))
+ * Distribution.poisson(4).fill(Random.philox(1), new Int32Array(100))
  * ```
  *
  * @category constructors
@@ -2089,10 +2093,11 @@ export const hurdle = (distribution: Univariate, zeroProbability: number): Univa
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * const party = Distribution.categorical([0.45, 0.35, 0.2])
- * party.sample({ nextDouble: Math.random }) // 0, 1 or 2
+ * party.sample(Random.philox(1)) // 0, 1 or 2
  * party.density(1) // 0.35
  * ```
  *
@@ -2553,10 +2558,11 @@ export const product = (components: ReadonlyArray<Univariate>): Multivariate => 
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * const shares = Distribution.dirichlet([40, 35, 25])
- * shares.sample({ nextDouble: Math.random }) // three shares summing to 1
+ * shares.sample(Random.philox(1)) // three shares summing to 1
  * ```
  *
  * @category constructors
@@ -2624,10 +2630,11 @@ const countLogDensity = (
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * // First preferences of 1,000 voters.
- * Distribution.multinomial(1_000, [0.45, 0.35, 0.2]).sample({ nextDouble: Math.random })
+ * Distribution.multinomial(1_000, [0.45, 0.35, 0.2]).sample(Random.philox(1))
  * ```
  *
  * @category constructors
@@ -2797,12 +2804,13 @@ const mahalanobis = (
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
  *
  * // Correlated two-party swings in two seats.
  * const swing = Distribution.multivariateNormal([0, 0], Linalg.fromRows([[4, 3], [3, 4]]))
- * swing.sample({ nextDouble: Math.random })
+ * swing.sample(Random.philox(1))
  * ```
  *
  * @category constructors
@@ -3046,11 +3054,12 @@ const lkjLogNormaliser = (dimensions: number, eta: number): number =>
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  *
  * // A weakly informative prior on how seats' swings correlate.
  * const prior = Distribution.lkj(4, 2)
- * prior.sample({ nextDouble: Math.random }).data // 16 entries, ones on the diagonal
+ * prior.sample(Random.philox(1)).data // 16 entries, ones on the diagonal
  * ```
  *
  * @category constructors
@@ -3103,11 +3112,12 @@ export const lkj = (dimension: number, eta: number): MatrixVariate => {
  *
  * @example
  * ```ts
+ * import * as Random from "@thomasfosterau/effect-ext/Random"
  * import * as Distribution from "@thomasfosterau/effect-statistics/Distribution"
  * import * as Linalg from "@thomasfosterau/effect-statistics/Linalg"
  *
  * const effects = Distribution.matrixNormal(Linalg.make(3, 2), Linalg.identity(3), Linalg.identity(2))
- * effects.sample({ nextDouble: Math.random }).rows // 3
+ * effects.sample(Random.philox(1)).rows // 3
  * ```
  *
  * @category constructors
