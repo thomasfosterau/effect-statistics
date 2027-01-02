@@ -67,3 +67,4 @@ Every change to a published package's behaviour or its emitted `.d.ts` (doc comm
 ### Tests
 
 - Test logic, edge cases and regressions; don't test what the type system already enforces, or trivial code.
+- State what holds for every input as a property: `it.prop` with the arbitraries in `tests/helpers/arbitraries.ts`, which lean towards the edges, and a fixed seed. Add a new univariate family to `tests/helpers/families.ts` and it is checked with the rest. Where a family's accuracy is limited, narrow that family's parameters and say why; don't loosen the shared tolerance.
