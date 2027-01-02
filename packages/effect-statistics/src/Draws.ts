@@ -369,7 +369,8 @@ export const countDistribution = (
 export type IntervalKind = "central" | "hdi";
 
 /**
- * A `level` interval (default 0.9) for one parameter, over every chain.
+ * A `level` interval (default 0.9) for one parameter, over every chain. A
+ * `NaN` draw makes both ends `NaN`.
  *
  * @example
  * ```ts
@@ -398,6 +399,16 @@ export const interval = (
       ];
 };
 
+/** `diagnostic` of one parameter's chains, or `NaN` when any draw is not finite. */
+const ofFinite = (
+  draws: Draws,
+  parameter: string | number,
+  diagnostic: (chains: Kernel.Chains) => number,
+): number => {
+  const chains = chainsOf(draws, parameter);
+  return Kernel.allFinite(chains) ? diagnostic(chains) : Number.NaN;
+};
+
 /** R-hat from the split chains and their rank normalisation. */
 const rhatOf = (halves: Kernel.Chains, normalised: Kernel.Chains): number =>
   Math.max(
@@ -412,6 +423,16 @@ const essTailOf = (chains: Kernel.Chains, sorted: Float64Array): number => {
   return Math.min(essBelow(0.05), essBelow(0.95));
 };
 
+/** The diagnostics that rank the draws, which must be finite, normalising them once. */
+const rankedDiagnostics = (chains: Kernel.Chains, halves: Kernel.Chains, sorted: Float64Array) => {
+  const normalised = Kernel.rankNormalise(halves);
+  return {
+    rhat: rhatOf(halves, normalised),
+    essBulk: Kernel.essBasic(normalised),
+    essTail: essTailOf(chains, sorted),
+  };
+};
+
 /** The standard error of the mean from the sum of squares of `count` draws, and the split chains. */
 const mcseMeanOf = (m2: number, count: number, halves: Kernel.Chains): number =>
   Math.sqrt(m2 / (count - 1)) / Math.sqrt(Kernel.essBasic(halves));
@@ -419,7 +440,7 @@ const mcseMeanOf = (m2: number, count: number, halves: Kernel.Chains): number =>
 /**
  * The rank-normalised split R-hat: the larger of the bulk and tail (folded)
  * values. Near 1 when the chains agree; above 1.01 suggests running longer.
- * `NaN` for constant or non-finite draws, or fewer than 3 per chain.
+ * `NaN` for constant or non-finite draws, or fewer than 3 per half chain.
  *
  * @example
  * ```ts
@@ -432,14 +453,16 @@ const mcseMeanOf = (m2: number, count: number, halves: Kernel.Chains): number =>
  * @category diagnostics
  * @since 0.2.0
  */
-export const rhat = (draws: Draws, parameter: string | number): number => {
-  const halves = Kernel.split(chainsOf(draws, parameter));
-  return rhatOf(halves, Kernel.rankNormalise(halves));
-};
+export const rhat = (draws: Draws, parameter: string | number): number =>
+  ofFinite(draws, parameter, (chains) => {
+    const halves = Kernel.split(chains);
+    return rhatOf(halves, Kernel.rankNormalise(halves));
+  });
 
 /**
  * The bulk effective sample size: of the rank-normalised split chains, for
- * the reliability of means and medians.
+ * the reliability of means and medians. `NaN` for constant or non-finite
+ * draws, or fewer than 3 per half chain.
  *
  * @example
  * ```ts
@@ -453,11 +476,14 @@ export const rhat = (draws: Draws, parameter: string | number): number => {
  * @since 0.2.0
  */
 export const essBulk = (draws: Draws, parameter: string | number): number =>
-  Kernel.essBasic(Kernel.rankNormalise(Kernel.split(chainsOf(draws, parameter))));
+  ofFinite(draws, parameter, (chains) =>
+    Kernel.essBasic(Kernel.rankNormalise(Kernel.split(chains))),
+  );
 
 /**
  * The tail effective sample size: the smaller of those of the 5% and 95%
- * quantile indicators, for the reliability of 90% intervals.
+ * quantile indicators, for the reliability of 90% intervals. `NaN` for
+ * constant or non-finite draws, or fewer than 3 per half chain.
  *
  * @example
  * ```ts
@@ -471,7 +497,9 @@ export const essBulk = (draws: Draws, parameter: string | number): number =>
  * @since 0.2.0
  */
 export const essTail = (draws: Draws, parameter: string | number): number =>
-  essTailOf(chainsOf(draws, parameter), Summary.sortedCopy(values(draws, parameter)));
+  ofFinite(draws, parameter, (chains) =>
+    essTailOf(chains, Summary.sortedCopy(values(draws, parameter))),
+  );
 
 /**
  * The Monte Carlo standard error of the mean: the standard deviation over
@@ -532,7 +560,8 @@ export type ParameterSummary = typeof ParameterSummary.Type;
 
 /**
  * Every parameter's mean, standard deviation, 5%, 50% and 95% quantiles and
- * diagnostics, as `posterior::summarise_draws` gives them.
+ * diagnostics, as `posterior::summarise_draws` gives them. A `NaN` draw makes
+ * every number `NaN`; an infinite one leaves only the mean and the quantiles.
  *
  * @example
  * ```ts
@@ -552,7 +581,9 @@ export const summarise = (draws: Draws): Array<ParameterSummary> =>
     const sorted = Summary.sortedCopy(all);
     const chains = chainsOf(draws, parameter);
     const halves = Kernel.split(chains);
-    const normalised = Kernel.rankNormalise(halves);
+    const ranked = Kernel.allFinite(chains)
+      ? rankedDiagnostics(chains, halves, sorted)
+      : { rhat: Number.NaN, essBulk: Number.NaN, essTail: Number.NaN };
     return {
       parameter,
       mean: accumulated.mean,
@@ -560,9 +591,7 @@ export const summarise = (draws: Draws): Array<ParameterSummary> =>
       q5: Summary.quantileSorted(sorted, 0.05, 7),
       median: Summary.quantileSorted(sorted, 0.5, 7),
       q95: Summary.quantileSorted(sorted, 0.95, 7),
-      rhat: rhatOf(halves, normalised),
-      essBulk: Kernel.essBasic(normalised),
-      essTail: essTailOf(chains, sorted),
+      ...ranked,
       mcseMean: mcseMeanOf(accumulated.m2, all.length, halves),
     };
   });

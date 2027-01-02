@@ -272,6 +272,83 @@ export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
   };
 };
 
+/**
+ * A copy scaled to a largest magnitude in `[1, 2)`, so that its squares and
+ * sums neither overflow nor underflow. The factor is a power of two, so the
+ * scaling is exact.
+ */
+const scaled = (values: ArrayLike<number>): Float64Array => {
+  const out = Float64Array.from(values);
+  let largest = 0;
+  for (let row = 0; row < out.length; row++) largest = Math.max(largest, Math.abs(out[row]!));
+  const factor = 2 ** Math.min(1023, -Math.floor(Math.log2(largest)));
+  for (let row = 0; row < out.length; row++) out[row]! *= factor;
+  return out;
+};
+
+/** The deviations of `values` from their mean, up to a positive factor. */
+const centred = (values: ArrayLike<number>, weights?: Float64Array): Float64Array => {
+  const out = scaled(values);
+  const centre = weights === undefined ? mean(out) : accumulate(out, weights).mean;
+  for (let row = 0; row < out.length; row++) out[row]! -= centre;
+  return out;
+};
+
+const isConstant = (values: ArrayLike<number>): boolean => {
+  for (let row = 1; row < values.length; row++) if (values[row] !== values[0]) return false;
+  return true;
+};
+
+const allFinite = (values: ArrayLike<number>): boolean => {
+  for (let row = 0; row < values.length; row++) if (!Number.isFinite(values[row])) return false;
+  return true;
+};
+
+/**
+ * Pearson's correlation, in `[-1, 1]`, or `NaN` when a sample is constant or
+ * holds a value that is not finite.
+ */
+export const correlation = (xs: ArrayLike<number>, ys: ArrayLike<number>): number =>
+  allFinite(xs) && allFinite(ys) ? finiteCorrelation(xs, ys) : Number.NaN;
+
+/** `correlation`, weighted. Observations of weight 0 count only if they are not finite. */
+export const weightedCorrelation = (
+  xs: ArrayLike<number>,
+  ys: ArrayLike<number>,
+  weights: ArrayLike<number>,
+): number => {
+  if (!allFinite(xs) || !allFinite(ys)) return Number.NaN;
+  // Left in, an extreme value of weight 0 would set the scale for the others.
+  const weighs = (_: number, row: number) => weights[row]! > 0;
+  return finiteCorrelation(
+    Float64Array.from(xs).filter(weighs),
+    Float64Array.from(ys).filter(weighs),
+    scaled(Float64Array.from(weights).filter(weighs)),
+  );
+};
+
+const finiteCorrelation = (
+  xs: ArrayLike<number>,
+  ys: ArrayLike<number>,
+  weights?: Float64Array,
+): number => {
+  if (isConstant(xs) || isConstant(ys)) return Number.NaN;
+  // The second pass removes the rounding error of the first mean, which is
+  // large next to the deviations when they are small next to the values.
+  const dx = centred(centred(xs, weights), weights);
+  const dy = centred(centred(ys, weights), weights);
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (let row = 0; row < dx.length; row++) {
+    const weight = weights === undefined ? 1 : weights[row]!;
+    sxx += weight * dx[row]! * dx[row]!;
+    sxy += weight * dx[row]! * dy[row]!;
+    syy += weight * dy[row]! * dy[row]!;
+  }
+  return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+};
+
 /** Swaps `xs[i]` and `xs[j]`. */
 const swap = (xs: Float64Array, row: number, column: number): void => {
   const point = xs[row]!;
@@ -379,6 +456,20 @@ const position = (type: number, count: number, parameters: number): readonly [nu
   return [whole, gamma];
 };
 
+/**
+ * `first + gamma · (second − first)`, or the weighted sum where that
+ * difference isn't finite: between equal infinities, or an infinity and a
+ * finite value, the sum is the infinity. Between opposite ones it is `NaN`.
+ */
+const interpolate = (first: number, second: number, gamma: number): number => {
+  if (gamma === 0) return first;
+  if (gamma === 1) return second;
+  const difference = second - first;
+  return Number.isFinite(difference)
+    ? first + gamma * difference
+    : (1 - gamma) * first + gamma * second;
+};
+
 /** Check before selection or sorting because comparisons with NaN cannot order the sample. */
 export const hasNaN = (values: ArrayLike<number>): boolean => {
   for (let row = 0; row < values.length; row++) if (Number.isNaN(values[row])) return true;
@@ -399,7 +490,7 @@ export const quantileInPlace = (xs: Float64Array, parameters: number, type: numb
   const selectValue = select(xs, lower);
   if (gamma === 0 || upper === lower) return selectValue;
   const minFromValue = upper === lower + 1 ? minFrom(xs, upper, count - 1) : select(xs, upper);
-  return gamma === 1 ? minFromValue : selectValue + gamma * (minFromValue - selectValue);
+  return interpolate(selectValue, minFromValue, gamma);
 };
 
 /**
@@ -440,10 +531,7 @@ export const quantilesInPlace = (
   }
   selectRanks(xs, ranks.slice().sort());
   for (let value = 0; value < secondCount; value++) {
-    const first = xs[ranks[value]!]!;
-    const second = xs[ranks[secondCount + value]!]!;
-    const gamma = gammas[value]!;
-    out[value] = gamma === 0 ? first : gamma === 1 ? second : first + gamma * (second - first);
+    out[value] = interpolate(xs[ranks[value]!]!, xs[ranks[secondCount + value]!]!, gammas[value]!);
   }
   return out;
 };
@@ -455,22 +543,18 @@ const minIndex = (xs: Float64Array, from: number, to: number): number => {
   return at;
 };
 
-/** The quantile of an already sorted array. */
+/** The quantile of an already sorted array; `NaN` when it ends in one, as a typed array sorts it. */
 export const quantileSorted = (
   sorted: ArrayLike<number>,
   parameters: number,
   type: number,
 ): number => {
   const count = sorted.length;
-  if (count === 0) return Number.NaN;
+  if (count === 0 || Number.isNaN(sorted[count - 1]!)) return Number.NaN;
   const [column, gamma] = position(type, count, parameters);
   const firstSortedEntry = sorted[Math.min(count, Math.max(1, column)) - 1]!;
   const secondSortedEntry = sorted[Math.min(count, Math.max(1, column + 1)) - 1]!;
-  return gamma === 0
-    ? firstSortedEntry
-    : gamma === 1
-      ? secondSortedEntry
-      : firstSortedEntry + gamma * (secondSortedEntry - firstSortedEntry);
+  return interpolate(firstSortedEntry, secondSortedEntry, gamma);
 };
 
 /** Indices that sort `values` ascending (stable). */

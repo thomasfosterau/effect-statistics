@@ -587,7 +587,9 @@ export const covariance = (
 };
 
 /**
- * Pearson's correlation of two equal-length arrays, optionally weighted.
+ * Pearson's correlation of two equal-length arrays, optionally weighted: in
+ * `[-1, 1]`, or `NaN` when either is constant or holds a value that is not
+ * finite.
  *
  * Throws a `SummaryError` unless the arrays (and weights) have the same
  * length.
@@ -607,11 +609,12 @@ export const correlation = (
   responses: ArrayLike<number>,
   weights?: ArrayLike<number>,
 ): number => {
-  const options = weights === undefined ? {} : { weights };
-  return (
-    covariance(design, responses, options) /
-    Math.sqrt(covariance(design, design, options) * covariance(responses, responses, options))
-  );
+  require(design.length ===
+    responses.length, "correlation", `lengths differ: ${design.length} and ${responses.length}`);
+  requireWeights("correlation", design, weights);
+  return weights === undefined
+    ? Kernel.correlation(design, responses)
+    : Kernel.weightedCorrelation(design, responses, weights);
 };
 
 /**
