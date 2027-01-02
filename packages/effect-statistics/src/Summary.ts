@@ -957,7 +957,8 @@ const cut = (count: number, proportion: number) => Math.floor(count * proportion
 
 /**
  * The mean after dropping `⌊n · proportion⌋` values from each end, as R's
- * `mean(x, trim = proportion)`; the median at a proportion of 0.5.
+ * `mean(x, trim = proportion)`; the median at a proportion of 0.5. `NaN` if
+ * any value is, even one that would be dropped.
  *
  * @example
  * ```ts
@@ -971,7 +972,8 @@ const cut = (count: number, proportion: number) => Math.floor(count * proportion
  */
 export const trimmedMean = (values: ArrayLike<number>, proportion: number): number => {
   if (proportion >= 0.5) return median(values);
-  const sorted = Kernel.sortedNaNFirst(values);
+  if (Kernel.hasNaN(values)) return Number.NaN;
+  const sorted = Kernel.sortedCopy(values);
   const count = cut(sorted.length, proportion);
   const kept = sorted.subarray(count, sorted.length - count);
   return kept.reduce((total, value) => total + value, 0) / kept.length;
@@ -979,7 +981,8 @@ export const trimmedMean = (values: ArrayLike<number>, proportion: number): numb
 
 /**
  * The mean after replacing the `⌊n · proportion⌋` smallest and largest
- * values with the nearest value kept, as SciPy's `mstats.winsorize`.
+ * values with the nearest value kept, as SciPy's `mstats.winsorize`. `NaN` if
+ * any value is.
  *
  * @example
  * ```ts
@@ -992,7 +995,8 @@ export const trimmedMean = (values: ArrayLike<number>, proportion: number): numb
  * @since 0.3.0
  */
 export const winsorizedMean = (values: ArrayLike<number>, proportion: number): number => {
-  const sorted = Kernel.sortedNaNFirst(values);
+  if (Kernel.hasNaN(values)) return Number.NaN;
+  const sorted = Kernel.sortedCopy(values);
   const firstCount = sorted.length;
   const secondCount = cut(firstCount, proportion);
   const lo = sorted[secondCount] ?? Number.NaN;

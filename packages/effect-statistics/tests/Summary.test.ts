@@ -7,7 +7,14 @@ import * as Schema from "effect/Schema";
 import * as Linalg from "../src/Linalg.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary.json" with { type: "json" };
-import { between, extremeSample, literal, sample, withPermutation } from "./helpers/arbitraries.ts";
+import {
+  between,
+  extremeSample,
+  literal,
+  oneOf,
+  sample,
+  withPermutation,
+} from "./helpers/arbitraries.ts";
 import { seeded } from "./helpers/source.ts";
 
 const samples: Record<string, ReadonlyArray<number>> = fixtures.samples;
@@ -170,6 +177,47 @@ describe("Summary", () => {
     },
     { arbitrary: { seed: 170, runs: 300 } },
   );
+
+  it.prop(
+    "the mean of a finite sample is finite and within it, even where its sum overflows",
+    {
+      xs: Arbitrary.array(
+        oneOf([
+          Arbitrary.map(between(-1, 1), (value) => value * Number.MAX_VALUE),
+          literal([Number.MAX_VALUE, -Number.MAX_VALUE, 1e308, 1]),
+        ]),
+        { minLength: 1, maxLength: 40 },
+      ),
+      cut: between(0, 1),
+      weight: literal([0.5, 1, 1e10]),
+    },
+    ({ cut, weight, xs }) => {
+      const scale = Math.max(...Array.map(xs, Math.abs));
+      const split = Math.round(cut * xs.length);
+      const weights = Array.map(xs, (_, index) => weight * (1 + (index % 3)));
+      const check = (actual: number, expected: number) => {
+        assert.isTrue(Number.isFinite(actual));
+        // The expected mean is of the sample over 1024, so compare there.
+        assert.isAtMost(Math.abs(actual / 1024 - expected), (1e-14 * scale) / 1024);
+      };
+      const small = Array.map(xs, (value) => value / 1024);
+      check(Summary.mean(xs), Summary.mean(small));
+      check(Summary.moments(xs).mean, Summary.mean(small));
+      check(Summary.mean(xs, weights), Summary.mean(small, weights));
+      const parts = Summary.combine(
+        Summary.moments(xs.slice(0, split)),
+        Summary.moments(xs.slice(split)),
+      );
+      check(parts.mean, Summary.mean(small));
+    },
+    { arbitrary: { seed: 175, runs: 300 } },
+  );
+
+  it("identical values near the largest double have no variance", () => {
+    const moments = Summary.moments([1e308, 1e308, 1e308]);
+    assert.strictEqual(moments.mean, 1e308);
+    assert.strictEqual(moments.m2, 0);
+  });
 
   it.prop(
     "ranks, frequencies and the ECDF account for every observation once",

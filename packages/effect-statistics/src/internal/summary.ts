@@ -49,14 +49,32 @@ const shiftedSum = (xs: Float64Array, shift: number): number => {
 };
 
 /**
- * The mean, corrected by a second pass over the deviations from the first. An
- * infinite first mean is kept: its deviations would turn it into `NaN`.
+ * The mean for when the usual sums aren't finite. Every double times 2⁻¹⁰²⁴ is
+ * below 1, so finite samples can't overflow, while an infinity stays one.
  */
+const rescaledMean = (xs: Float64Array, total: number, weights?: Float64Array): number => {
+  const shiftedMean = (shift: number): number => {
+    let sum = 0;
+    for (let row = 0; row < xs.length; row++) {
+      const weight = weights === undefined ? 1 : weights[row]!;
+      if (weight !== 0) sum += weight * (xs[row]! * 2 ** -1024 - shift);
+    }
+    return sum / total;
+  };
+  const first = shiftedMean(0);
+  if (!Number.isFinite(first)) return first;
+  // In two steps, as 2¹⁰²⁴ overflows; rounding can take the largest double past itself.
+  const centre = (first + shiftedMean(first)) * 2 ** 512 * 2 ** 512;
+  return Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, centre));
+};
+
+/** The mean, corrected by a second pass over the deviations from the first. */
 export const mean = (xs: Float64Array): number => {
   const count = xs.length;
   if (count === 0) return Number.NaN;
   const first = shiftedSum(xs, 0) / count;
-  return Number.isFinite(first) ? first + shiftedSum(xs, first) / count : first;
+  const centre = first + shiftedSum(xs, first) / count;
+  return Number.isFinite(centre) ? centre : rescaledMean(xs, count);
 };
 
 /**
@@ -110,15 +128,17 @@ const unweighted = (xs: Float64Array): Accumulated => {
     const nan = Number.NaN;
     return { count: 0, weight: 0, weight2: 0, mean: nan, m2: 0, m3: 0, m4: 0 };
   }
-  const shift = shiftedSum(xs, 0) / count;
+  const first = shiftedSum(xs, 0) / count;
+  const shift = Number.isFinite(first) ? first : rescaledMean(xs, count);
   const [s1, s2, s3, s4] = powerSums(xs, shift);
   const delta = s1 / count;
   const delta2 = delta * delta;
+  const centre = shift + delta;
   return {
     count,
     weight: count,
     weight2: count,
-    mean: Number.isFinite(shift) ? shift + delta : shift,
+    mean: Number.isFinite(centre) ? centre : rescaledMean(xs, count),
     m2: s2 - s1 * delta,
     m3: s3 - 3 * delta * s2 + 2 * count * delta2 * delta,
     m4: s4 - 4 * delta * s3 + 6 * delta2 * s2 - 3 * count * delta2 * delta2,
@@ -141,13 +161,17 @@ const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
     weight2 += value * value;
     sum += value * values[row]!;
   }
-  let centre = weight > 0 ? sum / weight : Number.NaN;
+  const first = weight > 0 ? sum / weight : Number.NaN;
   let correction = 0;
   for (let row = 0; row < valuesLength; row++) {
     const value = weights[row]!;
-    if (value !== 0) correction += value * (values[row]! - centre);
+    if (value !== 0) correction += value * (values[row]! - first);
   }
-  if (Number.isFinite(centre)) centre += correction / weight;
+  let centre = first + correction / weight;
+  // Weights that overflow leave nothing to divide by.
+  if (!Number.isFinite(centre) && weight < Infinity) {
+    centre = rescaledMean(values, weight, weights);
+  }
   let m2 = 0;
   let m3 = 0;
   let m4 = 0;
@@ -178,9 +202,11 @@ export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
   const nb = right.weight;
   const delta = right.mean - left.mean;
   const d2 = delta * delta;
-  // Infinite means add up like infinite observations: `delta` could be `NaN`.
-  const isFinite = Number.isFinite(left.mean) && Number.isFinite(right.mean);
-  const centre = isFinite ? left.mean + (delta * nb) / sum : left.mean + right.mean;
+  const shifted = left.mean + (delta * nb) / sum;
+  // `delta` overflows between means of large magnitude, and is `NaN` between equal infinities.
+  const centre = Number.isFinite(shifted)
+    ? shifted
+    : left.mean * (na / sum) + right.mean * (nb / sum);
   const m2 = left.m2 + right.m2 + (d2 * na * nb) / sum;
   const m3 =
     left.m3 +
