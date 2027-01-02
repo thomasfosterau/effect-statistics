@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as InterceptLogit from "../src/internal/interceptLogit.ts";
 
-/** Repeated rows, several trials, two factors, and a row with no level of the first. */
+/** Repeated rows, several trials and two factors. */
 const model: InterceptLogit.Model = {
   predictors: Float64Array.of(1, 0.5, 1, -1, 1, 0.5, 1, 2, 1, 0.5),
   n: 5,
@@ -10,7 +10,7 @@ const model: InterceptLogit.Model = {
   successes: [3, 0, 1, 2, 4],
   trials: [5, 1, 1, 6, 4],
   factors: [
-    { index: [0, 1, 0, -1, 0], start: 4, levels: 2 },
+    { index: [0, 1, 0, 1, 0], start: 4, levels: 2 },
     { index: [2, 0, 2, 1, 1], start: 6, levels: 3 },
   ],
   priorSd: 1.5,

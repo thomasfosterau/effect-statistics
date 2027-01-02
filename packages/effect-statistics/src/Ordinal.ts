@@ -100,11 +100,7 @@ export const fit = (
   const { rows, cols } = design;
   require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
   const categories = options.categories ?? Codes.countOf(responses);
-  require(Codes.within(
-    responses,
-    0,
-    categories,
-  ), `categories must be integers in [0, ${categories})`);
+  require(Codes.within(responses, categories), `categories must be integers in [0, ${categories})`);
   require(categories >= 2, "needs at least two categories");
   const weights = Float64Array.from({ length: rows }, (_, row) => options.weights?.[row] ?? 1);
   require(options.weights === undefined ||

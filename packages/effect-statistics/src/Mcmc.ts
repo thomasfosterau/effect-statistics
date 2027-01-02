@@ -266,7 +266,7 @@ export const slice = (
  */
 export interface RandomIntercept {
   readonly name: string;
-  /** Each observation's level, an integer from 0. A negative level contributes no effect. */
+  /** Each observation's level, an integer from 0. */
   readonly levels: ArrayLike<number>;
   /** How many levels. Default one more than the largest. */
   readonly count?: number;
@@ -298,10 +298,10 @@ const interceptsOf = (
   const [, factors] = Array.mapAccum(random, first, (start, randomIntercept) => {
     require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
     const levels = randomIntercept.count ?? Math.max(1, Codes.countOf(randomIntercept.levels));
-    require(Codes.areLevels(
+    require(Codes.within(
       randomIntercept.levels,
       levels,
-    ), `${randomIntercept.name}'s levels must be integers below ${levels}`);
+    ), `${randomIntercept.name}'s levels must be integers in [0, ${levels})`);
     return [start + levels, { index: Int32Array.from(randomIntercept.levels), levels, start }];
   });
   return factors;

@@ -123,7 +123,6 @@ const assemble = (data: Data, theta: Float64Array) => {
   for (let row = 0; row < count; row++) {
     positions(data.factors, row, at);
     for (let index = 0; index < width; index++) {
-      if (at[index]! < 0) continue;
       const sa = slot[at[index]!]!;
       const va = zLambdaResult[row * width + index]!;
       vty[sa] = vty[sa]! + va * data.y[row]!;
@@ -131,7 +130,6 @@ const assemble = (data: Data, theta: Float64Array) => {
         vtx[sa * columns + column] =
           vtx[sa * columns + column]! + va * data.x[row * columns + column]!;
       for (let other = 0; other < width; other++) {
-        if (at[other]! < 0) continue;
         const sb = slot[at[other]!]!;
         const product = va * zLambdaResult[row * width + other]!;
         if (sa < q1 && sb < q1) {
