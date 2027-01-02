@@ -24,8 +24,16 @@ export default defineConfig({
     // `effect-tsgo patch --oxlint` (the `prepare` script) so that
     // `@effect/tsgo`'s `effecttsgo/*` rules run too.
     extends: [recommended, effect.configs.recommended],
-    plugins: ["typescript", "unicorn", "oxc", "import", "vitest"],
-    options: { typeAware: true, typeCheck: true },
+    plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "vitest", "jsdoc"],
+    categories: { correctness: "error", suspicious: "error", perf: "error" },
+    options: { typeAware: true, typeCheck: true, denyWarnings: true },
+    rules: {
+      "jsdoc/check-tag-names": ["error", { definedTags: ["since", "category"] }],
+      // `_` is the conventional name for an ignored parameter, nested or not.
+      "eslint/no-shadow": ["error", { allow: ["_"] }],
+      // `_tag` is Effect's discriminant.
+      "eslint/no-underscore-dangle": ["error", { allow: ["_tag"] }],
+    },
     overrides: [
       {
         // `Linalg.make`, `Draws.make` and the tape's `make` allocate plain
@@ -77,6 +85,9 @@ export default defineConfig({
           // Typed arrays sort natively in place, several times faster than a
           // copying `Array.sort` with a comparator.
           "effect/prefer-array-sort": "off",
+          // Every sort here is of a copy its function has just made, so
+          // `toSorted` would only copy it again.
+          "unicorn/no-array-sort": "off",
         },
       },
       {
@@ -89,10 +100,12 @@ export default defineConfig({
       {
         files: ["**/tests/**"],
         rules: {
+          // A helper only one test uses reads best inside that test.
+          "unicorn/consistent-function-scoping": "off",
           // Count the `assert*` helpers tests share as assertions.
           "vitest/expect-expect": [
-            "warn",
-            { assertFunctionNames: ["assert", "assert.*", "assert*"] },
+            "error",
+            { assertFunctionNames: ["assert", "assert.*", "assert*", "expect"] },
           ],
         },
       },

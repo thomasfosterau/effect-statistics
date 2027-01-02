@@ -23,7 +23,10 @@ describe("Draws", () => {
         Array.map(fixture.chains, (chain) => [chain]),
       );
       const [source] = Draws.summarise(chains);
-      if (source === undefined) return assert.fail("no summary");
+      if (source === undefined) {
+        assert.fail("no summary");
+        return;
+      }
       assertRelative(source.mean, fixture.mean, 1e-12, `${fixture.name} mean`);
       assertRelative(source.standardDeviation, fixture.sd, 1e-12, `${fixture.name} sd`);
       assertRelative(source.q5, fixture.q5, 1e-12, `${fixture.name} q5`);

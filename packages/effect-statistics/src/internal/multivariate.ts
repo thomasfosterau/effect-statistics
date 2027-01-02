@@ -29,7 +29,7 @@ export const loadingsAt = (
       scaled[index * parameters + other] =
         singular[index * parameters + other]! / Math.sqrt(psi[index]! * psi[other]!);
   const eigen = Linalg.symmetricEigen(scaled, parameters);
-  const values = Float64Array.from(eigen.values).reverse();
+  const values = eigen.values.toReversed();
   const loadings = new Float64Array(parameters * position);
   for (let index = 0; index < position; index++) {
     const column = parameters - 1 - index;

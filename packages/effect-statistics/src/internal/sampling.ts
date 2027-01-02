@@ -20,17 +20,19 @@ const ZIGGURAT_R = 3.6541528853610088;
 const ZIGGURAT_V = 0.00492867323399;
 const LAYERS = 256;
 
+/** The normal density, unnormalised. */
+const kernel = (statistic: number): number => Math.exp(-0.5 * statistic * statistic);
+
 /** The ziggurat's layer edges `x` (`x[0]` the base layer's equivalent width) and `f = φ(x)` unnormalised. */
 const zigguratTables = () => {
   const design = new Float64Array(LAYERS + 1);
   const frequencies = new Float64Array(LAYERS + 1);
-  const density = (statistic: number) => Math.exp(-0.5 * statistic * statistic);
-  design[0] = ZIGGURAT_V / density(ZIGGURAT_R);
+  design[0] = ZIGGURAT_V / kernel(ZIGGURAT_R);
   design[1] = ZIGGURAT_R;
   for (let row = 1; row < LAYERS - 1; row++)
-    design[row + 1] = Math.sqrt(-2 * Math.log(ZIGGURAT_V / design[row]! + density(design[row]!)));
+    design[row + 1] = Math.sqrt(-2 * Math.log(ZIGGURAT_V / design[row]! + kernel(design[row]!)));
   design[LAYERS] = 0;
-  for (let row = 0; row <= LAYERS; row++) frequencies[row] = density(design[row]!);
+  for (let row = 0; row <= LAYERS; row++) frequencies[row] = kernel(design[row]!);
   return { x: design, f: frequencies };
 };
 const { x: ZX, f: ZF } = zigguratTables();
@@ -359,7 +361,7 @@ export const aliasTable = (weights: ArrayLike<number>, total: number): AliasTabl
     probability[less] = scaled[less]!;
     alias[less] = more;
     scaled[more] = scaled[more]! + scaled[less]! - 1;
-    if (scaled[more]! < 1) small[spread++] = more;
+    if (scaled[more] < 1) small[spread++] = more;
     else large[level++] = more;
   }
   while (level > 0) probability[large[--level]!] = 1;

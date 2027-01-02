@@ -73,9 +73,9 @@ const assertClose = (actual: number, expected: number, tolerance: number, label:
   assert.isAtMost(relative(actual, expected), tolerance, `${label}: ${actual} vs ${expected}`);
 
 const assertMoment = (actual: number, expected: Raw, tolerance: number, label: string) => {
-  const value = fixtureValue(expected);
-  if (Option.isNone(value)) return;
-  const valueValue = value.value;
+  const parsed = fixtureValue(expected);
+  if (Option.isNone(parsed)) return;
+  const valueValue = parsed.value;
   if (Number.isFinite(valueValue)) {
     assert.isAtMost(
       Math.abs(actual - valueValue),
@@ -109,7 +109,10 @@ const simpson = (
 describe("Distribution families (long tail)", () => {
   it("match SciPy on every family, tails included", () =>
     Array.forEach(fixtures, (fixture) => {
-      if (!isFamily(fixture.name)) return assert.fail(`unknown family ${fixture.name}`);
+      if (!isFamily(fixture.name)) {
+        assert.fail(`unknown family ${fixture.name}`);
+        return;
+      }
       const univariate = constructors[fixture.name](fixture.params);
       const label = `${fixture.name}(${fixture.params.join(", ")})`;
       assertMoment(univariate.mean, fixture.mean, 1e-12, `${label} mean`);

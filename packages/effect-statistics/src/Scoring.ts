@@ -10,7 +10,7 @@ import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Special from "./internal/special.ts";
 
-const mean = (xs: ReadonlyArray<number>): number =>
+const average = (xs: ReadonlyArray<number>): number =>
   Array.reduce(xs, 0, (total, value) => total + value) / xs.length;
 
 const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
@@ -33,7 +33,7 @@ const pairs = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>) =>
  * @since 0.2.0
  */
 export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(
+  average(
     Array.map(
       pairs(probabilities, outcomes),
       ([parameters, response]) => (parameters - response) ** 2,
@@ -55,7 +55,7 @@ export const brier = (probabilities: ArrayLike<number>, outcomes: ArrayLike<numb
  * @since 0.2.0
  */
 export const logScore = (probabilities: ArrayLike<number>, outcomes: ArrayLike<number>): number =>
-  mean(
+  average(
     Array.map(
       pairs(probabilities, outcomes),
       ([parameters, response]) => -Math.log(response === 1 ? parameters : 1 - parameters),
@@ -106,7 +106,9 @@ export const crpsDraws = (draws: ArrayLike<number>, outcome: number): number => 
     0,
     (total, value, index) => total + (2 * index + 1 - count) * value,
   );
-  return mean(Array.map(sorted, (value) => Math.abs(value - outcome))) - spread / (count * count);
+  return (
+    average(Array.map(sorted, (value) => Math.abs(value - outcome))) - spread / (count * count)
+  );
 };
 
 /**
@@ -175,8 +177,8 @@ export const calibration = (
       lower: index / bins,
       upper: (index + 1) / bins,
       count: inBin.length,
-      meanForecast: mean(Array.map(inBin, ([parameters]) => parameters)),
-      observedRate: mean(Array.map(inBin, ([, response]) => response)),
+      meanForecast: average(Array.map(inBin, ([parameters]) => parameters)),
+      observedRate: average(Array.map(inBin, ([, response]) => response)),
     };
   });
 };
