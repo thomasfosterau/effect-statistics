@@ -652,18 +652,14 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
   require(Number.isFinite(location), "StudentT", `location must be finite, got ${location}`);
   require(isPositive(scale), "StudentT", `scale must be finite and > 0, got ${scale}`);
   const half = df / 2;
-  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2), by Stirling's series when ν is large.
-  const logGammaRatio =
-    half >= 15
-      ? half * Special.log1pmx(0.5 / half) +
-        0.5 * Math.log(half) +
-        Special.stirlerr(half + 0.5) -
-        Special.stirlerr(half)
-      : Special.logGamma(half + 0.5) - Special.logGamma(half);
+  // ln Γ((ν + 1) / 2) − ln Γ(ν / 2).
+  const logGammaRatio = Special.logGammaHalfStep(half) + 0.5 * Math.log(half);
   const logNormaliser = logGammaRatio - 0.5 * Math.log(df * Math.PI) - Math.log(scale);
   /** `P(T > t)` for the standard t, `t ≥ 0`. */
   const upperTail = (statistic: number): number => {
     const t2 = statistic * statistic;
+    if (df / t2 < Special.BETA_LEADING_ONLY)
+      return 0.5 * Special.betaILeading(half, 0.5, Math.log(df) - 2 * Math.log(statistic));
     return t2 < df
       ? 0.5 * Special.betaIComplement(0.5, half, t2 / (df + t2), df / (df + t2))
       : 0.5 * Special.betaI(half, 0.5, df / (df + t2), t2 / (df + t2));
@@ -673,9 +669,13 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
   const upperQuantileByBeta = (correlation: number): number => {
     if (correlation > 0.25) {
       const response = Special.betaIInverse(0.5, half, 1 - 2 * correlation, 2 * correlation);
-      return Math.sqrt((df * response) / (1 - response));
+      if (response <= 0.5) return Math.sqrt((df * response) / (1 - response));
     }
     const value = Special.betaIInverse(half, 0.5, 2 * correlation, 1 - 2 * correlation);
+    if (value < Special.BETA_LEADING_ONLY) {
+      const logValue = Special.logBetaIInverseLeading(half, 0.5, 2 * correlation);
+      return Math.exp((Math.log(df) - logValue) / 2);
+    }
     return Math.sqrt((df * (1 - value)) / value);
   };
   /** The standard `t > 0` with `P(T > t) = r`, for `r ≤ ½`. */
@@ -711,7 +711,11 @@ export const studentT = (df: number, location = 0, scale = 1): Univariate => {
         Math.sqrt((2 * Sampling.standardGamma(source, half)) / df),
     logDensity: (value) => {
       const quotient = (value - location) / scale;
-      return logNormaliser - ((df + 1) / 2) * Math.log1p((quotient * quotient) / df);
+      const square = (quotient * quotient) / df;
+      const logarithm = Number.isFinite(square)
+        ? Math.log1p(square)
+        : 2 * Math.log(Math.abs(quotient)) - Math.log(df);
+      return logNormaliser - ((df + 1) / 2) * logarithm;
     },
     cdf: (value) => {
       const quotient = (value - location) / scale;
@@ -999,16 +1003,76 @@ const log1pOver = (xi: number, weight: number): number =>
 const expm1Over = (xi: number, variance: number): number =>
   xi === 0 ? variance : Math.expm1(xi * variance) / xi;
 
-/** `Γ(1 + k·t)` for `k = 1 … 4`: the raw moments of the Weibull and GEV. */
-const gammaPowers = (statistic: number) =>
-  [1, 2, 3, 4].map((component) => Math.exp(Special.logGamma(1 + component * statistic)));
+// ζ(2), ζ(3), …: over `n`, the coefficients of `ln Γ(1 − s) = γs + Σ ζ(n) sⁿ / n`.
+const ZETA = [
+  1.6449340668482264, 1.2020569031595942, 1.0823232337111381, 1.03692775514337, 1.017343061984449,
+  1.0083492773819227, 1.0040773561979444, 1.0020083928260821, 1.0009945751278182,
+  1.0004941886041194, 1.000246086553308, 1.0001227133475785, 1.0000612481350586, 1.000030588236307,
+  1.0000152822594086, 1.0000076371976379, 1.000003817293265, 1.0000019082127165, 1.0000009539620338,
+  1.0000004769329869, 1.0000002384505027, 1.000000119219926, 1.000000059608189, 1.0000000298035034,
+  1.0000000149015549, 1.0000000074507118, 1.000000003725334, 1.0000000018626598,
+] as const;
 
-/** Skewness and excess kurtosis from the first four raw moments `m`. */
-const standardised = ([m1 = 0, m2 = 0, m3 = 0, m4 = 0]: ReadonlyArray<number>) => {
-  const difference = m2 - m1 * m1;
+/** `K(t)`, then the second, third and fourth of the differences below. */
+type Differences = readonly [first: number, second: number, third: number, fourth: number];
+
+/**
+ * `K(t)` and its second, third and fourth differences `K(2t) − 2K(t)`,
+ * `K(3t) − 3K(2t) + 3K(t)` and `K(4t) − 4K(3t) + 6K(2t) − 4K(t)`, for
+ * `K(s) = ln Γ(1 − s)`. They are of order `t`, `t²`, `t³` and `t⁴`, which
+ * subtracting would lose for small `t`, so there they are summed as series.
+ */
+const logGammaDifferences = (shape: number): Differences => {
+  if (Math.abs(shape) > 1 / 16) {
+    const at = (multiple: number) => Special.logGamma(1 - multiple * shape);
+    return [
+      at(1),
+      at(2) - 2 * at(1),
+      at(3) - 3 * at(2) + 3 * at(1),
+      at(4) - 4 * at(3) + 6 * at(2) - 4 * at(1),
+    ];
+  }
+  const start: Differences = [EULER * shape, 0, 0, 0];
+  return Array.reduce(ZETA, start, ([first, second, third, fourth], zeta, index): Differences => {
+    const power = index + 2;
+    const term = (zeta * shape ** power) / power;
+    return [
+      first + term,
+      second + term * (2 ** power - 2),
+      third + term * (3 ** power - 3 * 2 ** power + 3),
+      fourth + term * (4 ** power - 4 * 3 ** power + 6 * 2 ** power - 4),
+    ];
+  });
+};
+
+/**
+ * The moments of `(e^{tG} − 1) / t` for a standard Gumbel `G`: the standard
+ * GEV with shape `t`, and through `e^{−G/k}` the Weibull with shape `k`.
+ * They tend to `G`'s as `t` tends to 0, without losing digits. A moment that
+ * doesn't exist (the `k`th, for `kt ≥ 1`) is meaningless.
+ */
+const gumbelPowerMoments = (tailShape: number) => {
+  // Nearer 0 than this the moments no longer change, but its powers would underflow.
+  const shape = Math.sign(tailShape) * Math.max(Math.abs(tailShape), 1e-20);
+  const [first, second, third, fourth] = logGammaDifferences(shape);
+  // With `W = e^{tG}` and `m` its mean, `E W² / m² = 1 + u`, `E W³ / m³ = (1 + u)³(1 + v)` and
+  // `E W⁴ / m⁴ = (1 + u)⁶(1 + v)⁴(1 + w)`, for `u`, `v` and `w` of order `t²`, `t³` and `t⁴`.
+  // The central moments are expanded in them, so that no leading terms are left to cancel.
+  const square = Math.expm1(second);
+  const cubic = Math.expm1(third);
+  const quartic = Math.expm1(fourth);
+  const cube = (1 + square) ** 3;
+  const thirdMoment = square * square * (3 + square) + cubic * cube;
+  const excess =
+    cube * cube * (1 + cubic) ** 4 * quartic +
+    square ** 3 * (16 + square * (15 + square * (6 + square))) +
+    4 * cubic * cube * square * (3 + square * (3 + square)) +
+    (cube * cubic) ** 2 * (6 + cubic * (4 + cubic));
   return {
-    skewness: (m3 - 3 * m1 * m2 + 2 * m1 ** 3) / difference ** 1.5,
-    kurtosis: (m4 - 4 * m1 * m3 + 6 * m1 * m1 * m2 - 3 * m1 ** 4) / (difference * difference) - 3,
+    mean: Math.expm1(first) / shape,
+    variance: Math.exp(2 * first) * (square / (shape * shape)),
+    skewness: (Math.sign(shape) * thirdMoment) / square ** 1.5,
+    kurtosis: excess / (square * square),
   };
 };
 
@@ -1031,18 +1095,18 @@ const standardised = ([m1 = 0, m2 = 0, m3 = 0, m4 = 0]: ReadonlyArray<number>) =
 export const weibull = (shape: number, scale = 1): Univariate => {
   require(isPositive(shape), "Weibull", `shape must be finite and > 0, got ${shape}`);
   require(isPositive(scale), "Weibull", `scale must be finite and > 0, got ${scale}`);
-  const gammaPowersValue = gammaPowers(1 / shape);
-  const [g1 = 0, g2 = 0] = gammaPowersValue;
+  const moments = gumbelPowerMoments(-1 / shape);
   const power = (value: number) => (value / scale) ** shape;
   return univariate({
     tag: "Weibull",
     discrete: false,
     support: [0, Infinity],
-    mean: scale * g1,
-    variance: scale * scale * (g2 - g1 * g1),
+    mean: scale * Math.exp(Special.logGamma(1 + 1 / shape)),
+    variance: (scale / shape) ** 2 * moments.variance,
     median: scale * Math.LN2 ** (1 / shape),
     mode: shape > 1 ? scale * ((shape - 1) / shape) ** (1 / shape) : 0,
-    ...standardised(gammaPowersValue),
+    skewness: -moments.skewness,
+    kurtosis: moments.kurtosis,
     entropy: EULER * (1 - 1 / shape) + Math.log(scale / shape) + 1,
     sample: (source) => scale * (-Math.log(1 - source.nextDouble())) ** (1 / shape),
     logDensity: (value) =>
@@ -1110,13 +1174,6 @@ export const gumbel = (location = 0, scale = 1): Univariate => {
   return univariate(gumbelSpec("Gumbel", location, scale));
 };
 
-/** The GEV's log density, handling the end of its support. */
-const gevLogDensity = (shape: number, scale: number, statistic: number): number => {
-  if (statistic <= 0) return shape > -1 ? -Infinity : shape === -1 ? -Math.log(scale) : Infinity;
-  const quotient = Math.log(statistic) / shape;
-  return -Math.log(scale) - (1 + shape) * quotient - Math.exp(-quotient);
-};
-
 /**
  * The generalised extreme value distribution with shape `ξ`: `P(X ≤ x) =
  * exp(−(1 + ξz)^{−1/ξ})` for `z = (x − μ)/σ`. Fréchet for `ξ > 0`, Gumbel
@@ -1142,30 +1199,33 @@ export const generalisedExtremeValue = (shape: number, location = 0, scale = 1):
   require(Number.isFinite(shape), tag, `shape must be finite, got ${shape}`);
   requireLocationScale(tag, location, scale);
   if (shape === 0) return univariate(gumbelSpec(tag, location, scale));
-  const thunk = (value: number) => 1 + (shape * (value - location)) / scale;
-  // −ln P(X ≤ x) = (1 + ξz)^{−1/ξ}.
-  const minusLogCdf = (value: number) =>
-    thunk(value) <= 0 ? (shape > 0 ? Infinity : 0) : thunk(value) ** (-1 / shape);
+  // −ln(−ln P(X ≤ x)) = ln(1 + ξz) / ξ, infinite at the end of the support.
+  const reduced = (value: number) => {
+    const quotient = (value - location) / scale;
+    return shape * quotient <= -1 ? -Infinity / shape : log1pOver(shape, quotient);
+  };
+  const minusLogCdf = (value: number) => Math.exp(-reduced(value));
   const level = (minusLogP: number) => location + scale * expm1Over(shape, -Math.log(minusLogP));
-  const gammaPowersValue = gammaPowers(-shape);
-  const [g1 = 0, g2 = 0] = gammaPowersValue;
-  const moments = standardised(gammaPowersValue);
+  const moments = gumbelPowerMoments(shape);
   const bound = location - scale / shape;
   return univariate({
     tag,
     discrete: false,
     support: shape > 0 ? [bound, Infinity] : [-Infinity, bound],
-    mean:
-      shape < 1 ? location + (scale * Math.expm1(Special.logGamma(1 - shape))) / shape : Infinity,
-    variance: shape < 0.5 ? (scale / shape) ** 2 * (g2 - g1 * g1) : Infinity,
+    mean: shape < 1 ? location + scale * moments.mean : Infinity,
+    variance: shape < 0.5 ? scale * scale * moments.variance : Infinity,
     median: level(Math.LN2),
     mode: location + scale * expm1Over(shape, -Math.log1p(shape)),
-    // X is μ + (σ/ξ)(W − 1) for W = T^{−ξ}, T exponential, whose raw moments are Γ(1 − kξ).
-    skewness: shape < 1 / 3 ? Math.sign(shape) * moments.skewness : Number.NaN,
+    skewness: shape < 1 / 3 ? moments.skewness : Number.NaN,
     kurtosis: shape < 0.25 ? moments.kurtosis : Number.NaN,
     entropy: Math.log(scale) + EULER * (1 + shape) + 1,
     sample: (source) => level(-Math.log(1 - source.nextDouble())),
-    logDensity: (value) => gevLogDensity(shape, scale, thunk(value)),
+    logDensity: (value) => {
+      const response = reduced(value);
+      if (Number.isFinite(response))
+        return -Math.log(scale) - (1 + shape) * response - Math.exp(-response);
+      return shape > -1 ? -Infinity : shape === -1 ? -Math.log(scale) : Infinity;
+    },
     cdf: (value) => Math.exp(-minusLogCdf(value)),
     survival: (value) => -Math.expm1(-minusLogCdf(value)),
     quantile: (probability) => level(-Math.log(probability)),
@@ -1396,6 +1456,34 @@ export const chiSquared = (component: number): Univariate => {
   return univariate(gammaSpec("ChiSquared", component / 2, 2));
 };
 
+// Asymptotic series in `1 / k`, highest degree first and with exact coefficients, of the chi's
+// `(1 − 2σ²) k` and `kurtosis · k²`, which cancel to rounding error when `k` is large.
+const CHI_ASYMPTOTIC = 40;
+const CHI_SPREAD = [
+  1.7680587768554688, -3.360687255859375, -0.31524658203125, 0.5791015625, 0.103515625, -0.1796875,
+  -0.078125, 0.125, 0.25,
+] as const;
+const CHI_KURTOSIS = [
+  120.62816619873047, -230.01937866210938, -12.92266845703125, 23.9501953125, 2.197265625,
+  -3.8671875, -0.703125, 1.125, 0.75,
+] as const;
+
+/** The chi's first four moments. */
+const chiMoments = (component: number) => {
+  // ln(μ² / k).
+  const logRatio = 2 * Special.logGammaHalfStep(component / 2);
+  const mean = Math.sqrt(component) * Math.exp(logRatio / 2);
+  const variance = -component * Math.expm1(logRatio);
+  const sd = Math.sqrt(variance);
+  const isLarge = component >= CHI_ASYMPTOTIC;
+  const spread = isLarge ? Special.horner(1 / component, CHI_SPREAD) / component : 1 - 2 * variance;
+  const skewness = (mean * spread) / sd ** 3;
+  const kurtosis = isLarge
+    ? Special.horner(1 / component, CHI_KURTOSIS) / component / component
+    : (2 * (1 - mean * sd * skewness - variance)) / variance;
+  return { mean, variance, skewness, kurtosis };
+};
+
 /**
  * The chi distribution with `component` degrees of freedom: the length of a vector
  * of `component` standard normals (Rayleigh at `k = 2`, Maxwell at `k = 3`).
@@ -1417,21 +1505,13 @@ export const chi = (component: number): Univariate => {
     component,
   ), "Chi", `degrees of freedom must be finite and > 0, got ${component}`);
   const half = component / 2;
-  const mean =
-    Math.SQRT2 * Math.exp(Special.logGamma((component + 1) / 2) - Special.logGamma(half));
-  const variance = component - mean * mean;
-  const sd = Math.sqrt(variance);
-  const skewness = (mean * (1 - 2 * variance)) / sd ** 3;
   const base = (1 - half) * Math.LN2 - Special.logGamma(half);
   return univariate({
     tag: "Chi",
     discrete: false,
     support: [0, Infinity],
-    mean,
-    variance,
+    ...chiMoments(component),
     mode: component >= 1 ? Math.sqrt(component - 1) : 0,
-    skewness,
-    kurtosis: (2 * (1 - mean * sd * skewness - variance)) / variance,
     entropy:
       Special.logGamma(half) +
       0.5 * (component - Math.LN2 - (component - 1) * Special.digamma(half)),
@@ -1509,19 +1589,25 @@ export const inverseGamma = (shape: number, scale = 1): Univariate => {
 };
 
 /**
- * `y / (1 − y)` for `y = I⁻¹(a, b; p)`, taken from whichever end of the beta
- * is nearer so that neither tail loses digits.
+ * `scale · y / (1 − y)` for `y = I⁻¹(a, b; p)`, taken from whichever end of the
+ * beta is nearer so that neither tail loses digits, and through logarithms
+ * where `y` or `1 − y` is too small for a double but the quantile may not be.
  */
 const betaPrimeQuantile = (
   first: number,
   second: number,
+  scale: number,
   probability: number,
   quantile: number,
 ): number => {
   const response = Special.betaIInverse(first, second, probability, quantile);
-  if (response <= 0.5) return response / (1 - response);
+  if (response < Special.BETA_LEADING_ONLY)
+    return Math.exp(Math.log(scale) + Special.logBetaIInverseLeading(first, second, probability));
+  if (response <= 0.5) return scale * (response / (1 - response));
   const complement = Special.betaIInverse(second, first, quantile, probability);
-  return (1 - complement) / complement;
+  return complement < Special.BETA_LEADING_ONLY
+    ? Math.exp(Math.log(scale) - Special.logBetaIInverseLeading(second, first, quantile))
+    : scale * ((1 - complement) / complement);
 };
 
 const betaPrimeSpec = (tag: string, first: number, second: number, scale: number): Spec => {
@@ -1574,8 +1660,8 @@ const betaPrimeSpec = (tag: string, first: number, second: number, scale: number
     cdf: (value) => Special.betaI(first, second, ...fraction(value)),
     survival: (value) => Special.betaIComplement(first, second, ...fraction(value)),
     quantile: (probability) =>
-      scale * betaPrimeQuantile(first, second, probability, 1 - probability),
-    inverseSurvival: (quantile) => scale * betaPrimeQuantile(first, second, 1 - quantile, quantile),
+      betaPrimeQuantile(first, second, scale, probability, 1 - probability),
+    inverseSurvival: (quantile) => betaPrimeQuantile(first, second, scale, 1 - quantile, quantile),
   };
 };
 

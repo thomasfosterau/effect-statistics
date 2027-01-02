@@ -43,7 +43,7 @@ const lanczos = (value: number): number => {
  * The Stirling correction `ln Γ(z) − ((z − ½) ln z − z + ln √(2π))`, which
  * tends to `1 / (12z)`.
  */
-export const stirlerr = (zScore: number): number => {
+const stirlerr = (zScore: number): number => {
   if (zScore >= 15) {
     const quotient = 1 / zScore;
     const r2 = quotient * quotient;
@@ -283,11 +283,70 @@ const gammaContinuedFraction = (amount: number, value: number): number => {
   return Math.exp(logGammaPrefix(amount, value)) * step;
 };
 
+/**
+ * `ln Γ(h + ½) − ln Γ(h) − ½ ln h`, which tends to `−1 / (8h)`, to full
+ * precision: by Stirling's series, after raising a small `h` by recurrence.
+ */
+export const logGammaHalfStep = (half: number): number => {
+  let raised = half;
+  let sum = 0;
+  // The step from `h` to `h + 1` is ½ ln((h + ½)² / (h(h + 1))).
+  for (; raised < 15; raised++) sum -= 0.5 * Math.log1p(0.25 / (raised * (raised + 1)));
+  return sum + raised * log1pmx(0.5 / raised) + stirlerr(raised + 0.5) - stirlerr(raised);
+};
+
+// Temme's uniform expansion (DLMF 8.12.7): the coefficients of `a⁻ᵏ` as Taylor
+// series in `η`, constant term last. Cut off for `a ≥ TEMME_SHAPE` and
+// `|x − a| ≤ TEMME_RANGE · a`, where what is left out is below an ulp.
+const TEMME_SHAPE = 1e5;
+const TEMME_RANGE = 0.1;
+const TEMME_C0 = [
+  -1.7665952736826078e-7, 8.296711340953087e-7, -0.00000185406221071516, -0.0000021854485106799924,
+  0.00003919263178522438, -0.0001787551440329218, 0.0003527336860670194, 0.0011574074074074073,
+  -0.014814814814814815, 0.08333333333333333, -0.3333333333333333,
+] as const;
+const TEMME_C1 = [
+  -0.000018098550334489977, -4.018775720164609e-7, 0.00020576131687242798, -0.0009902263374485596,
+  0.0026455026455026454, -0.003472222222222222, -0.001851851851851852,
+] as const;
+const TEMME_C2 = [
+  0.0000020093878600823047, 0.0007716049382716049, -0.0026813271604938273, 0.004133597883597883,
+] as const;
+const TEMME_C3 = 0.0006494341563786008;
+
+/** A polynomial, highest degree first. */
+export const horner = (value: number, code: ReadonlyArray<number>): number => {
+  let sum = 0;
+  for (let row = 0; row < code.length; row++) sum = sum * value + code[row]!;
+  return sum;
+};
+
+const isTemme = (amount: number, value: number): boolean =>
+  amount >= TEMME_SHAPE && Math.abs(value - amount) <= TEMME_RANGE * amount;
+
+/** `P(a, x)` for `x < a`, or `Q(a, x)` above: the tail on the side of `x`, in a fixed number of terms. */
+const gammaTemmeTail = (amount: number, value: number): number => {
+  const deviance = bd0(amount, value);
+  const sign = value < amount ? -1 : 1;
+  const eta = sign * Math.sqrt((2 * deviance) / amount);
+  const series =
+    horner(eta, TEMME_C0) +
+    (horner(eta, TEMME_C1) + (horner(eta, TEMME_C2) + TEMME_C3 / amount) / amount) / amount;
+  return (
+    0.5 * erfc(Math.sqrt(deviance)) +
+    (sign * Math.exp(-deviance) * series) / (SQRT_2PI * Math.sqrt(amount))
+  );
+};
+
 /** The regularised lower incomplete gamma function `P(a, x)`. */
 export const gammaP = (amount: number, value: number): number => {
   if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 0;
   if (value === Infinity) return 1;
+  if (isTemme(amount, value)) {
+    const tail = gammaTemmeTail(amount, value);
+    return value < amount ? tail : 1 - tail;
+  }
   return value < amount + 1
     ? gammaSeries(amount, value)
     : 1 - gammaContinuedFraction(amount, value);
@@ -298,6 +357,10 @@ export const gammaQ = (amount: number, value: number): number => {
   if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 1;
   if (value === Infinity) return 0;
+  if (isTemme(amount, value)) {
+    const tail = gammaTemmeTail(amount, value);
+    return value < amount ? 1 - tail : tail;
+  }
   return value < amount + 1
     ? 1 - gammaSeries(amount, value)
     : gammaContinuedFraction(amount, value);
@@ -313,10 +376,6 @@ export const gammaPInverse = (
   if (Number.isNaN(amount) || Number.isNaN(probability)) return Number.NaN;
   if (probability <= 0) return 0;
   if (difference <= 0) return Infinity;
-  const lnGammaA = logGammaOfShape(amount);
-  const a1 = amount - 1;
-  const lna1 = amount > 1 ? Math.log(a1) : 0;
-  const afac = amount > 1 ? Math.exp(a1 * (lna1 - 1) - lnGammaA) : 0;
   let value: number;
   if (amount > 1) {
     const zScore = roughNormalQuantile(probability, difference);
@@ -327,16 +386,15 @@ export const gammaPInverse = (
       probability < statistic
         ? (probability / statistic) ** (1 / amount)
         : 1 - Math.log(difference / (1 - statistic));
+    // The leading term, `x^a / Γ(a + 1) = p`, is exact here, where `1 / x` overflows below.
+    if (value < FPMIN) return Math.exp((Math.log(probability) + logGamma(amount + 1)) / amount);
   }
   for (let column = 0; column < 100; column++) {
     if (value <= 0) return 0;
     // Work on whichever tail is smaller, so the error is relative to it.
     const err =
       probability < 0.5 ? gammaP(amount, value) - probability : difference - gammaQ(amount, value);
-    const density =
-      amount > 1
-        ? afac * Math.exp(-(value - a1) + a1 * (Math.log(value) - lna1))
-        : Math.exp(-value + a1 * Math.log(value) - lnGammaA);
+    const density = Math.exp(logGammaPrefix(amount, value)) / value;
     if (density === 0) break;
     const quotient = err / density;
     const step = quotient / (1 - 0.5 * Math.min(1, quotient * ((amount - 1) / value - 1)));
@@ -439,9 +497,31 @@ export const betaIInverse = (
   if (probability <= 0) return 0;
   if (difference <= 0) return 1;
   // Solve the smaller tail: I_x(a, b) = p or, by symmetry, I_{1−x}(b, a) = q.
-  if (probability > 0.5) return 1 - betaIInverseLower(second, first, difference, probability);
+  if (probability > 0.5) {
+    const complement = betaIInverseLower(second, first, difference, probability);
+    // This close to 1 it has lost digits of `x`, which `p` still has unless `q` is tiny.
+    if (complement < 0.999 || difference < 0.01) return 1 - complement;
+  }
   return betaIInverseLower(first, second, probability, difference);
 };
+
+/**
+ * `ln x` for the leading term of `I_x(a, b) = p`, `x^a / (a B(a, b)) = p`. It
+ * is all there is for an `x` too small for a double, and otherwise a bound on
+ * the root: from below when `b ≥ 1`, from above when `b ≤ 1`.
+ */
+export const logBetaIInverseLeading = (
+  first: number,
+  second: number,
+  probability: number,
+): number => (Math.log(probability) + Math.log(first) + logBetaOfShape(first, second)) / first;
+
+/** `I_x(a, b)` by its leading term, given `ln x`, for an `x` too small for a double. */
+export const betaILeading = (first: number, second: number, logValue: number): number =>
+  Math.exp(first * logValue - Math.log(first) - logBetaOfShape(first, second));
+
+/** Below this, `x` is subnormal or nearly so, and the leading term is exact. */
+export const BETA_LEADING_ONLY = FPMIN;
 
 // fallow-ignore-next-line complexity -- Numerical Recipes' invbetai with a bisection safeguard
 const betaIInverseLower = (
@@ -452,6 +532,8 @@ const betaIInverseLower = (
 ): number => {
   const a1 = first - 1;
   const b1 = second - 1;
+  const leading = Math.exp(logBetaIInverseLeading(first, second, probability));
+  if (leading < BETA_LEADING_ONLY) return leading;
   let value: number;
   if (first >= 1 && second >= 1) {
     const zScore = roughNormalQuantile(probability, quantile);
@@ -460,7 +542,7 @@ const betaIInverseLower = (
     const difference =
       (zScore * Math.sqrt(al + quotient)) / quotient -
       (1 / (2 * second - 1) - 1 / (2 * first - 1)) * (al + 5 / 6 - 2 / (3 * quotient));
-    value = first / (first + second * Math.exp(2 * difference));
+    value = Math.max(leading, first / (first + second * Math.exp(2 * difference)));
   } else {
     const lna = Math.log(first / (first + second));
     const lnb = Math.log(second / (first + second));
@@ -468,22 +550,25 @@ const betaIInverseLower = (
     const secondQuotient = Math.exp(second * lnb) / second;
     const sum = firstQuotient + secondQuotient;
     value =
-      probability < firstQuotient / sum
-        ? (first * sum * probability) ** (1 / first)
-        : 1 - (second * sum * quantile) ** (1 / second);
+      probability < firstQuotient / sum ? leading : 1 - (second * sum * quantile) ** (1 / second);
   }
   if (!(value > 0 && value < 1)) value = 0.5;
   const lnBeta = logBetaOfShape(first, second);
   let lo = 0;
   let hi = 1;
   for (let column = 0; column < 200; column++) {
-    const err = betaI(first, second, value) - probability;
+    const reached = betaI(first, second, value);
+    const err = reached - probability;
     if (err === 0) return value;
     if (err < 0) lo = value;
     else hi = value;
     const density = Math.exp(a1 * Math.log(value) + b1 * Math.log1p(-value) - lnBeta);
     let next: number;
-    if (density > 0 && Number.isFinite(density)) {
+    if (reached < 0.5 * probability || reached > 2 * probability) {
+      // Far from a tail's root Halley's steps are tiny. Newton's on `ln I` in `ln x`, nearly a
+      // straight line there, lands close to it. It is NaN, so bisects, if `reached` underflowed.
+      next = value * Math.exp((reached / (density * value)) * Math.log(probability / reached));
+    } else if (density > 0 && Number.isFinite(density)) {
       const quotient = err / density;
       const step = quotient / (1 - 0.5 * Math.min(1, quotient * (a1 / value - b1 / (1 - value))));
       if (Math.abs(step) <= EPS * 4 * value) return value - step;
@@ -497,7 +582,7 @@ const betaIInverseLower = (
     }
     value = next;
   }
-  return value;
+  return Number.NaN;
 };
 
 // Horner's rule at fixed degrees, unrolled: a loop over the coefficients

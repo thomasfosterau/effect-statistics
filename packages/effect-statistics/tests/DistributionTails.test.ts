@@ -1,0 +1,256 @@
+/** Heavy tails, tail shapes close to their limit, and very large shapes. Reference values are mpmath's, at 50 digits or more. */
+import { assert, describe, it } from "@effect/vitest";
+import * as Array from "effect/Array";
+import * as Distribution from "../src/Distribution.ts";
+import * as Special from "../src/Special.ts";
+
+const assertRelative = (actual: number, expected: number, tolerance: number, label: string) =>
+  assert.closeTo(actual, expected, tolerance * Math.abs(expected), label);
+
+/** Shape, mean, variance, skewness and excess kurtosis. */
+type Moments = readonly [number, number, number, number, number];
+
+const gevMoments: ReadonlyArray<Moments> = [
+  [1e-17, 0.5772156649015329, 1.6449340668482264, 1.1395470994046488, 2.4000000000000004],
+  [1e-8, 0.5772156747920929, 1.6449341098789998, 1.139547159070774, 2.400000289176899],
+  [-1e-8, 0.577215655010973, 1.6449340238174552, 1.1395470397385257, 2.3999997108231317],
+  [1e-5, 0.577225555552235, 1.6449770987923724, 1.1396067667567902, 2.400289192145678],
+  [0.001, 0.5782056293586479, 1.6492488890051689, 1.1455260279346362, 2.429070973712183],
+  [0.01, 0.5871979644107792, 1.6891637935470623, 1.2004785197625563, 2.7051349783718046],
+  [-0.01, 0.5674148808493963, 1.6030491620026113, 1.0810737598072662, 2.1254458865865713],
+  [0.07, 0.6512583376861224, 2.014291106435993, 1.6330233967022596, 5.498421218860487],
+  [0.2, 0.8211485686265169, 3.3440355622978815, 3.535071604621395, 45.091512125815775],
+  [-0.2, 0.40915628800119697, 1.1057494495779332, 0.25410960370674746, -0.1197099362177982],
+];
+
+const weibullMoments: ReadonlyArray<Moments> = [
+  [100000000, 0.9999999942278435, 1.6449340238174553e-16, -1.1395470397385257, 2.3999997108231317],
+  [100000, 0.9999942279422557, 1.6448910372477482e-10, -1.1394874345084645, 2.399710838377529],
+  [10000, 0.9999422883231625, 1.6445038762822376e-8, -1.1389505609250348, 2.3971097566600896],
+  [1000, 0.9994237724845955, 1.640642681484991e-6, -1.1335927306601352, 2.371234264109682],
+  [100, 0.9943258511915061, 0.00016030491620026111, -1.0810737598072662, 2.1254458865865713],
+  [15, 0.9656640581309746, 0.006236809688850442, -0.7873654487194687, 0.9973335881277778],
+  [2, 0.886226925452758, 0.2146018366025517, 0.6311106578189372, 0.24508930068763807],
+  [0.5, 2, 20, 6.618761213399377, 84.72],
+];
+
+const chiMoments: ReadonlyArray<Moments> = [
+  [1, 0.7978845608028654, 0.3633802276324187, 0.995271746431156, 0.8691773036059741],
+  [2, 1.2533141373155003, 0.4292036732051034, 0.6311106578189372, 0.24508930068763807],
+  [10, 3.084327759799864, 0.4869222701279531, 0.23742881429010143, 0.008520286211761737],
+  [49, 6.96437913268813, 0.49742329617813336, 0.10230284732823428, 0.0003217967226419108],
+  [100, 9.975031639551052, 0.4987437899554739, 0.07115252023141572, 7.611758446649681e-5],
+  [1e4, 99.9975000312539, 0.49998749937503906, 0.00707150975304685, 7.50112492964883e-9],
+  [1e6, 999.9997500000312, 0.4999998749999375, 0.0007071072231282803, 7.500011249992969e-13],
+  [1e12, 999999.99999975, 0.499999999999875, 7.071067811869895e-7, 7.50000000001125e-25],
+];
+
+/** `a`, `x`, and the tail of Gamma(a) on the side of `x`: `P(a, x)` below `a`, `Q(a, x)` from it. */
+const gammaTails: ReadonlyArray<readonly [number, number, number]> = [
+  [100000, 93675.44467966324, 3.932625047958639e-93],
+  [100000, 98418.8611699158, 2.510055744605881e-7],
+  [100000, 99834.17015950078, 0.30026589903936657],
+  [100000, 99996.83772233983, 0.4964311060432285],
+  [100000, 100000, 0.4995794778896348],
+  [100000, 100094.86832980505, 0.3817228057318999],
+  [100000, 100948.68329805051, 0.001387513680833018],
+  [100000, 106324.55532033676, 8.644924638428654e-86],
+  [100000, 90000.01, 1.98045829269264e-235],
+  [100000, 109990.00000000001, 6.594734663042182e-206],
+  [100000, 89000, 1.9914234652538268e-286],
+  [100000, 111000.00000000001, 1.3112853826475942e-247],
+  [1000000, 980000, 1.8371857329071327e-90],
+  [1000000, 995000, 2.749580359270071e-7],
+  [1000000, 999475.6, 0.300084205178797],
+  [1000000, 999990, 0.4961436048322731],
+  [1000000, 1000000, 0.4998670192391274],
+  [1000000, 1000300, 0.38197289661199185],
+  [1000000, 1003000, 0.0013617406462175915],
+  [1000000, 1020000, 3.8098103227133604e-88],
+  [1000000000, 999983417.0159501, 0.3000028354096738],
+  [1000000000, 1000009486.8329805, 0.3820849194530736],
+  [1000000000, 999841886.1169916, 2.862756601805267e-7],
+  [1000000000000, 999999475600, 0.3000002622910991],
+  [1000000000000, 999995000000, 2.866396783250204e-7],
+  [1000000000000, 1000003000000, 0.0013499098499169014],
+  [1000000000000000, 999999983417016, 0.30000018147087076],
+  [1000000000000000, 999999841886117, 2.866511961616137e-7],
+  [1000000000000000, 1000000094868329.8, 0.0013498984130716981],
+];
+
+const assertMoments = (
+  make: (shape: number) => Distribution.Univariate,
+  rows: ReadonlyArray<Moments>,
+) =>
+  Array.forEach(rows, ([shape, mean, variance, skewness, kurtosis]) => {
+    const univariate = make(shape);
+    assertRelative(univariate.mean, mean, 1e-13, `mean at ${shape}`);
+    assertRelative(univariate.variance, variance, 1e-12, `variance at ${shape}`);
+    assertRelative(univariate.skewness, skewness, 1e-11, `skewness at ${shape}`);
+    assertRelative(univariate.kurtosis, kurtosis, 1e-10, `kurtosis at ${shape}`);
+  });
+
+describe("a tail shape close to 0", () => {
+  it("keeps the GEV's moments", () =>
+    assertMoments((shape) => Distribution.generalisedExtremeValue(shape), gevMoments));
+
+  it("keeps the moments of a Weibull with a large shape", () =>
+    assertMoments((shape) => Distribution.weibull(shape), weibullMoments));
+
+  it("takes the GEV to the Gumbel", () => {
+    const gumbel = Distribution.gumbel(2, 3);
+    Array.forEach([1e-9, -1e-9, 1e-15, -1e-15, 1e-17, 1e-200], (shape) => {
+      const gev = Distribution.generalisedExtremeValue(shape, 2, 3);
+      // The first-order difference in the shape is at most x² / 2 or so here.
+      const tolerance = 100 * Math.abs(shape) + 1e-14;
+      Array.forEach([-3, 0, 2, 5, 20], (value) => {
+        assertRelative(gev.cdf(value), gumbel.cdf(value), tolerance, `cdf(${value})`);
+        assertRelative(gev.survival(value), gumbel.survival(value), tolerance, `sf(${value})`);
+        assertRelative(gev.density(value), gumbel.density(value), tolerance, `pdf(${value})`);
+      });
+      assertRelative(gev.variance, gumbel.variance, tolerance, "variance");
+      assertRelative(gev.skewness, gumbel.skewness, tolerance, "skewness");
+      assertRelative(gev.kurtosis, gumbel.kurtosis, tolerance, "kurtosis");
+    });
+  });
+});
+
+it("the chi keeps its moments with many degrees of freedom", () =>
+  assertMoments((df) => Distribution.chi(df), chiMoments));
+
+describe("far tails with few degrees of freedom", () => {
+  it("quantiles too small for a double are 0, and too large are Infinity", () => {
+    assert.strictEqual(Distribution.beta(0.1, 1).quantile(1e-50), 0);
+    assert.strictEqual(Distribution.f(2, 0.2).inverseSurvival(1e-50), Infinity);
+    assert.strictEqual(Distribution.f(0.2, 2).quantile(1e-50), 0);
+  });
+
+  it("Student-t quantiles and survival invert each other where t² overflows", () =>
+    Array.forEach(
+      [
+        [0.1, 1e-20, 1.6044257056665287e196],
+        [0.5, 1e-100, 1.02849115631634e199],
+      ] as const,
+      ([df, probability, expected]) => {
+        const studentT = Distribution.studentT(df);
+        const quantile = studentT.inverseSurvival(probability);
+        assertRelative(quantile, expected, 1e-12, `quantile at ${df}`);
+        assertRelative(studentT.quantile(probability), -expected, 1e-12, `lower at ${df}`);
+        assertRelative(studentT.survival(quantile), probability, 1e-12, `survival at ${df}`);
+        // P(T > t) is proportional to t^−ν, so the density is ν P / t.
+        assertRelative(
+          studentT.logDensity(quantile),
+          Math.log((df * probability) / quantile),
+          1e-12,
+          `density at ${df}`,
+        );
+      },
+    ));
+
+  it("an F quantile is right where its beta variable underflows but it doesn't", () =>
+    // 1 − I_x(1, b) = (1 − x)^b, so with d1 = 2 the quantile is (q^(−2/d2) − 1) d2 / 2.
+    assertRelative(Distribution.f(2, 0.02).inverseSurvival(1e-3) / 1e298, 1, 1e-11, "upper tail"));
+});
+
+describe("beta quantiles", () => {
+  it("match the closed form p^(1/a) of beta(a, 1) at any shape and probability", () =>
+    Array.forEach([0.05, 0.5, 3, 118, 130, 150, 2022, 1e5], (shape) =>
+      Array.forEach([0.6, 1e-3, 1e-14, 1e-20, 1e-100, 1e-300], (probability) => {
+        const expected = probability ** (1 / shape);
+        assertRelative(
+          Distribution.beta(shape, 1).quantile(probability),
+          expected,
+          1e-12,
+          `beta(${shape}, 1) at ${probability}`,
+        );
+      }),
+    ));
+
+  it("match the closed form of F(2, d2) in a far tail", () =>
+    assertRelative(
+      Distribution.f(2, 300).inverseSurvival(1e-20),
+      150 * Math.expm1(-Math.log(1e-20) / 150),
+      1e-12,
+      "F(2, 300)",
+    ));
+
+  it("keep a small root at a probability above a half", () =>
+    assertRelative(Distribution.beta(0.01, 1).quantile(0.6), 0.6 ** 100, 1e-12, "beta(0.01, 1)"));
+
+  it("settle on the root from a start on either side of it", () =>
+    Array.forEach(
+      [
+        [26898.9901156845, 84.49453844626481, 9.167398282184033e-300],
+        [2816.4383688115895, 92.1914717011739, 1.4358783445135991e-299],
+        [0.7, 8, 0.6],
+      ] as const,
+      ([first, second, probability]) =>
+        assertRelative(
+          Special.betaI(first, second, Special.betaIInverse(first, second, probability)),
+          probability,
+          1e-9,
+          `beta(${first}, ${second})`,
+        ),
+    ));
+
+  it("are 1 where the root rounds to 1", () =>
+    assert.closeTo(Distribution.beta(89_876, 0.0139).quantile(0.42), 1, 1e-15));
+});
+
+it("gamma quantiles too small to invert reach the smallest doubles without NaN", () =>
+  // P(a, x) tends to x^a / Γ(a + 1).
+  Array.forEach([0.0618, 0.05, 0.01], (shape) =>
+    assert.approximately(
+      Distribution.gamma(shape).quantile(1e-20),
+      Math.exp((Math.log(1e-20) + Special.logGamma(shape + 1)) / shape),
+      1e-320,
+    ),
+  ));
+
+describe("gamma with a very large shape", () => {
+  it("has the right tails near its mean", () =>
+    Array.forEach(gammaTails, ([shape, value, expected]) => {
+      const gamma = Distribution.gamma(shape);
+      const [near, far] =
+        value < shape
+          ? [gamma.cdf(value), gamma.survival(value)]
+          : [gamma.survival(value), gamma.cdf(value)];
+      assertRelative(near, expected, 1e-12, `gamma(${shape}) at ${value}`);
+      assertRelative(far, 1 - expected, 1e-12, `gamma(${shape}) at ${value}, other tail`);
+    }));
+
+  it("agrees with the series and continued fraction where the expansion takes over", () =>
+    // Either side of the shape at which the method changes, and of the range of x.
+    Array.forEach([0.9, 0.99, 1, 1.01, 1.1], (ratio) => {
+      const tail = (shape: number, value: number) =>
+        Math.log(ratio < 1 ? Special.gammaP(shape, value) : Special.gammaQ(shape, value));
+      const shape = 1e5;
+      const step = 1e-9;
+      assertRelative(
+        tail(shape * (1 - step), shape * (1 - step) * ratio),
+        tail(shape, shape * ratio),
+        1e-8,
+        `shape at ${ratio}`,
+      );
+      assertRelative(
+        tail(shape, shape * ratio * (1 - step)),
+        tail(shape, shape * ratio * (1 + step)),
+        1e-6,
+        `x at ${ratio}`,
+      );
+    }));
+
+  it("has quantiles that invert its CDF", () =>
+    Array.forEach([1e6, 1e9, 1e12], (shape) =>
+      Array.forEach([1e-10, 0.1, 0.5, 0.9], (probability) => {
+        // A neighbouring double moves the CDF by up to about √a ulps.
+        const tolerance = 1e-14 * Math.sqrt(shape) + 1e-12;
+        assertRelative(
+          Special.gammaP(shape, Special.gammaPInverse(shape, probability)),
+          probability,
+          tolerance,
+          `gamma(${shape}) at ${probability}`,
+        );
+      }),
+    ));
+});

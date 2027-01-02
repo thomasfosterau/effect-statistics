@@ -35,10 +35,9 @@ const slackAt = (univariate: Distribution.Univariate, point: number) =>
 
 /**
  * Families whose tails are accurate to about 1e-15 absolutely rather than relatively: the
- * von Mises CDF is a series, the triangular quantile is measured from the far bound, and the
- * beta quantile's search can stop early in a far tail when one shape is large.
+ * von Mises CDF is a series, and the triangular quantile is measured from the far bound.
  */
-const absolutelyAccurate = HashSet.make("VonMises", "Triangular", "Beta", "BetaPrime");
+const absolutelyAccurate = HashSet.make("VonMises", "Triangular");
 
 /**
  * `point` is where the increasing `reached` first gets to `target`: it has not
