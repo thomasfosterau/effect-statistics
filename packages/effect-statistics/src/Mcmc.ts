@@ -323,13 +323,12 @@ export const logistic = (
   require(responses.length === rows, `y needs ${rows} entries, got ${responses.length}`);
   const trials = Int32Array.from({ length: rows }, (_, row) => options.trials?.[row] ?? 1);
   const random = options.random ?? [];
-  const factors = random.reduce<ReadonlyArray<Kernel.Intercepts>>((acc, randomIntercept) => {
+  const [, factors] = Array.mapAccum(random, cols, (start, randomIntercept) => {
     require(randomIntercept.levels.length === rows, `${randomIntercept.name} needs ${rows} levels`);
     const index = Int32Array.from(randomIntercept.levels);
     const levels = randomIntercept.count ?? Math.max(0, ...index) + 1;
-    const last = acc[acc.length - 1];
-    return [...acc, { index, levels, start: last === undefined ? cols : last.start + last.levels }];
-  }, []);
+    return [start + levels, { index, levels, start }];
+  });
   const model: Kernel.Logistic = {
     x: design.data,
     n: rows,

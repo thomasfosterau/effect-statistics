@@ -164,7 +164,7 @@ export interface IntervalOptions {
 }
 
 /**
- * A bootstrap confidence interval from `replicates` around the statistic's
+ * A bootstrap confidence interval from the replicates `values` around the statistic's
  * `observed` value, as SciPy's `bootstrap` computes it: percentile, basic
  * (reflected percentile), or bias-corrected and accelerated, with linear
  * interpolation between order statistics. Join slices' replicates first.
@@ -180,7 +180,7 @@ export interface IntervalOptions {
  * @since 0.3.0
  */
 export const interval = (
-  replicates: ArrayLike<number>,
+  values: ArrayLike<number>,
   observed: number,
   method: IntervalMethod = { method: "percentile" },
   options: IntervalOptions = {},
@@ -188,7 +188,7 @@ export const interval = (
   const level = options.level ?? 0.95;
   const alternative = options.alternative ?? "twoSided";
   const alpha = alternative === "twoSided" ? (1 - level) / 2 : 1 - level;
-  const sorted = Summary.sortedNaNFirst(replicates);
+  const sorted = Summary.sortedNaNFirst(values);
   const at = (parameters: number) => Summary.quantileSorted(sorted, parameters, 7);
   const [p1, p2] =
     method.method === "bca"
@@ -203,12 +203,12 @@ export const interval = (
 };
 
 const bcaLevels = (
-  replicates: ArrayLike<number>,
+  values: ArrayLike<number>,
   observed: number,
   jackknifeValues: ArrayLike<number>,
   alpha: number,
 ): readonly [number, number] => {
-  const z0 = Special.normalQuantile(Kernel.fractionBelow(replicates, observed));
+  const z0 = Special.normalQuantile(Kernel.fractionBelow(values, observed));
   const accelerationValue = Kernel.acceleration(jackknifeValues);
   const adjusted = (value: number) =>
     Special.normalCdf(z0 + (z0 + value) / (1 - accelerationValue * (z0 + value)));

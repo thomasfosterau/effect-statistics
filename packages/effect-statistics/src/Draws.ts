@@ -406,10 +406,8 @@ const rhatOf = (halves: Kernel.Chains, normalised: Kernel.Chains): number =>
 
 /** The tail effective sample size from the chains and all their draws, sorted. */
 const essTailOf = (chains: Kernel.Chains, sorted: Float64Array): number => {
-  const essBelow = (probability: number) =>
-    Kernel.essBasic(
-      Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(sorted, probability))),
-    );
+  const essBelow = (level: number) =>
+    Kernel.essBasic(Kernel.split(Kernel.indicator(chains, Kernel.pooledQuantile(sorted, level))));
   return Math.min(essBelow(0.05), essBelow(0.95));
 };
 

@@ -280,8 +280,8 @@ const swapRows = (
  * the same single update as one row at a time.
  */
 const eliminate = (matrix: Float64Array, columns: number, inner: number, end: number): void => {
-  const pivotRow = inner * columns;
-  const pivot = matrix[pivotRow + inner]!;
+  const pivotStart = inner * columns;
+  const pivot = matrix[pivotStart + inner]!;
   let sum = inner + 1;
   for (; sum + 3 < columns; sum += 4) {
     const r0 = sum * columns;
@@ -293,7 +293,7 @@ const eliminate = (matrix: Float64Array, columns: number, inner: number, end: nu
     const f2 = (matrix[r2 + inner]! /= pivot);
     const f3 = (matrix[r3 + inner]! /= pivot);
     for (let column = inner + 1; column < end; column++) {
-      const value = matrix[pivotRow + column]!;
+      const value = matrix[pivotStart + column]!;
       matrix[r0 + column]! -= f0 * value;
       matrix[r1 + column]! -= f1 * value;
       matrix[r2 + column]! -= f2 * value;
@@ -304,7 +304,7 @@ const eliminate = (matrix: Float64Array, columns: number, inner: number, end: nu
     const product = sum * columns;
     const factor = (matrix[product + inner]! /= pivot);
     for (let column = inner + 1; column < end; column++)
-      matrix[product + column]! -= factor * matrix[pivotRow + column]!;
+      matrix[product + column]! -= factor * matrix[pivotStart + column]!;
   }
 };
 
@@ -1086,8 +1086,8 @@ const reflector = (
   vectors[at] = head;
   // The copy and `norm2`'s plain sum of squares in one pass.
   let squares = head * head;
-  for (let row = 1, from_ = from + stride; row < count; row++, from_ += stride) {
-    const xi = values[from_]!;
+  for (let row = 1, entry = from + stride; row < count; row++, entry += stride) {
+    const xi = values[entry]!;
     vectors[at + row] = xi;
     squares += xi * xi;
   }

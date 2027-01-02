@@ -159,7 +159,10 @@ describe("Matrix-variate distributions", () => {
         Array.forEach(entryMoments(lkj, 40_000, 15 + index), ({ mean, variance }, component) => {
           const row = Math.floor(component / dimension);
           const col = component % dimension;
-          if (row === col) return assert.strictEqual(mean, 1);
+          if (row === col) {
+            assert.strictEqual(mean, 1);
+            return;
+          }
           assert.isAtMost(Math.abs(mean), 5 * Math.sqrt(1 / (2 * sum + 1) / 40_000));
           assert.closeTo(variance, 1 / (2 * sum + 1), 0.05 / (2 * sum + 1), `r[${row}][${col}]`);
         });

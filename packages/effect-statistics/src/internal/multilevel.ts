@@ -338,7 +338,7 @@ export const adaptiveDeviance = (
 ): number => {
   const { n: count } = model.problem;
   const factor = model.factors[0]!;
-  const lambda = theta[0]!;
+  const scale = theta[0]!;
   const binary = Glm.isBinary(model.family, count, model.trials);
   const fixed = fixedPart(model, beta);
   const logLik = (row: number, eta: number) =>
@@ -365,7 +365,7 @@ export const adaptiveDeviance = (
       unattached += -2 * logLik(row, fixed[row]!);
       continue;
     }
-    const product = lambda * factor.z[row]!;
+    const product = scale * factor.z[row]!;
     const derivativeValue = model.problem.link.derivative(mode.eta[row]!);
     curvatureOf[level] =
       curvatureOf[level]! +
@@ -377,7 +377,7 @@ export const adaptiveDeviance = (
     const level = factor.index[row]!;
     if (level < 0) continue;
     const quotient = 1 / Math.sqrt(curvatureOf[level]!);
-    const product = lambda * factor.z[row]!;
+    const product = scale * factor.z[row]!;
     for (let inner = 0; inner < nodes.length; inner++) {
       const sum = mode.u[level]! + quotient * nodes[inner]!;
       gk[level * nodes.length + inner] =

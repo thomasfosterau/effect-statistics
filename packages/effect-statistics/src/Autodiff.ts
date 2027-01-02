@@ -666,7 +666,8 @@ export const multivariateNormalCholeskyLogDensity = (
       solved,
       solved.map((_, column) => at(index, column)),
     );
-    return [...solved, tape.div(tape.sub(residual, known), at(index, index))];
+    solved.push(tape.div(tape.sub(residual, known), at(index, index)));
+    return solved;
   }, []);
   const logDeterminant = tape.sum(vars.map((_, index) => tape.log(at(index, index))));
   return tape.addConstant(

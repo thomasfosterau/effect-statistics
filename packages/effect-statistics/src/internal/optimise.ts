@@ -190,9 +190,10 @@ export const nelderMead = (
   const count = x0.length;
   const simplex = globalThis.Array.from({ length: count + 1 }, (_, position) => {
     const singular = Float64Array.from(x0);
-    if (position > 0)
-      singular[position - 1] =
-        singular[position - 1]! === 0 ? 0.00025 : 1.05 * singular[position - 1]!;
+    if (position > 0) {
+      const value = singular[position - 1]!;
+      singular[position - 1] = value === 0 ? 0.00025 : 1.05 * value;
+    }
     return singular;
   });
   const values = Float64Array.from(simplex, (singular) => transform(singular));

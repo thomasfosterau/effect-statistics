@@ -607,6 +607,9 @@ export interface LinearFit extends LinearSummary {
   readonly fitted: Float64Array;
 }
 
+const singular = () =>
+  Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fitLinear" }));
+
 /**
  * Fits a linear mixed model with Gaussian errors, as lme4's `lmer`:
  * penalised least squares profiles out `β` and `σ`, and L-BFGS searches the
@@ -651,8 +654,6 @@ export const fitLinear = (
     factors.list,
     factors.q,
   );
-  const singular = () =>
-    Result.fail(new Linalg.SingularMatrixError({ operation: "Multilevel.fitLinear" }));
   if (Glm.rankDeficient(LinalgKernel.qrUpper(design.data, rows, cols), rows, cols))
     return singular();
   const deviance = (theta: Float64Array): number =>

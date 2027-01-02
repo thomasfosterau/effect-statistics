@@ -54,6 +54,8 @@ export interface Fit {
   readonly iterations: number;
 }
 
+const singular = () => new Linalg.SingularMatrixError({ operation: "QuantileRegression.fit" });
+
 /**
  * Fits the `tau` regression quantile exactly (Koenker and Bassett), by the
  * simplex method on the linear programme, as `rq(method = "br")`. When the
@@ -87,7 +89,6 @@ export const fit = (
       reason: `needs ${rows} responses, at least ${cols} rows and a tau in (0, 1)`,
     });
   }
-  const singular = () => new Linalg.SingularMatrixError({ operation: "QuantileRegression.fit" });
   const start = Result.match(Linalg.leastSquares(design, responses), {
     onFailure: () => new Float64Array(rows),
     onSuccess: (ls) => {

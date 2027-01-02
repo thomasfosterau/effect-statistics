@@ -150,3 +150,6 @@ vite.config.ts.timestamp-*
 .claude/worktrees/
 packages/*/results/
 .vitest/
+
+# Python bytecode (the peer benchmarks)
+__pycache__/

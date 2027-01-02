@@ -81,13 +81,12 @@ interface Halves {
 const isModule = (input: unknown): input is Module =>
   Predicate.isObject(input) && Predicate.hasProperty(input, "memory");
 
-/** A WebAssembly export that is a function; its signature is what `fft.wat` declares. */
-const isFunction = <F>(input: unknown): input is F => Predicate.isFunction(input);
-
-/** The export `name`, if it is a function. */
+/** The export `name`, if it is a function; its signature is what `fft.wat` declares. */
 const exported = <F>(module: Module, name: string): Option.Option<F> =>
-  Predicate.hasProperty(module, name) && isFunction<F>(module[name])
-    ? Option.some(module[name])
+  Predicate.hasProperty(module, name)
+    ? Option.liftPredicate(module[name], (input: unknown): input is F =>
+        Predicate.isFunction(input),
+      )
     : Option.none();
 
 /** The module's memory and functions, if it exports every one. */
@@ -245,10 +244,15 @@ export const plan = (size: number, fallback: Transform): Option.Option<Transform
             yi: Float64Array,
             by: number,
           ) => {
-            if (!locate(exports, made)) return fallback(xr, xi, yr, yi, by);
+            if (!locate(exports, made)) {
+              fallback(xr, xi, yr, yi, by);
+              return;
+            }
             const data = align(state.top);
-            if (!Load.reserve(exports.memory, data + 4 * stride))
-              return fallback(xr, xi, yr, yi, by);
+            if (!Load.reserve(exports.memory, data + 4 * stride)) {
+              fallback(xr, xi, yr, yi, by);
+              return;
+            }
             const f64 = new Float64Array(exports.memory.buffer);
             f64.set(xr, data / 8);
             f64.set(xi, (data + stride) / 8);

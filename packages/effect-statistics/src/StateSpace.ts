@@ -406,7 +406,7 @@ export interface Poll {
 }
 
 /**
- * An observation of a `localLevel` model's level, through `poll.house`'s
+ * An observation of a `localLevel` model's level, through `reading.house`'s
  * effect when given.
  *
  * @example
@@ -420,14 +420,14 @@ export interface Poll {
  * @category constructors
  * @since 0.2.0
  */
-export const poll = (model: Model, poll: Poll): Observation => {
+export const poll = (model: Model, reading: Poll): Observation => {
   const loading = new Float64Array(model.transition.rows);
   loading[0] = 1;
-  if (poll.house !== undefined) {
-    if (poll.house < 0 || poll.house + 1 >= loading.length) fail(`no house ${poll.house}`);
-    loading[poll.house + 1] = 1;
+  if (reading.house !== undefined) {
+    if (reading.house < 0 || reading.house + 1 >= loading.length) fail(`no house ${reading.house}`);
+    loading[reading.house + 1] = 1;
   }
-  return { step: poll.step, loading, value: poll.value, variance: poll.variance };
+  return { step: reading.step, loading, value: reading.value, variance: reading.variance };
 };
 
 /**
