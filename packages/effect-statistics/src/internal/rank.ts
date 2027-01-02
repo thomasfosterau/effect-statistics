@@ -1,4 +1,5 @@
 /** Ranks with ties, and sample autocorrelations. */
+import { hasNaN } from "./summary.ts";
 
 export type TieMethod = "average" | "min" | "max" | "dense" | "ordinal";
 
@@ -12,6 +13,7 @@ const order = (design: ArrayLike<number>): Int32Array => {
 // fallow-ignore-next-line complexity -- one pass over the sorted runs, with each tie rule inline
 export const ranks = (design: ArrayLike<number>, method: TieMethod): Float64Array => {
   const count = design.length;
+  if (hasNaN(design)) return new Float64Array(count).fill(Number.NaN);
   const sorted = order(design);
   const out = new Float64Array(count);
   let dense = 0;
