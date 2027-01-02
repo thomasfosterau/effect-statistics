@@ -321,9 +321,6 @@ export const horner = (value: number, code: ReadonlyArray<number>): number => {
   return sum;
 };
 
-const isTemme = (amount: number, value: number): boolean =>
-  amount >= TEMME_SHAPE && Math.abs(value - amount) <= TEMME_RANGE * amount;
-
 /** `P(a, x)` for `x < a`, or `Q(a, x)` above: the tail on the side of `x`, in a fixed number of terms. */
 const gammaTemmeTail = (amount: number, value: number): number => {
   const deviance = bd0(amount, value);
@@ -338,15 +335,27 @@ const gammaTemmeTail = (amount: number, value: number): number => {
   );
 };
 
+/**
+ * `P(a, x)` (`isLower`) or `Q(a, x)` for a large shape. Kept out of `gammaP`
+ * and `gammaQ`, which are small enough to inline without it.
+ */
+const gammaLargeShape = (amount: number, value: number, isLower: boolean): number => {
+  const isBelow = value < amount;
+  const tail =
+    Math.abs(value - amount) <= TEMME_RANGE * amount
+      ? gammaTemmeTail(amount, value)
+      : isBelow
+        ? gammaSeries(amount, value)
+        : gammaContinuedFraction(amount, value);
+  return isBelow === isLower ? tail : 1 - tail;
+};
+
 /** The regularised lower incomplete gamma function `P(a, x)`. */
 export const gammaP = (amount: number, value: number): number => {
   if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 0;
   if (value === Infinity) return 1;
-  if (isTemme(amount, value)) {
-    const tail = gammaTemmeTail(amount, value);
-    return value < amount ? tail : 1 - tail;
-  }
+  if (amount >= TEMME_SHAPE) return gammaLargeShape(amount, value, true);
   return value < amount + 1
     ? gammaSeries(amount, value)
     : 1 - gammaContinuedFraction(amount, value);
@@ -357,10 +366,7 @@ export const gammaQ = (amount: number, value: number): number => {
   if (Number.isNaN(amount) || Number.isNaN(value)) return Number.NaN;
   if (value <= 0) return 1;
   if (value === Infinity) return 0;
-  if (isTemme(amount, value)) {
-    const tail = gammaTemmeTail(amount, value);
-    return value < amount ? 1 - tail : tail;
-  }
+  if (amount >= TEMME_SHAPE) return gammaLargeShape(amount, value, false);
   return value < amount + 1
     ? 1 - gammaSeries(amount, value)
     : gammaContinuedFraction(amount, value);
