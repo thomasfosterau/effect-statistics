@@ -158,6 +158,27 @@ describe("Mrp", () => {
     );
   });
 
+  it("rakes rows of several trials as the respondents they stand for", () => {
+    const config: Mrp.Config = {
+      outcome: { column: "yes", trials: "asked" },
+      fixed: [],
+      random: ["state"],
+      method: { _tag: "mcmc", chains: 1, warmup: 5, draws: 5 },
+      raking: [{ column: "age", targets: [50, 50] }],
+      cells: { count: "n", area: "state" },
+    };
+    // 9 of 10 in one age group and 1 of 2 in the other, each half the population, and a row of nobody.
+    const run = assertSuccess(
+      Mrp.run(
+        config,
+        { yes: [9, 1, 0], asked: [10, 2, 0], age: [0, 1, 1], state: [0, 0, 0] },
+        { state: [0], n: [100] },
+        stream,
+      ),
+    );
+    assert.closeTo(run.estimates[0]?.direct ?? Number.NaN, (0.9 + 0.5) / 2, 1e-9);
+  });
+
   it("raking targets add weighted direct estimates", () => {
     const totals = Array.makeBy(5, (age) =>
       Array.reduce(Array.range(0, cells.n.length - 1), 0, (total, code) =>

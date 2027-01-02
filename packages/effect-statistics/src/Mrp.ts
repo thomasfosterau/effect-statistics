@@ -509,8 +509,10 @@ const directEstimates = (
   if (raking === undefined) return [];
   const columnOfResult = columnOf(sample, config.outcome.column, "sample");
   const count = columnOfResult.length;
+  const trials = trialsOf(config, sample, count);
+  // A row starts at the number of respondents it stands for, so the raked weights meet the targets.
   const weights = Survey.rake(
-    new Float64Array(count).fill(1),
+    trials,
     Array.map(raking, (result) => ({
       categories: columnOf(sample, result.column, "sample"),
       targets: result.targets,
@@ -518,18 +520,18 @@ const directEstimates = (
   );
   if (Result.isFailure(weights)) return [];
   const area = columnOf(sample, config.cells.area, "sample");
-  const trials = trialsOf(config, sample, count);
   return Array.makeBy(areas, (index) => {
-    const rows = Array.filter(Array.range(0, count - 1), (row) => area[row] === index);
-    const weight = Array.reduce(
-      rows,
-      0,
-      (total, row) => total + (weights.success[row] ?? 0) * (trials[row] ?? 1),
+    const rows = Array.filter(
+      Array.range(0, count - 1),
+      (row) => area[row] === index && (trials[row] ?? 0) > 0,
     );
+    const weight = Array.reduce(rows, 0, (total, row) => total + (weights.success[row] ?? 0));
     const yw = Array.reduce(
       rows,
       0,
-      (total, row) => total + (weights.success[row] ?? 0) * (columnOfResult[row] ?? 0),
+      (total, row) =>
+        total +
+        ((weights.success[row] ?? 0) * (columnOfResult[row] ?? 0)) / (trials[row] ?? Number.NaN),
     );
     return weight > 0 ? Option.some(yw / weight) : Option.none();
   });
