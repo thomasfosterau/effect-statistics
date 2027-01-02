@@ -74,7 +74,7 @@ jobs:
       - name: Julia
         if: ${{ !cancelled() }}
         run: |
-          cp tests/peers/Manifest.toml results/
+          cat tests/peers/Manifest.toml
           julia --project=tests/peers tests/peers/julia.jl > results/julia.json
       - name: Report
         if: ${{ !cancelled() }}
