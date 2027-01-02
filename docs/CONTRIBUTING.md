@@ -42,7 +42,7 @@ Every package must run on every runtime (Node, Bun, Deno, browsers, Cloudflare W
 
 ### Numerics
 
-- **Hot loops are plain code, in `src/internal/`.** Samplers and fills run once per draw, so they are loops over typed arrays with no per-element closure or allocation; `imperative-loops` and `avoid-non-null-assertion` are off there only (`vite.config.ts`). Public modules validate parameters and call the kernels.
+- **Hot loops are plain code, in `src/internal/`.** Samplers and fills run once per draw, so they are loops over typed arrays with no per-element closure or allocation; `imperative-loops` and `avoid-non-null-assertion` are off there only (`vite.config.ts`). Public modules validate parameters and call the kernels. The distribution families are the exception: each group is a module in `src/internal/distribution/`, constructors and their checks included, and `Distribution.ts` re-exports them.
 - **Randomness comes from a `Source`** (`{ nextDouble(): number }`): effect-ext's `Random` generators, or Effect's `Random` service through `Distribution.fromRandom`. Nothing here reads `Math.random`.
 - **Each sampler names its algorithm** in its doc comment, and its tests check moments (or frequencies) against the distribution's over many draws from a seeded source, plus the parameter edges where the algorithm changes.
 - **A parameter outside the domain throws a `ParameterError`** from the constructor: it is a defect in the caller, as a Rust panic is.
