@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
@@ -6,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Linalg from "../src/Linalg.ts";
 import * as Summary from "../src/Summary.ts";
 import fixtures from "./fixtures/summary.json" with { type: "json" };
-import { between, extremeSample, sample, withPermutation } from "./helpers/arbitraries.ts";
+import { between, extremeSample, literal, sample, withPermutation } from "./helpers/arbitraries.ts";
 import { seeded } from "./helpers/source.ts";
 
 const samples: Record<string, ReadonlyArray<number>> = fixtures.samples;
@@ -127,6 +128,47 @@ describe("Summary", () => {
       );
     },
     { arbitrary: { seed: 127, runs: 300 } },
+  );
+
+  it.prop(
+    "a sample that isn't finite has the mean its sum gives, and no variance, whole or in parts",
+    {
+      xs: sample(1, 40),
+      added: Arbitrary.array(literal([Infinity, -Infinity, Number.NaN]), {
+        minLength: 1,
+        maxLength: 3,
+      }),
+      at: between(0, 1),
+      cut: between(0, 1),
+      weight: between(0.5, 3),
+    },
+    ({ added, at, cut, weight, xs }) => {
+      const position = Math.round(at * xs.length);
+      const values = [...xs.slice(0, position), ...added, ...xs.slice(position)];
+      const split = Math.round(cut * values.length);
+      const expected = Array.reduce(values, 0, (total, value) => total + value);
+      const weights = Array.replicate(weight, values.length);
+      assert.deepStrictEqual(Summary.mean(values), expected);
+      assert.deepStrictEqual(Summary.mean(values, weights), expected);
+      Array.forEach(
+        [
+          Summary.moments(values),
+          Summary.moments(values, weights),
+          Summary.combine(
+            Summary.moments(values.slice(0, split)),
+            Summary.moments(values.slice(split)),
+          ),
+          Array.reduce(values, Summary.empty, (total, value) => Summary.add(total, value)),
+        ],
+        (moments) => {
+          assert.deepStrictEqual(moments.mean, expected);
+          assert.isNaN(moments.m2);
+          assert.isNaN(moments.m3);
+          assert.isNaN(moments.m4);
+        },
+      );
+    },
+    { arbitrary: { seed: 170, runs: 300 } },
   );
 
   it.prop(

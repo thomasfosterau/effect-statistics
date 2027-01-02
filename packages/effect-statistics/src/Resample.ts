@@ -168,6 +168,8 @@ export interface IntervalOptions {
  * `observed` value, as SciPy's `bootstrap` computes it: percentile, basic
  * (reflected percentile), or bias-corrected and accelerated, with linear
  * interpolation between order statistics. Join slices' replicates first.
+ * A `NaN` replicate makes the bounds `NaN`, except a one-sided interval's
+ * infinite one.
  *
  * @example
  * ```ts
@@ -188,8 +190,10 @@ export const interval = (
   const level = options.level ?? 0.95;
   const alternative = options.alternative ?? "twoSided";
   const alpha = alternative === "twoSided" ? (1 - level) / 2 : 1 - level;
-  const sorted = Summary.sortedNaNFirst(values);
-  const at = (parameters: number) => Summary.quantileSorted(sorted, parameters, 7);
+  const sorted = Summary.sortedCopy(values);
+  const hasNaN = Summary.hasNaN(values);
+  const at = (parameters: number) =>
+    hasNaN ? Number.NaN : Summary.quantileSorted(sorted, parameters, 7);
   const [p1, p2] =
     method.method === "bca"
       ? bcaLevels(sorted, observed, method.jackknife, alpha)

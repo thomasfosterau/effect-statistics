@@ -274,7 +274,8 @@ export const kurtosis = (match: Moments): number =>
   (match.weight * match.m4) / (match.m2 * match.m2) - 3;
 
 /**
- * The mean of `values`, optionally weighted.
+ * The mean of `values`, optionally weighted. A sample that holds an infinity
+ * has that infinity as its mean, or `NaN` if it holds both.
  *
  * @example
  * ```ts

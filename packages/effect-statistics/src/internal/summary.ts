@@ -48,12 +48,15 @@ const shiftedSum = (xs: Float64Array, shift: number): number => {
   return first + second + (third + dimensions);
 };
 
-/** The mean, corrected by a second pass over the deviations from the first. */
+/**
+ * The mean, corrected by a second pass over the deviations from the first. An
+ * infinite first mean is kept: its deviations would turn it into `NaN`.
+ */
 export const mean = (xs: Float64Array): number => {
   const count = xs.length;
   if (count === 0) return Number.NaN;
   const first = shiftedSum(xs, 0) / count;
-  return first + shiftedSum(xs, first) / count;
+  return Number.isFinite(first) ? first + shiftedSum(xs, first) / count : first;
 };
 
 /**
@@ -115,7 +118,7 @@ const unweighted = (xs: Float64Array): Accumulated => {
     count,
     weight: count,
     weight2: count,
-    mean: shift + delta,
+    mean: Number.isFinite(shift) ? shift + delta : shift,
     m2: s2 - s1 * delta,
     m3: s3 - 3 * delta * s2 + 2 * count * delta2 * delta,
     m4: s4 - 4 * delta * s3 + 6 * delta2 * s2 - 3 * count * delta2 * delta2,
@@ -144,7 +147,7 @@ const weighted = (values: Float64Array, weights: Float64Array): Accumulated => {
     const value = weights[row]!;
     if (value !== 0) correction += value * (values[row]! - centre);
   }
-  if (weight > 0) centre += correction / weight;
+  if (Number.isFinite(centre)) centre += correction / weight;
   let m2 = 0;
   let m3 = 0;
   let m4 = 0;
@@ -175,7 +178,9 @@ export const combine = (left: Accumulated, right: Accumulated): Accumulated => {
   const nb = right.weight;
   const delta = right.mean - left.mean;
   const d2 = delta * delta;
-  const centre = left.mean + (delta * nb) / sum;
+  // Infinite means add up like infinite observations: `delta` could be `NaN`.
+  const isFinite = Number.isFinite(left.mean) && Number.isFinite(right.mean);
+  const centre = isFinite ? left.mean + (delta * nb) / sum : left.mean + right.mean;
   const m2 = left.m2 + right.m2 + (d2 * na * nb) / sum;
   const m3 =
     left.m3 +

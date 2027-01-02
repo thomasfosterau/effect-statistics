@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Array from "effect/Array";
+import * as Schema from "effect/Schema";
 import * as Resample from "../src/Resample.ts";
 import fx from "./fixtures/resample.json" with { type: "json" };
 import { seeded } from "./helpers/source.ts";
@@ -47,6 +48,27 @@ describe("bootstrap intervals", () => {
       assertClose(greater.lower, current.greater, 1e-12, `${name} one-sided`);
       assert.strictEqual(greater.upper, Number.POSITIVE_INFINITY);
     }));
+
+  it.prop(
+    "a NaN replicate makes every bound computed from the replicates NaN",
+    {
+      before: Schema.Array(Schema.Finite),
+      after: Schema.Array(Schema.Finite),
+      level: Schema.Literals([0.5, 0.95]),
+      method: Schema.Literals(["percentile", "basic", "bca"]),
+    },
+    ({ after, before, level, method: name }) => {
+      const replicates = [...before, Number.NaN, ...after];
+      const method: Resample.IntervalMethod =
+        name === "bca" ? { method: name, jackknife: [1, 2, 4] } : { method: name };
+      const bounds = (alternative: "twoSided" | "less" | "greater") =>
+        Resample.interval(replicates, 3, method, { level, alternative });
+      assert.deepStrictEqual(bounds("twoSided"), { lower: Number.NaN, upper: Number.NaN });
+      assert.deepStrictEqual(bounds("less"), { lower: -Infinity, upper: Number.NaN });
+      assert.deepStrictEqual(bounds("greater"), { lower: Number.NaN, upper: Infinity });
+    },
+    { arbitrary: { seed: 169 } },
+  );
 
   it("computes the jackknife values SciPy uses for BCa", () => {
     const jackknife = Resample.jackknife(fx.x.length, sd(fx.x));
